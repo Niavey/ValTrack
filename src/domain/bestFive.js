@@ -29,8 +29,12 @@ export function computeBestFive(teamKey, members, plays, config = BEST_FIVE_CONF
     const pool = specialists.length
       ? specialists
       : eligible.filter((m) => m.role === "flex" && (m.roleShares?.[role] || 0) >= ROLE_CONFIG.flexShare);
-    return pool.slice(0, config.candidatesPerRole);
+    // les IGL du rôle restent toujours candidats, même au-delà des meilleurs Ratings
+    const top = pool.slice(0, config.candidatesPerRole);
+    return [...top, ...pool.filter((m) => m.igl && !top.includes(m))];
   };
+  // s'il existe au moins un IGL éligible, l'équipe-type doit en contenir un
+  const iglAvailable = eligible.some((m) => m.igl);
   const pools = ["controller", "duelist", "initiator", "sentinel"].map((r) => [null, ...byRole(r)]);
 
   // essai de toutes les combinaisons (petit volume) : on maximise d'abord le nombre de postes
@@ -41,21 +45,13 @@ export function computeBestFive(teamKey, members, plays, config = BEST_FIVE_CONF
     if (index === pools.length) {
       const used = new Set(chosen.filter(Boolean).map((m) => m.id));
       const remaining = eligible.filter((m) => !used.has(m.id));
-      const flex = remaining.find((m) => m.role === "flex") || remaining[0] || null;
-      const lineup = [...chosen, flex];
-      const filled = lineup.filter(Boolean).length;
-      const total = lineup.reduce((s, m) => s + (m ? m.rating : 0), 0);
-      // à égalité, on préfère chaque joueur à SON poste (un duelliste au poste Duelliste)
-      const matched = lineup.filter((m, i) => m && m.role === BEST_FIVE_SLOTS[i]).length;
-      // adéquation joueur/poste : part du rôle du poste dans ses agents (le poste Flex n'en a pas)
-      const fit = lineup.reduce((sum, m, i) => sum + (m && i < 4 ? (m.roleShares?.[BEST_FIVE_SLOTS[i]] || 0) : 0), 0);
-      const same = (x, y) => Math.abs(x - y) <= 1e-9;
-      // à Ratings égaux (ex. deux Flex qu'on peut permuter), chacun va au poste qu'il joue le plus
-      const better = !best || filled > best.filled
-        || (filled === best.filled && total > best.total + 1e-9)
-        || (filled === best.filled && same(total, best.total) && fit > best.fit + 1e-9)
-        || (filled === best.filled && same(total, best.total) && same(fit, best.fit) && matched > best.matched);
-      if (better) best = { lineup, filled, total, matched, fit };
+      // poste Flex : un vrai Flex, sinon le meilleur restant ; et si l'équipe n'a pas encore
+      // d'IGL, on essaie aussi le meilleur IGL restant (Flex de préférence)
+      const options = new Set([
+        remaining.find((m) => m.role === "flex") || remaining[0] || null,
+        remaining.find((m) => m.igl && m.role === "flex") || remaining.find((m) => m.igl) || null,
+      ]);
+      options.forEach((flex) => consider([...chosen, flex]));
       return;
     }
     const used = new Set(chosen.filter(Boolean).map((m) => m.id));
@@ -64,11 +60,34 @@ export function computeBestFive(teamKey, members, plays, config = BEST_FIVE_CONF
       pick(index + 1, [...chosen, candidate]);
     });
   };
+  const consider = (lineup) => {
+    {
+      const filled = lineup.filter(Boolean).length;
+      // 1) postes remplis, 2) présence d'un IGL, 3) Ratings, 4) adéquation au poste
+      const hasIgl = iglAvailable && lineup.some((m) => m?.igl) ? 1 : 0;
+      const total = lineup.reduce((s, m) => s + (m ? m.rating : 0), 0);
+      // à égalité, on préfère chaque joueur à SON poste (un duelliste au poste Duelliste)
+      const matched = lineup.filter((m, i) => m && m.role === BEST_FIVE_SLOTS[i]).length;
+      // adéquation joueur/poste : part du rôle du poste dans ses agents (le poste Flex n'en a pas)
+      const fit = lineup.reduce((sum, m, i) => sum + (m && i < 4 ? (m.roleShares?.[BEST_FIVE_SLOTS[i]] || 0) : 0), 0);
+      const same = (x, y) => Math.abs(x - y) <= 1e-9;
+      // à Ratings égaux (ex. deux Flex qu'on peut permuter), chacun va au poste qu'il joue le plus
+      const sameTier = (b) => filled === b.filled && hasIgl === b.hasIgl;
+      const better = !best || filled > best.filled
+        || (filled === best.filled && hasIgl > best.hasIgl)
+        || (sameTier(best) && total > best.total + 1e-9)
+        || (sameTier(best) && same(total, best.total) && fit > best.fit + 1e-9)
+        || (sameTier(best) && same(total, best.total) && same(fit, best.fit) && matched > best.matched);
+      if (better) best = { lineup, filled, hasIgl, total, matched, fit };
+    }
+  };
   pick(0, []);
 
   return {
     slots: BEST_FIVE_SLOTS.map((slot, i) => ({ slot, member: best?.lineup[i] || null })),
     eligibleCount: eligible.length,
+    igl: best?.lineup.find((m) => m?.igl) || null,
+    iglAvailable,
     withoutRole: eligible.filter((m) => !m.role).length,
   };
 }

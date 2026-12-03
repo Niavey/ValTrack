@@ -119,9 +119,10 @@ export const RANK_ASCENDING = new Set(["death"]);
 
 export const RANKABLE_KEYS = new Set(STAT_FIELDS.map((f) => f.key).filter((k) => !["match", "maps", "round"].includes(k)));
 
-export const TROPHY_TYPES = ["Split", "Masters", "Champions", "Autre"];
-export const TROPHY_RANK = { Split: 1, Masters: 2, Champions: 3, Autre: 0 };
-export const TROPHY_COLOR = { Split: "#8792A0", Masters: "#C77B4B", Champions: "#E8B95E", Autre: "#8792A0" };
+// "Split" = Split VCT (tier 1) ; "Split T2" = split des circuits de 2e division (Challengers…)
+export const TROPHY_TYPES = ["Split", "Split T2", "Masters", "Champions", "Autre"];
+export const TROPHY_RANK = { "Split T2": 0.5, Split: 1, Masters: 2, Champions: 3, Autre: 0 };
+export const TROPHY_COLOR = { "Split T2": "#6B7583", Split: "#8792A0", Masters: "#C77B4B", Champions: "#E8B95E", Autre: "#8792A0" };
 
 // these are never typed by hand — always computed from the raw counts
 export const DERIVED_KEYS = new Set(["kd", "kda", "kdDiff", "fkDiff", "clutchPct", "mvp", "mj", "elo"]);
@@ -243,6 +244,20 @@ export function currentTeam(player) {
   if (!h.length) return "";
   const last = h[h.length - 1];
   return last.until ? "" : last.team;
+}
+
+// IGL : coché sur un passage en équipe (historique du profil). teamNames = noms (minuscules)
+// sous lesquels l'équipe a été inscrite ; sans liste, n'importe quel passage compte.
+export function wasIgl(player, teamNames = null) {
+  return (player?.teamHistory || []).some((e) => e.igl
+    && (!teamNames || teamNames.has(String(e.team || "").trim().toLowerCase())));
+}
+
+// IGL dans son équipe actuelle
+export function isCurrentIgl(player) {
+  const h = player?.teamHistory || [];
+  const last = h[h.length - 1];
+  return Boolean(last && !last.until && last.igl);
 }
 
 // Agent libre : le joueur a déjà eu une équipe, mais sa dernière est terminée (date "jusqu'à").

@@ -19,7 +19,8 @@ export const ELO_CONFIG = {
   // bonus/malus selon le Rating comparé à la moyenne de son équipe sur le match
   ratingSensitivity: 0.5, // Rating 20 % au-dessus de la moyenne → +10 %
   ratingCap: 0.10,        // effet plafonné à ±10 %
-  tournamentBonus: { Split: 30, Masters: 60, Champions: 100, Autre: 20 },
+  // bonus de victoire en tournoi : un Split VCT rapporte deux fois plus qu'un Split T2
+  tournamentBonus: { "Split T2": 15, Split: 30, Masters: 60, Champions: 100, Autre: 20 },
   mainPlayers: 5,         // nombre de joueurs comptés dans l'Elo d'une équipe
 };
 
