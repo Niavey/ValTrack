@@ -17,11 +17,12 @@ import { buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
 import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
 import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
+import { collectIglStats, isIgl, iglShare, getMatchIgl, lastIglOfOrg, IGL_CONFIG } from "./domain/igl.js";
 import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { FILTER_TYPES, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, isCurrentIgl, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 const STORAGE_KEY = "vt_players_v2";
 const TOURNAMENTS_KEY = "vt_tournaments_v1";
@@ -361,7 +362,7 @@ function FreeAgentIcon({ size = 20 }) {
   );
 }
 
-// IGL (in-game leader) : coché par passage en équipe dans la fenêtre Profil
+// IGL (in-game leader) : renseigné dans chaque match ; « IGL de métier » = IGL sur assez de ses maps
 function IglBadge({ title = "IGL (in-game leader)" }) {
   return (
     <span className="vt-label" title={title} style={{ color: "var(--text)", background: "var(--panel-raised)", border: "1px solid var(--line)", padding: "1px 6px", whiteSpace: "nowrap", marginLeft: 6 }}>
@@ -496,10 +497,6 @@ function ProfileEditModal({ player, teamLogos, onSetLogo, onClose, onSave }) {
                 className="vt-input" style={{ width: 100, fontSize: 12, padding: "5px 8px" }}
                 placeholder="Jusqu'à" value={e.until || ""} onChange={(ev) => updateEntry(e.id, "until", ev.target.value)}
               />
-              <label title="In-game leader dans cette équipe" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer", color: e.igl ? "var(--text)" : "var(--text-dim)" }}>
-                <input type="checkbox" checked={Boolean(e.igl)} onChange={(ev) => updateEntry(e.id, "igl", ev.target.checked)} />
-                IGL
-              </label>
             </div>
             <button className="vt-btn vt-cut-sm" style={{ padding: "4px 8px" }} onClick={() => removeEntry(e.id)}><Trash2 size={12} /></button>
           </div>
@@ -514,8 +511,7 @@ function ProfileEditModal({ player, teamLogos, onSetLogo, onClose, onSave }) {
       </div>
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 6 }}>
         Ajouter une équipe = transfert : l'équipe actuelle est clôturée à la même date et le joueur
-        quitte automatiquement le roster actif de son ancien club. Coche « IGL » sur chaque équipe où il
-        était in-game leader. « Rendre agent libre » clôture son
+        quitte automatiquement le roster actif de son ancien club. « Rendre agent libre » clôture son
         équipe sans lui en donner une nouvelle. Les tournois déjà joués ne changent pas.
       </div>
 
@@ -1010,7 +1006,7 @@ function EloHistory({ history }) {
 }
 
 // ---------- player detail ----------
-function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agentProfile, eloHistory = [], clubStatuses = [], onOpenTeam, onAddMatch, onEditProfile, onCorrectStats, onDeletePlayer, onUpdate, onBack }) {
+function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agentProfile, iglCount = null, eloHistory = [], clubStatuses = [], onOpenTeam, onAddMatch, onEditProfile, onCorrectStats, onDeletePlayer, onUpdate, onBack }) {
   const [tab, setTab] = useState("profile");
   const [compareOpen, setCompareOpen] = useState(false);
   const history = [...(player.teamHistory || [])].reverse();
@@ -1029,7 +1025,13 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
             <div>
               <h1 className="vt-display" style={{ fontSize: 32, fontWeight: 700, textTransform: "uppercase" }}>{player.name}</h1>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                {currentTeam(player) ? <span style={{ color: "var(--steel)", fontSize: 14 }}>{currentTeam(player)}{isCurrentIgl(player) && <IglBadge />}</span> : isFreeAgent(player) && <FreeAgentBadge />}
+                {currentTeam(player) ? <span style={{ color: "var(--steel)", fontSize: 14 }}>{currentTeam(player)}</span> : isFreeAgent(player) && <FreeAgentBadge />}
+                {iglCount && iglCount.iglMaps > 0 && (
+                  <span style={{ fontSize: 12, color: "var(--text-dim)", display: "inline-flex", alignItems: "center" }}>
+                    {isIgl(iglCount) && <IglBadge title="IGL de métier" />}
+                    <span style={{ marginLeft: 6 }}>IGL sur {Math.round(iglShare(iglCount) * 100)} % de ses maps ({iglCount.iglMaps}/{iglCount.maps})</span>
+                  </span>
+                )}
                 {player.nationality && <span style={{ fontSize: 13, color: "var(--text-dim)", display: "inline-flex", alignItems: "center", gap: 6 }}><CountryFlag code={player.nationality} /> {countryLabel(player.nationality)}</span>}
               </div>
               {clubStatuses.length > 0 && (
@@ -1445,7 +1447,7 @@ function RosterPicker({ team, players, selected, onToggle, hint }) {
   );
 }
 
-function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, onClose, onSave }) {
+function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, onClose, onSave }) {
   const isEdit = !!existingMatch;
   const wasApplied = existingMatch?.appliedToStats || false;
 
@@ -1481,6 +1483,10 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
   const [bans, setBans] = useState(() => existingMatch?.mapScores?.[0]?.veto?.bans || []);
   // decider connue mais pas jouée (ex. 2-0 en BO3)
   const [unplayedDecider, setUnplayedDecider] = useState(() => existingMatch?.mapScores?.[0]?.veto?.decider || "");
+  // IGL de chaque équipe sur ce match (un nouveau match reprend le dernier IGL connu de l'équipe)
+  const [igl, setIgl] = useState(() => (existingMatch
+    ? getMatchIgl(existingMatch)
+    : { A: defaultIgl(tournament.teams.find((t) => t.id === teamAId)), B: defaultIgl(tournament.teams.find((t) => t.id === teamBId)) }));
   const setBan = (idx, field, value) => setBans((list) => list.map((b, i) => (i === idx ? { ...b, [field]: value } : b)));
   const [rows, setRows] = useState(() => {
     if (!existingMatch) return {};
@@ -1500,6 +1506,7 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
     const team = tournament.teams.find((t) => t.id === id);
     if (side === "A") { setTeamAId(id); setStartersA(defaultStarters(team)); }
     else { setTeamBId(id); setStartersB(defaultStarters(team)); }
+    setIgl((v) => ({ ...v, [side]: defaultIgl(team) }));
     setMapScores((rows) => rows.map(({ [`lineup${side}`]: _drop, ...rest }) => rest));
   };
 
@@ -1578,6 +1585,18 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
         <>
           {aExceeds && <RosterPicker team={teamA} players={players} selected={startersA} onToggle={toggleA} />}
           {bExceeds && <RosterPicker team={teamB} players={players} selected={startersB} onToggle={toggleB} />}
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            {[["A", teamA], ["B", teamB]].map(([side, team]) => (
+              <Field key={side} label={`IGL de ${team.name}`}>
+                <select className="vt-select" style={{ width: "100%", color: igl[side] ? undefined : "var(--text-dim)" }} value={igl[side] || ""}
+                  onChange={(e) => setIgl((v) => ({ ...v, [side]: e.target.value || null }))}>
+                  <option value="">— Non renseigné —</option>
+                  {team.playerIds.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+                </select>
+              </Field>
+            ))}
+          </div>
 
           <Field label="Équipe gagnante de ce match (facultatif)">
             <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
@@ -1856,8 +1875,14 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
               const cleanBans = bans.filter((b) => b.map).map((b) => ({ side: b.side === "B" ? "B" : "A", map: b.map }));
               // la decider non jouée n'a de sens que si aucune map jouée n'est marquée decider
               const decider = unplayedDecider && !mapScores.some((mm) => isPlayedMap(mm) && mm.pick === "decider") ? unplayedDecider : "";
-              if (i !== 0 || (!cleanBans.length && !decider)) return rest;
-              return { ...rest, veto: { bans: cleanBans, ...(decider ? { decider } : {}) } };
+              if (i !== 0) return rest;
+              const { igl: _oldIgl, ...base } = rest;
+              const iglOut = { ...(igl.A && teamA?.playerIds.includes(igl.A) ? { A: igl.A } : {}), ...(igl.B && teamB?.playerIds.includes(igl.B) ? { B: igl.B } : {}) };
+              return {
+                ...base,
+                ...(cleanBans.length || decider ? { veto: { bans: cleanBans, ...(decider ? { decider } : {}) } } : {}),
+                ...(Object.keys(iglOut).length ? { igl: iglOut } : {}),
+              };
             });
             onSave(
               {
@@ -2775,8 +2800,8 @@ function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer
         L'équipe-type de toute l'histoire du club : un joueur par poste, choisi selon son Rating avec
         cette équipe (au moins {BEST_FIVE_CONFIG.minMatches} matchs). Le rôle est celui qu'il jouait ici,
         déduit de ses agents. Le Flex revient à un vrai Flex s'il y en a un, sinon au meilleur joueur restant.
-        L'un des 5 doit être l'IGL du club (case « IGL » dans le profil des joueurs).
-        {!best.iglAvailable && <> Aucun IGL éligible pour l'instant : coche « IGL » sur l'équipe concernée dans le profil du joueur.</>}
+        L'un des 5 doit être un IGL de métier du club (IGL sur au moins {Math.round(IGL_CONFIG.share * 100)} % de ses maps avec l'équipe).
+        {!best.iglAvailable && <> Aucun IGL de métier éligible pour l'instant : renseigne l'IGL de chaque équipe dans la fenêtre des matchs.</>}
         {best.withoutRole > 0 && <> {best.withoutRole} joueur{best.withoutRole > 1 ? "s" : ""} éligible{best.withoutRole > 1 ? "s" : ""} n'{best.withoutRole > 1 ? "ont" : "a"} pas
           encore assez de maps avec agents pour avoir un rôle : complète leurs matchs pour qu'{best.withoutRole > 1 ? "ils" : "il"} soi{best.withoutRole > 1 ? "ent" : "t"} classé{best.withoutRole > 1 ? "s" : ""}.</>}
       </div>
@@ -2793,7 +2818,7 @@ function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer
                   <div className="vt-display" style={{ fontWeight: 700, fontSize: 20, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     {member.player?.name || "?"}
                     {member.legend?.level === "legend" && <Crown size={14} color="var(--gold)" />}
-                    {member.igl && <IglBadge title="IGL dans cette équipe" />}
+                    {member.igl && <IglBadge title={`IGL de métier dans cette équipe (${Math.round(member.iglShare * 100)} % de ses maps)`} />}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>{formatPeriod(member.since, member.until, member.active)}</div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
@@ -2874,7 +2899,7 @@ function MemberTable({ rows, active, onOpenPlayer, detailed }) {
             <tr key={r.id} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer" }} onClick={() => onOpenPlayer(r.id)}>
               <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
                 <span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{r.player?.name || "?"}</span>
-                {r.igl && <IglBadge title="IGL dans cette équipe" />}
+                {r.igl && <IglBadge title={`IGL de métier dans cette équipe (${Math.round(r.iglShare * 100)} % de ses maps)`} />}
                 {r.substitute && <span className="vt-label" style={{ marginLeft: 8 }}>Remplaçant</span>}
                 <LegendBadge level={r.legend?.level} title={r.legend?.reasons.join(" · ")} />
               </td>
@@ -3659,6 +3684,7 @@ export default function App() {
   const activePlayerId = view.name === "player" ? view.id : null;
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
   const usualAgents = useMemo(() => {
     const counts = new Map();
     agentPlays.forEach((p) => {
@@ -3833,6 +3859,7 @@ export default function App() {
             clubStatuses={activeClubStatuses}
             onSetLogo={setLogo}
             agentProfile={activePlayerId ? playerAgentProfile(activePlayerId, agentPlays) : null}
+            iglCount={activePlayerId ? iglStats.get(activePlayerId)?.overall || null : null}
             onOpenTeam={openTeam}
             tournaments={tournaments}
             teamLogos={teamLogos}
@@ -3910,6 +3937,10 @@ export default function App() {
           existingMatch={editingMatch}
           usualAgents={usualAgents}
           teamLogos={teamLogos}
+          defaultIgl={(team) => {
+            const id = team ? lastIglOfOrg(tournaments, orgKeyOf(team)) : null;
+            return id && team.playerIds.includes(id) ? id : null;
+          }}
           onClose={() => { setModal(null); setEditingMatch(null); }}
           onSave={(match, wasApplied) => saveTournamentMatch(activeTournament.id, match, wasApplied)}
         />
