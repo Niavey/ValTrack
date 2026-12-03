@@ -20,8 +20,8 @@ import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
 import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary } from "./domain/participation.js";
-import { DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { FILTER_TYPES, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
+import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, isCurrentIgl, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 const STORAGE_KEY = "vt_players_v2";
 const TOURNAMENTS_KEY = "vt_tournaments_v1";
@@ -361,6 +361,15 @@ function FreeAgentIcon({ size = 20 }) {
   );
 }
 
+// IGL (in-game leader) : coché par passage en équipe dans la fenêtre Profil
+function IglBadge({ title = "IGL (in-game leader)" }) {
+  return (
+    <span className="vt-label" title={title} style={{ color: "var(--text)", background: "var(--panel-raised)", border: "1px solid var(--line)", padding: "1px 6px", whiteSpace: "nowrap", marginLeft: 6 }}>
+      IGL
+    </span>
+  );
+}
+
 function FreeAgentBadge() {
   return (
     <span className="vt-label" style={{ color: "var(--gold)", border: "1px dashed var(--gold)", padding: "1px 6px", display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>
@@ -487,6 +496,10 @@ function ProfileEditModal({ player, teamLogos, onSetLogo, onClose, onSave }) {
                 className="vt-input" style={{ width: 100, fontSize: 12, padding: "5px 8px" }}
                 placeholder="Jusqu'à" value={e.until || ""} onChange={(ev) => updateEntry(e.id, "until", ev.target.value)}
               />
+              <label title="In-game leader dans cette équipe" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer", color: e.igl ? "var(--text)" : "var(--text-dim)" }}>
+                <input type="checkbox" checked={Boolean(e.igl)} onChange={(ev) => updateEntry(e.id, "igl", ev.target.checked)} />
+                IGL
+              </label>
             </div>
             <button className="vt-btn vt-cut-sm" style={{ padding: "4px 8px" }} onClick={() => removeEntry(e.id)}><Trash2 size={12} /></button>
           </div>
@@ -501,7 +514,8 @@ function ProfileEditModal({ player, teamLogos, onSetLogo, onClose, onSave }) {
       </div>
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 6 }}>
         Ajouter une équipe = transfert : l'équipe actuelle est clôturée à la même date et le joueur
-        quitte automatiquement le roster actif de son ancien club. « Rendre agent libre » clôture son
+        quitte automatiquement le roster actif de son ancien club. Coche « IGL » sur chaque équipe où il
+        était in-game leader. « Rendre agent libre » clôture son
         équipe sans lui en donner une nouvelle. Les tournois déjà joués ne changent pas.
       </div>
 
@@ -765,7 +779,7 @@ function DataFiltersPanel({ filters, onChange, tournaments }) {
 
         <Field label="Type de tournoi">
           <div className="vt-panel vt-cut-sm" style={{ display: "flex", gap: 10, minHeight: 38, alignItems: "center", padding: "7px 10px", flexWrap: "wrap" }}>
-            {["Split", "Masters", "Champions"].map((type) => (
+            {FILTER_TYPES.map((type) => (
               <label key={type} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
                 <input type="checkbox" checked={filters.types?.[type] !== false} onChange={() => toggleType(type)} />
                 {type}
@@ -1015,7 +1029,7 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
             <div>
               <h1 className="vt-display" style={{ fontSize: 32, fontWeight: 700, textTransform: "uppercase" }}>{player.name}</h1>
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                {currentTeam(player) ? <span style={{ color: "var(--steel)", fontSize: 14 }}>{currentTeam(player)}</span> : isFreeAgent(player) && <FreeAgentBadge />}
+                {currentTeam(player) ? <span style={{ color: "var(--steel)", fontSize: 14 }}>{currentTeam(player)}{isCurrentIgl(player) && <IglBadge />}</span> : isFreeAgent(player) && <FreeAgentBadge />}
                 {player.nationality && <span style={{ fontSize: 13, color: "var(--text-dim)", display: "inline-flex", alignItems: "center", gap: 6 }}><CountryFlag code={player.nationality} /> {countryLabel(player.nationality)}</span>}
               </div>
               {clubStatuses.length > 0 && (
@@ -2761,6 +2775,8 @@ function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer
         L'équipe-type de toute l'histoire du club : un joueur par poste, choisi selon son Rating avec
         cette équipe (au moins {BEST_FIVE_CONFIG.minMatches} matchs). Le rôle est celui qu'il jouait ici,
         déduit de ses agents. Le Flex revient à un vrai Flex s'il y en a un, sinon au meilleur joueur restant.
+        L'un des 5 doit être l'IGL du club (case « IGL » dans le profil des joueurs).
+        {!best.iglAvailable && <> Aucun IGL éligible pour l'instant : coche « IGL » sur l'équipe concernée dans le profil du joueur.</>}
         {best.withoutRole > 0 && <> {best.withoutRole} joueur{best.withoutRole > 1 ? "s" : ""} éligible{best.withoutRole > 1 ? "s" : ""} n'{best.withoutRole > 1 ? "ont" : "a"} pas
           encore assez de maps avec agents pour avoir un rôle : complète leurs matchs pour qu'{best.withoutRole > 1 ? "ils" : "il"} soi{best.withoutRole > 1 ? "ent" : "t"} classé{best.withoutRole > 1 ? "s" : ""}.</>}
       </div>
@@ -2777,6 +2793,7 @@ function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer
                   <div className="vt-display" style={{ fontWeight: 700, fontSize: 20, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     {member.player?.name || "?"}
                     {member.legend?.level === "legend" && <Crown size={14} color="var(--gold)" />}
+                    {member.igl && <IglBadge title="IGL dans cette équipe" />}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>{formatPeriod(member.since, member.until, member.active)}</div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
@@ -2857,6 +2874,7 @@ function MemberTable({ rows, active, onOpenPlayer, detailed }) {
             <tr key={r.id} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer" }} onClick={() => onOpenPlayer(r.id)}>
               <td style={{ padding: "10px 12px", whiteSpace: "nowrap" }}>
                 <span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{r.player?.name || "?"}</span>
+                {r.igl && <IglBadge title="IGL dans cette équipe" />}
                 {r.substitute && <span className="vt-label" style={{ marginLeft: 8 }}>Remplaçant</span>}
                 <LegendBadge level={r.legend?.level} title={r.legend?.reasons.join(" · ")} />
               </td>

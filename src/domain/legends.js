@@ -14,7 +14,7 @@ import { num } from "./stats.js";
 // Tous les seuils sont ici pour être ajustés après quelques essais.
 export const LEGEND_CONFIG = {
   longevity: { years: 4, matches: 150, tournaments: 12 }, // = score 1 sur cette dimension
-  trophyPoints: { Champions: 5, Masters: 3, Split: 1, Autre: 0.5 },
+  trophyPoints: { Champions: 5, Masters: 3, Split: 1, "Split T2": 0.5, Autre: 0.5 },
   palmaresForLegend: 6,          // ex. Champions + Split, ou 2 Masters
   minMatchesForPerformance: 15,  // en dessous, la performance ne compte pas
   performance: { neutralRatio: 0.95, fullRatio: 1.15 }, // Rating 15 % au-dessus de l'équipe = 1
@@ -106,7 +106,7 @@ export function classifyMember(member, teamRating, config = LEGEND_CONFIG) {
   if (s.trophyPoints > 0) {
     const counts = {};
     (member.trophies || []).forEach((t) => { counts[t.type] = (counts[t.type] || 0) + 1; });
-    reasons.push("Palmarès : " + ["Champions", "Masters", "Split", "Autre"]
+    reasons.push("Palmarès : " + ["Champions", "Masters", "Split", "Split T2", "Autre"]
       .filter((t) => counts[t]).map((t) => (counts[t] > 1 ? `${counts[t]}× ${t}` : t)).join(", "));
   }
   if (s.performance > 0.5 && s.ratio !== null) {

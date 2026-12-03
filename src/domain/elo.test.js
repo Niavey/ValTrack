@@ -88,6 +88,13 @@ describe("Elo individuel", () => {
     expect(ranking.find((r) => r.name === "DRX").elo).toBeCloseTo(dElo);
   });
 
+  it("gagner un Split VCT rapporte plus qu'un Split T2", () => {
+    const vct = computePlayerElo([tournament({ teams: [drx, t1], finished: true, winnerTeamId: "drx", type: "Split" })]).get("d1").elo;
+    const t2 = computePlayerElo([tournament({ teams: [drx, t1], finished: true, winnerTeamId: "drx", type: "Split T2" })]).get("d1").elo;
+    expect(vct).toBe(ELO_START + 30);
+    expect(t2).toBe(ELO_START + 15);
+  });
+
   it("bonus de tournoi pour chaque joueur du roster vainqueur", () => {
     const t = tournament({ teams: [drx, t1], finished: true, winnerTeamId: "drx" });
     const elo = computePlayerElo([t]);

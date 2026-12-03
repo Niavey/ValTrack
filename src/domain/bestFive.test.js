@@ -83,6 +83,22 @@ describe("Meilleurs 5", () => {
     expect(slots.find((s) => s.slot === "flex").member.id).toBe("scream");
   });
 
+  it("l'équipe-type contient un IGL s'il y en a un d'éligible, même moins bien noté", () => {
+    const roster = [member("smk", 1.0), member("due1", 1.3), member("due2", 1.25), member("ini", 1.1), member("sen", 1.05),
+      { ...member("igl", 0.9), igl: true }];
+    const rosterPlays = [
+      ...plays("smk", "Omen", 10), ...plays("due1", "Jett", 10), ...plays("due2", "Raze", 10),
+      ...plays("ini", "Sova", 10), ...plays("sen", "Killjoy", 10), ...plays("igl", "Viper", 10),
+    ];
+    const without = computeBestFive("org", roster.map((m) => ({ ...m, igl: false })), rosterPlays);
+    expect(without.slots.map((s) => s.member?.id)).not.toContain("igl");
+    const withIgl = computeBestFive("org", roster, rosterPlays);
+    expect(withIgl.igl.id).toBe("igl");
+    // l'IGL (smoker) prend la place du smoker ou du Flex, pas d'un poste qui lui est étranger
+    expect(withIgl.slots.map((s) => s.member?.id)).toContain("igl");
+    expect(withIgl.slots.filter((s) => s.member?.id === "igl")[0].slot).toMatch(/controller|flex/);
+  });
+
   it("poste vide plutôt qu'un faux rôle", () => {
     const { slots } = computeBestFive("org", [member("due1", 1.3), member("due2", 1.2)], all);
     expect(slots.find((s) => s.slot === "controller").member).toBe(null);

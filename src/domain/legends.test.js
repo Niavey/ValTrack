@@ -54,3 +54,12 @@ describe("Légendes du club (exemples du cahier des charges)", () => {
     expect(list.map((m) => m.legend.level)).toEqual(["legend", "member"]);
   });
 });
+
+describe("palmarès : Split VCT vs Split T2", () => {
+  it("un Split T2 compte moitié moins qu'un Split VCT", () => {
+    const vct = classifyMember(member({ since: "2025-01-01", until: "2025-06-01", matches: 20, rating: 1.0, trophies: [{ type: "Split" }] }), TEAM_RATING);
+    const t2 = classifyMember(member({ since: "2025-01-01", until: "2025-06-01", matches: 20, rating: 1.0, trophies: [{ type: "Split T2" }] }), TEAM_RATING);
+    expect(t2.scores.trophyPoints).toBe(vct.scores.trophyPoints / 2);
+    expect(t2.reasons.join(" ")).toContain("Split T2");
+  });
+});

@@ -2,9 +2,11 @@ import { computeMvpMjCounts } from "./records.js";
 import { num, emptyStats, hasStatValue, applyMatchToStats } from "./stats.js";
 
 // ---------- classement / records filters ----------
+export const FILTER_TYPES = ["Split", "Split T2", "Masters", "Champions"];
+
 export const DEFAULT_DATA_FILTERS = {
   minRounds: "",
-  types: { Split: true, Masters: true, Champions: true },
+  types: { Split: true, "Split T2": true, Masters: true, Champions: true },
   year: "all",
   tournamentId: "all",
   team: "all",
@@ -17,7 +19,7 @@ export function tournamentYear(tournament) {
 }
 
 export function namedTypeFilterIsDefault(filters) {
-  return ["Split", "Masters", "Champions"].every((type) => filters.types?.[type] !== false);
+  return FILTER_TYPES.every((type) => filters.types?.[type] !== false);
 }
 
 export function hasScopedDataFilter(filters) {
