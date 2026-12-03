@@ -1,7 +1,8 @@
-import { emptyStats, applyMatchToStats, wasIgl } from "./stats.js";
+import { emptyStats, applyMatchToStats } from "./stats.js";
+import { collectIglStats, isIgl, iglShare } from "./igl.js";
 import { computeParticipation } from "./participation.js";
 import { computeMvpMj } from "./records.js";
-import { ELO_CONFIG, computeTeamElo, chronologicalTournaments, orgKeyOf, orgNames } from "./elo.js";
+import { ELO_CONFIG, computeTeamElo, chronologicalTournaments, orgKeyOf } from "./elo.js";
 import { classifyClubMembers } from "./legends.js";
 
 const pickExtreme = (list, better) => (list.length ? list.reduce((a, b) => (better(a, b) ? b : a)) : null);
@@ -65,14 +66,16 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
     }
   });
 
-  // noms sous lesquels l'équipe a joué : sert à savoir si un joueur y était IGL
-  const teamNames = orgNames(key, tournaments, entry.organization);
+  // IGL de métier dans CE club : coché IGL sur assez de ses maps avec l'équipe
+  const iglStats = collectIglStats(tournaments);
   const toRow = (id) => {
+    const iglCount = iglStats.get(id)?.byOrg.get(key);
     const s = stints.get(id) || stintOf(id);
     return {
       id,
       player: playerById.get(id) || null,
-      igl: wasIgl(playerById.get(id), teamNames),
+      igl: isIgl(iglCount),
+      iglShare: iglShare(iglCount),
       elo: playerElo.get(id)?.elo ?? config.start,
       stats: { ...s.stats, mvp: s.mvp, mj: s.mj },
       since: s.first,

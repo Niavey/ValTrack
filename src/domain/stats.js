@@ -246,20 +246,6 @@ export function currentTeam(player) {
   return last.until ? "" : last.team;
 }
 
-// IGL : coché sur un passage en équipe (historique du profil). teamNames = noms (minuscules)
-// sous lesquels l'équipe a été inscrite ; sans liste, n'importe quel passage compte.
-export function wasIgl(player, teamNames = null) {
-  return (player?.teamHistory || []).some((e) => e.igl
-    && (!teamNames || teamNames.has(String(e.team || "").trim().toLowerCase())));
-}
-
-// IGL dans son équipe actuelle
-export function isCurrentIgl(player) {
-  const h = player?.teamHistory || [];
-  const last = h[h.length - 1];
-  return Boolean(last && !last.until && last.igl);
-}
-
 // Agent libre : le joueur a déjà eu une équipe, mais sa dernière est terminée (date "jusqu'à").
 // Un joueur sans aucun historique n'est PAS agent libre : on ne sait simplement rien de lui.
 export function isFreeAgent(player) {
