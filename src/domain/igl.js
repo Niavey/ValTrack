@@ -20,8 +20,17 @@ export function getMatchIgl(match) {
 
 const emptyCount = () => ({ iglMaps: 0, maps: 0 });
 
+const iglCache = new WeakMap();
+
 // playerId → { overall: { iglMaps, maps }, byOrg: Map(orgKey → { iglMaps, maps }) }
+// (mis en cache par état des données, comme l'Elo)
 export function collectIglStats(tournaments) {
+  const key = tournaments || [];
+  if (!iglCache.has(key)) iglCache.set(key, collectIglStatsUncached(tournaments));
+  return iglCache.get(key);
+}
+
+function collectIglStatsUncached(tournaments) {
   const stats = new Map();
   const entry = (id) => {
     if (!stats.has(id)) stats.set(id, { overall: emptyCount(), byOrg: new Map() });

@@ -57,7 +57,8 @@ export function teamAverageRating(members) {
 
 export function scoreMember(member, teamRating, config = LEGEND_CONFIG) {
   const cap = (v) => Math.max(0, Math.min(config.cap, v));
-  const years = yearsBetween(member.since, member.until);
+  // durée réelle au club si connue (passages additionnés), sinon de la 1re à la dernière date
+  const years = member.tenureYears ?? yearsBetween(member.since, member.until);
   const matches = num(member.stats?.match);
   const tournaments = num(member.tournaments);
 
