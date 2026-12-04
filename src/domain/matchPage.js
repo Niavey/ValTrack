@@ -2,7 +2,7 @@ import { num } from "./stats.js";
 import { computeParticipation, isPlayedMap, unknownSidePlayers } from "./participation.js";
 import { computeMvpMj } from "./records.js";
 import { computeEloState, orgKeyOf } from "./elo.js";
-import { getMatchIgl } from "./igl.js";
+import { effectiveMatchIgl } from "./igl.js";
 import { getVeto } from "./maps.js";
 import { canonicalAgent } from "./valorant.js";
 
@@ -29,7 +29,7 @@ export function buildMatchPage(matchId, tournaments) {
 
   const participation = computeParticipation(m, teamA, teamB);
   const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
-  const igl = getMatchIgl(m);
+  const igl = effectiveMatchIgl(m, teamA, teamB);
 
   // impact Elo : on retrouve ce match dans l'historique rejoué
   const elo = computeEloState(tournaments);

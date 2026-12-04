@@ -34,7 +34,7 @@ export function matchFormProgress(form, derived = deriveMatchForm(form)) {
   return {
     match: {
       done: Boolean(form.label.trim() && teamA && teamB && teamA.id !== teamB.id && form.startersA.length === 5 && form.startersB.length === 5),
-      igl: Boolean(igl.A && igl.B),
+      igl: Boolean((igl.A || teamA?.iglId) && (igl.B || teamB?.iglId)),
     },
     maps: { done: playedMaps.length > 0 && playedMaps.every((m) => m.map), count: playedMaps.length, named: playedMaps.filter((m) => m.map).length },
     lineups: { done: agentSlots > 0 && agentsFilled === agentSlots, filled: agentsFilled, total: agentSlots },

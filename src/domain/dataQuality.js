@@ -1,5 +1,5 @@
 import { computeParticipation, isPlayedMap, unknownSidePlayers } from "./participation.js";
-import { getMatchIgl } from "./igl.js";
+import { effectiveMatchIgl } from "./igl.js";
 import { chronologicalTournaments } from "./elo.js";
 
 const filled = (v) => v !== "" && v !== undefined && v !== null;
@@ -37,7 +37,7 @@ export function computeDataQuality(tournaments) {
     if (noLineup) add(t, m, "noLineup", `${noLineup} map${noLineup > 1 ? "s" : ""} sans compo`);
     if (noAgents) add(t, m, "noAgents", `${noAgents} map${noAgents > 1 ? "s" : ""} sans agents (ou incomplets)`);
 
-    const igl = getMatchIgl(m);
+    const igl = effectiveMatchIgl(m, teamA, teamB);
     if (igl.A && igl.B) iglMatches += 1;
     else add(t, m, "noIgl", !igl.A && !igl.B ? "IGL non renseignés" : `IGL de ${!igl.A ? teamA?.name || "A" : teamB?.name || "B"} non renseigné`);
 

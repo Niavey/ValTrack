@@ -206,6 +206,17 @@ const tournamentToRow = (t) => ({
 let organizationsEnabled = false;
 export const hasOrganizations = () => organizationsEnabled;
 
+// IGL du tournoi d'une équipe : colonne tournament_teams.igl_id (script etape-igl-tournoi.sql).
+// Tant qu'elle n'existe pas, on ne l'envoie jamais (les sauvegardes continuent de marcher).
+let teamIglEnabled = false;
+export const hasTeamIgl = () => teamIglEnabled;
+
+async function detectTeamIgl() {
+  const { error } = await supabase.from("tournament_teams").select("igl_id").limit(1);
+  teamIglEnabled = !error;
+  if (error) console.info("[ValTrack] IGL de tournoi désactivé (script etape-igl-tournoi.sql non exécuté) :", error.message);
+}
+
 const teamToRow = (tournamentId, team) => ({
   id: team.id,
   tournament_id: tournamentId,
@@ -213,6 +224,7 @@ const teamToRow = (tournamentId, team) => ({
   player_ids: team.playerIds || [],
   eliminated: Boolean(team.eliminated),
   ...(organizationsEnabled ? { organization_id: team.organizationId || null } : {}),
+  ...(teamIglEnabled ? { igl_id: team.iglId || null } : {}),
   updated_at: new Date().toISOString(),
 });
 
@@ -299,6 +311,7 @@ export async function loadValtrackData() {
   const statRows = await fetchAll("match_player_stats");
   const hiddenRows = await fetchAll("hidden_teams");
   const organizations = await loadOrganizations();
+  await detectTeamIgl();
   const gameSettings = await loadGameSettings();
 
   // Les logos ne sont plus chargés ici : ils sont récupérés en arrière-plan
@@ -328,6 +341,7 @@ export async function loadValtrackData() {
       playerIds: row.player_ids || [],
       eliminated: Boolean(row.eliminated),
       organizationId: row.organization_id || null,
+      iglId: row.igl_id || null,
     });
   }
 
@@ -365,7 +379,7 @@ export async function loadValtrackData() {
 
   const hiddenTeams = hiddenRows.map((r) => r.team_key);
 
-  return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, organizationsEnabled, gameSettings, gameSettingsEnabled };
+  return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, organizationsEnabled, teamIglEnabled, gameSettings, gameSettingsEnabled };
 }
 
 export async function loadTeamLogosDb(onLogo, onBatch) {
