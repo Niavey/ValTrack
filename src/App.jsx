@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useDeferredValue, createContext, 
 import {
   Search, Plus, Upload, X, ChevronLeft, Crosshair,
   Trash2, ArrowUp, ArrowDown, Swords, Loader2, Pencil, UserCog, ListPlus,
-  Trophy, Award, Image as ImageIcon, Users, Crown, Flame, GitCompare, Shield, UserX, Map as MapIcon,
+  Trophy, Award, Image as ImageIcon, Globe, Users, Crown, Flame, GitCompare, Shield, UserX, Map as MapIcon,
 } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
@@ -1048,15 +1048,14 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
       </div>
 
       <div className="vt-panel vt-cut vt-scroll vt-board" style={{ overflow: "auto", maxHeight: "calc(100vh - 160px)" }}>
-        <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 420 + columns.length * 88 }}>
+        <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 320 + columns.length * 88 }}>
           <thead>
             <tr>
               <th className="vt-th vt-stick vt-stick-0" style={{ padding: "10px 14px", textAlign: "left", width: 56 }}>#</th>
-              <th className="vt-th vt-stick vt-stick-1" style={{ padding: "10px 14px", textAlign: "left" }} onClick={() => onSort("name")} title="Trier par nom">
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>Joueur {arrow("name")}</span>
-              </th>
-              <th className="vt-th" style={{ padding: "10px 14px", textAlign: "left" }} onClick={() => onSort("nationality")} title="Trier par pays">
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>Pays {arrow("nationality")}</span>
+              <th className="vt-th vt-stick vt-stick-1" style={{ padding: "10px 14px", textAlign: "left" }} onClick={() => onSort("name")} title="Clique pour changer le tri : A→Z, puis Z→A, puis par nationalité">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  Joueur {sortKey === "nationality" ? <Globe size={12} /> : arrow("name")}
+                </span>
               </th>
               {columns.map((f) => (
                 <SortHeader key={f.key} field={f} sortKey={sortKey} sortDir={sortDir} onClick={onSort} />
@@ -1082,9 +1081,6 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
                         {currentTeam(player) ? <div style={{ fontSize: 12, color: "var(--text-dim)", whiteSpace: "nowrap" }}>{currentTeam(player)}</div> : isFreeAgent(player) && <div style={{ fontSize: 12, color: "var(--gold)", whiteSpace: "nowrap" }}>Agent libre</div>}
                       </div>
                     </div>
-                  </td>
-                  <td style={{ padding: "12px 14px", fontSize: 12, color: "var(--text-dim)", whiteSpace: "nowrap" }} title={countryLabel(player.nationality)}>
-                    {player.nationality ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><CountryFlag code={player.nationality} /> {player.nationality}</span> : "—"}
                   </td>
                   {columns.map((f) => (
                     <td key={f.key} className="vt-mono" style={{ padding: "12px 14px", textAlign: "right", color: (showEvolution && evolutionColor(player, f)) || "var(--text)" }}>
@@ -3686,10 +3682,11 @@ export default function App() {
   const backToTournaments = () => setView({ name: "tournaments" });
 
   const toggleSort = (key) => {
-    // nom et pays : A→Z puis Z→A ; stats : du meilleur au moins bon, puis l'inverse
-    if (key === "name" || key === "nationality") {
-      if (sortKey === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-      else { setSortKey(key); setSortDir("asc"); }
+    // « Joueur » : A→Z, puis Z→A, puis par nationalité
+    if (key === "name") {
+      if (sortKey === "name" && sortDir === "asc") { setSortDir("desc"); return; }
+      if (sortKey === "name" && sortDir === "desc") { setSortKey("nationality"); setSortDir("asc"); return; }
+      setSortKey("name"); setSortDir("asc");
       return;
     }
     if (key === sortKey) setSortDir((d) => (d === "desc" ? "asc" : "desc"));
