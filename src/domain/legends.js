@@ -68,7 +68,8 @@ export function scoreMember(member, teamRating, config = LEGEND_CONFIG) {
     tournaments / config.longevity.tournaments,
   ));
 
-  const trophyPoints = (member.trophies || []).reduce((sum, t) => sum + (config.trophyPoints[t.type] ?? 0), 0);
+  // un trophée compte selon la part des maps du tournoi jouées (remplaçant sans map = 0 point)
+  const trophyPoints = (member.trophies || []).reduce((sum, t) => sum + (config.trophyPoints[t.type] ?? 0) * (t.participation ?? 1), 0);
   const palmares = cap(trophyPoints / config.palmaresForLegend);
 
   const rating = member.stats?.rating === "" || member.stats?.rating === undefined ? null : num(member.stats.rating);

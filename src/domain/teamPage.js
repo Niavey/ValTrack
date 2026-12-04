@@ -2,7 +2,7 @@ import { emptyStats, applyMatchToStats } from "./stats.js";
 import { collectIglStats, isIgl, iglShare } from "./igl.js";
 import { computeParticipation } from "./participation.js";
 import { computeMvpMj } from "./records.js";
-import { ELO_CONFIG, computeTeamElo, chronologicalTournaments, orgKeyOf, orgNames } from "./elo.js";
+import { ELO_CONFIG, computeTeamElo, chronologicalTournaments, orgKeyOf, orgNames, tournamentParticipation } from "./elo.js";
 import { tenureInTeam } from "./tenure.js";
 import { classifyClubMembers } from "./legends.js";
 
@@ -63,7 +63,10 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
 
     if (t.finished && t.winnerTeamId === team.id) {
       palmares.push({ tournamentId: t.id, tournamentName: t.name, type: t.type, date: t.date, playerIds: [...team.playerIds] });
-      team.playerIds.forEach((id) => stintOf(id).trophies.push({ tournamentName: t.name, type: t.type }));
+      // le trophée reste attribué à tout le roster vainqueur, avec la part des maps du tournoi
+      // jouées : elle pondère son poids dans le calcul des Légendes
+      const shares = tournamentParticipation(t, team);
+      team.playerIds.forEach((id) => stintOf(id).trophies.push({ tournamentName: t.name, type: t.type, participation: shares.get(id) ?? 1 }));
     }
   });
 
@@ -112,6 +115,8 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
   return {
     entry,
     rank: rankIndex + 1,
+    // bornes du classement, pour une barre d'Elo relative (plus faible = 0 %, meilleure = 100 %)
+    eloRange: { min: Math.min(...ranking.map((r) => r.elo)), max: Math.max(...ranking.map((r) => r.elo)) },
     wins: matches.filter((h) => h.result === "W").length,
     losses: matches.filter((h) => h.result === "L").length,
     bestGain: pickExtreme(matches.filter((h) => h.delta > 0), (a, b) => b.delta > a.delta),
