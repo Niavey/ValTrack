@@ -1188,11 +1188,12 @@ function TeamModal({ team, players, organizations = [], organizationsEnabled = f
   const save = () => {
     if (!name.trim()) return;
     const base = { id: team?.id || uid(), name: name.trim(), playerIds: selectedIds, eliminated: team?.eliminated || false };
-    if (!organizationsEnabled) { onSave({ ...base, organizationId: team?.organizationId || null }); return; }
-    if (orgChoice !== "auto") { onSave({ ...base, organizationId: orgChoice }); return; }
-    if (autoOrg) { onSave({ ...base, organizationId: autoOrg.id }); return; }
+    const extra = { freeAgentIds: freeAgentIds.filter((id) => departed.includes(id)), clubNames };
+    if (!organizationsEnabled) { onSave({ ...base, organizationId: team?.organizationId || null }, null, extra); return; }
+    if (orgChoice !== "auto") { onSave({ ...base, organizationId: orgChoice }, null, extra); return; }
+    if (autoOrg) { onSave({ ...base, organizationId: autoOrg.id }, null, extra); return; }
     const created = { id: "org_" + uid(), name: name.trim(), rosterOverride: null };
-    onSave({ ...base, organizationId: created.id }, created);
+    onSave({ ...base, organizationId: created.id }, created, extra);
   };
   const [playerIds, setPlayerIds] = useState(team?.playerIds || []);
   // Nouvelle équipe : tant que la sélection n'a pas été touchée, on reprend le roster actif de
@@ -1202,6 +1203,15 @@ function TeamModal({ team, players, organizations = [], organizationsEnabled = f
     ? suggestRoster(name.trim(), orgChoice !== "auto" ? orgChoice : null)
     : null;
   const selectedIds = touched ? playerIds : (suggestion?.ids || []);
+  // Tournoi actuel : joueurs du roster actuel de l'équipe qui ne sont pas inscrits. On propose
+  // (décoché par défaut) de les rendre agents libres : ne pas jouer un tournoi ne veut pas
+  // forcément dire avoir quitté l'équipe.
+  const baseline = isEdit ? (team?.playerIds || []) : (suggestRoster && name.trim() ? suggestRoster(name.trim(), orgChoice !== "auto" ? orgChoice : null).ids : []);
+  const clubNames = new Set([normalizedTeamName(name), ...(suggestRoster && name.trim() ? [normalizedTeamName(suggestRoster(name.trim(), orgChoice !== "auto" ? orgChoice : null).teamName)] : [])]);
+  const departed = isCurrentTournament
+    ? baseline.filter((id) => !selectedIds.includes(id) && clubNames.has(normalizedTeamName(currentTeam(players.find((p) => p.id === id) || {}))))
+    : [];
+  const [freeAgentIds, setFreeAgentIds] = useState([]);
   const [search, setSearch] = useState("");
   const [newPlayerName, setNewPlayerName] = useState("");
 
@@ -1247,6 +1257,21 @@ function TeamModal({ team, players, organizations = [], organizationsEnabled = f
       {suggestion?.ids.length > 0 && (
         <div style={{ fontSize: 12, color: "var(--steel)", marginBottom: 8 }}>
           Roster actif de {suggestion.teamName} repris automatiquement — coche ou décoche pour l'ajuster.
+        </div>
+      )}
+      {departed.length > 0 && (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 10, marginBottom: 8, fontSize: 13 }}>
+          <span className="vt-label">Pas inscrits à ce tournoi</span>
+          {departed.map((id) => (
+            <label key={id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, cursor: "pointer" }}>
+              <input type="checkbox" checked={freeAgentIds.includes(id)}
+                onChange={() => setFreeAgentIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))} />
+              <span>{players.find((p) => p.id === id)?.name || "?"} a quitté l'équipe → <strong>agent libre</strong></span>
+            </label>
+          ))}
+          <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}>
+            Laisse décoché si le joueur fait toujours partie de l'équipe (remplaçant non inscrit, absent…).
+          </div>
         </div>
       )}
       {isCurrentTournament && (
@@ -2924,10 +2949,21 @@ function MemberTable({ rows, active, onOpenPlayer, detailed }) {
   );
 }
 
-function RosterEditModal({ teamName, organization, players, currentIds, onClose, onSave }) {
+function RosterEditModal({ teamName, organization, players, currentIds, teamNames = new Set(), onClose, onSave }) {
   const [name, setName] = useState(organization?.name || teamName);
   const [selected, setSelected] = useState(currentIds);
   const [search, setSearch] = useState("");
+  // joueurs retirés : rendus agents libres par défaut (on peut décocher, ex. s'il a rejoint
+  // une autre équipe : son transfert se fait alors depuis son profil)
+  const [keepClub, setKeepClub] = useState(() => new Set());
+  const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+  const declaresThisClub = (id) => teamNames.has(String(currentTeam(players.find((p) => p.id === id) || {}) || "").trim().toLowerCase());
+  const removed = currentIds.filter((id) => !selected.includes(id) && declaresThisClub(id));
+  const added = selected.filter((id) => !currentIds.includes(id));
+  const changes = () => ({
+    joinIds: added,
+    freeAgentIds: removed.filter((id) => !keepClub.has(id)),
+  });
   const toggle = (id) => setSelected((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   const filtered = players
     .filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
@@ -2939,8 +2975,10 @@ function RosterEditModal({ teamName, organization, players, currentIds, onClose,
       </Field>
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>
         Par défaut, le roster actif vient du dernier tournoi de l'équipe. Corrige-le ici si besoin
-        (joueur signé qui n'a encore rien joué, départ…). Les 5 joueurs qui ont le plus joué
-        récemment comptent pour l'Elo de l'équipe, les autres apparaissent comme remplaçants.
+        (joueur signé qui n'a encore rien joué, départ…) : ta correction fait foi. Les joueurs
+        ajoutés sont transférés sur leur profil ; pour les joueurs retirés, choisis ci-dessous
+        s'ils deviennent agents libres. Les 5 joueurs qui ont le plus joué récemment comptent
+        pour l'Elo de l'équipe, les autres apparaissent comme remplaçants.
       </div>
       <div className="vt-label" style={{ marginBottom: 6 }}>Joueurs ({selected.length})</div>
       <input className="vt-input" style={{ width: "100%", marginBottom: 8 }} placeholder="Rechercher un joueur…" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -2953,13 +2991,42 @@ function RosterEditModal({ teamName, organization, players, currentIds, onClose,
           </label>
         ))}
       </div>
+      {(added.length > 0 || removed.length > 0) && (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 12, marginTop: 12, fontSize: 13 }}>
+          {added.length > 0 && (
+            <div style={{ marginBottom: removed.length ? 10 : 0 }}>
+              <span className="vt-label">Arrivées</span>
+              <div style={{ marginTop: 4 }}>{added.map(nameOf).join(", ")} — transféré{added.length > 1 ? "s" : ""} vers {name.trim() || teamName} sur {added.length > 1 ? "leur" : "son"} profil.</div>
+            </div>
+          )}
+          {removed.length > 0 && (
+            <div>
+              <span className="vt-label">Départs</span>
+              {removed.map((id) => (
+                <label key={id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, cursor: "pointer" }}>
+                  <input type="checkbox" checked={!keepClub.has(id)} onChange={() => setKeepClub((set) => {
+                    const next = new Set(set);
+                    if (next.has(id)) next.delete(id); else next.add(id);
+                    return next;
+                  })} />
+                  <span>{nameOf(id)} devient <strong>agent libre</strong></span>
+                </label>
+              ))}
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}>
+                Décoche si le joueur a rejoint une autre équipe : fais alors son transfert depuis son profil.
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
-        <button className="vt-btn vt-cut-sm" onClick={() => onSave({ ...organization, name: name.trim() || teamName, rosterOverride: null })}>
+        <button className="vt-btn vt-cut-sm" onClick={() => onSave({ ...organization, name: name.trim() || teamName, rosterOverride: null }, {})}>
           Revenir au roster automatique
         </button>
         <div style={{ display: "flex", gap: 8 }}>
           <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
-          <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => onSave({ ...organization, name: name.trim() || teamName, rosterOverride: selected })}>Enregistrer</button>
+          <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => onSave({ ...organization, name: name.trim() || teamName, rosterOverride: selected }, changes())}>Enregistrer</button>
         </div>
       </div>
     </ModalShell>
@@ -3170,7 +3237,8 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
           players={players}
           currentIds={active.map((r) => r.id)}
           onClose={() => setEditingRoster(false)}
-          onSave={(org) => { onSaveOrganization(org); setEditingRoster(false); }}
+          teamNames={orgNames(teamKey, tournaments, entry.organization)}
+          onSave={(org, changes) => { onSaveOrganization(org, changes, orgNames(teamKey, tournaments, entry.organization)); setEditingRoster(false); }}
         />
       )}
     </div>
@@ -3374,9 +3442,28 @@ export default function App() {
   };
   const removeCustomMap = (name) => updateGameSettings("maps", gameSettings.maps.filter((m) => m !== name));
 
-  const saveOrganization = (org) => {
+  // Met les profils à jour : arrivées transférées vers l'équipe, départs rendus agents libres
+  const applyRosterChanges = ({ joinIds = [], freeAgentIds = [] } = {}, teamName, teamNames, date) => {
+    if (!joinIds.length && !freeAgentIds.length) return;
+    const inThisClub = (p) => teamNames.has(normalizedTeamName(currentTeam(p)));
+    const nextPlayers = players.map((p) => {
+      if (joinIds.includes(p.id) && !inThisClub(p)) return transferPlayer(p, teamName, date);
+      if (freeAgentIds.includes(p.id) && inThisClub(p)) return transferPlayer(p, "", date);
+      return p;
+    });
+    const moved = changedPlayers(players, nextPlayers);
+    if (!moved.length) return;
+    setPlayers(nextPlayers);
+    persist(() => upsertPlayersDb(moved), "la mise à jour des profils (arrivées / départs)");
+  };
+
+  const saveOrganization = (org, changes = null, teamNames = null) => {
     setOrganizations((prev) => (prev.some((o) => o.id === org.id) ? prev.map((o) => (o.id === org.id ? org : o)) : [...prev, org]));
     persist(() => upsertOrganizationDb(org), `la sauvegarde de l'organisation ${org.name}`);
+    if (changes && teamNames) {
+      const names = new Set([...teamNames, normalizedTeamName(org.name)]);
+      applyRosterChanges(changes, org.name, names, new Date().toISOString().slice(0, 10));
+    }
   };
 
   const toggleHiddenTeam = (teamName) => {
@@ -3487,7 +3574,7 @@ export default function App() {
     return { teamName: name, ids };
   };
 
-  const saveTeam = (tournamentId, team, newOrganization = null) => {
+  const saveTeam = (tournamentId, team, newOrganization = null, extra = {}) => {
     // l'organisation doit exister avant l'équipe qui la référence (les écritures sont en file)
     if (newOrganization) saveOrganization(newOrganization);
 
@@ -3497,7 +3584,13 @@ export default function App() {
       const tournament = tournaments.find((t) => t.id === tournamentId);
       const date = tournament?.date || new Date().toISOString().slice(0, 10);
       const names = orgNames(orgKeyOf(team), [...tournaments, { teams: [team] }], newOrganization || organizations.find((o) => o.id === team.organizationId));
+      (extra.clubNames || []).forEach((n) => names.add(n));
+      const departures = extra.freeAgentIds || [];
       const nextPlayers = players.map((p) => {
+        // départ confirmé : le joueur n'est pas inscrit et a quitté l'équipe → agent libre
+        if (departures.includes(p.id) && !team.playerIds.includes(p.id)) {
+          return names.has(normalizedTeamName(currentTeam(p))) ? transferPlayer(p, "", date) : p;
+        }
         if (!team.playerIds.includes(p.id)) return p;
         if (names.has(normalizedTeamName(currentTeam(p)))) return p;
         return transferPlayer(p, team.name, date);
@@ -3927,7 +4020,7 @@ export default function App() {
           isCurrentTournament={isCurrentTournament(activeTournament.id)}
           onCreatePlayer={quickCreatePlayer}
           onClose={() => { setModal(null); setEditingTeam(null); }}
-          onSave={(team, newOrganization) => saveTeam(activeTournament.id, team, newOrganization)}
+          onSave={(team, newOrganization, extra) => saveTeam(activeTournament.id, team, newOrganization, extra)}
         />
       )}
       {modal === "addTournamentMatch" && activeTournament && (
