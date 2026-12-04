@@ -296,7 +296,9 @@ export function currentMainRoster(key, tournaments, config = ELO_CONFIG, rosterO
     });
   }
   let candidates = rosterOverride?.length ? rosterOverride : (last?.team.playerIds || []);
-  if (players) {
+  // Un roster corrigé à la main FAIT FOI : il n'est pas filtré par les profils (c'est son
+  // enregistrement qui met les profils à jour). Sinon, le profil des joueurs fait foi.
+  if (players && !rosterOverride?.length) {
     // un seul club à la fois : on retire les joueurs partis ailleurs ou agents libres, et on
     // ajoute ceux dont le profil indique qu'ils ont rejoint ce club (recrue sans match joué)
     const names = orgNames(key, tournaments, organization);

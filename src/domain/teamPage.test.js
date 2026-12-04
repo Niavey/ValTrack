@@ -106,6 +106,16 @@ describe("transferts et agents libres", () => {
     expect(all).not.toContain("soc");
   });
 
+  it("un roster corrigé à la main fait foi, même si un profil indique un autre club", () => {
+    // le profil de soc indique encore Anatolia, mais il est ajouté à la main chez Fire Flux
+    const players = base.map((p) => (p.id === "soc" ? { ...p, teamHistory: history({ team: "Anatolia" }) } : p));
+    const override = [{ id: orgKeyOf({ name: "Fire Flux" }), name: "Fire Flux", rosterOverride: ["f1", "f2", "f3", "f4", "soc"] }];
+    const ff = computeTeamElo([t], undefined, override, players).find((r) => r.name === "Fire Flux");
+    expect(ff.manualRoster).toBe(true);
+    expect(ff.roster.map((r) => r.id)).toContain("soc");
+    expect(ff.roster.map((r) => r.id)).not.toContain("f5");
+  });
+
   it("sans historique d'équipe sur le profil, on se fie aux tournois (comme avant)", () => {
     const ranking = computeTeamElo([t], undefined, [], base);
     expect(ranking.find((r) => r.name === "Anatolia").roster.map((r) => r.id)).toContain("soc");
