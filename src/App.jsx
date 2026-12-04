@@ -12,7 +12,7 @@ import {
   setTeamLogoDb, setHiddenTeamDb, upsertOrganizationDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
 } from "./valtrackDb";
 import { computeMvpMjCounts, collectMatchRecords, collectMatchDurationRecords, validRecordEntries, pickBest, pickWorst } from "./domain/records.js";
-import { ELO_MAX, ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames } from "./domain/elo.js";
+import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments } from "./domain/elo.js";
 import { buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
 import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
@@ -22,7 +22,7 @@ import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgent
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary, unknownSidePlayers } from "./domain/participation.js";
 import { validateMatch } from "./domain/matchValidation.js";
-import { FILTER_TYPES, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
+import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 const STORAGE_KEY = "vt_players_v2";
@@ -601,6 +601,24 @@ function AddMatchModal({ player, onClose, onSave }) {
   );
 }
 
+// État des sauvegardes vers Supabase (les modifications s'affichent avant d'être enregistrées)
+function SaveStatus({ pending, failed, saved, onRetry }) {
+  const base = { fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" };
+  if (failed > 0) {
+    return (
+      <span style={{ ...base, color: "var(--red)" }} title="Une ou plusieurs modifications n'ont pas pu être enregistrées dans Supabase">
+        ⚠ Non enregistré
+        <button className="vt-btn vt-cut-sm" style={{ padding: "4px 8px", fontSize: 10 }} onClick={onRetry}>Réessayer</button>
+      </span>
+    );
+  }
+  if (pending > 0) {
+    return <span style={{ ...base, color: "var(--text-dim)" }}><Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} /> Sauvegarde…</span>;
+  }
+  if (saved) return <span style={{ ...base, color: "var(--green)" }} title="Toutes les modifications sont enregistrées dans Supabase">● Enregistré</span>;
+  return null;
+}
+
 // ---------- connexion (Supabase Auth) ----------
 function LoginModal({ onClose }) {
   const [email, setEmail] = useState("");
@@ -735,10 +753,8 @@ function PlayerSortHeader({ sortKey, sortDir, onClick }) {
 
 function DataFiltersPanel({ filters, onChange, tournaments }) {
   const years = useMemo(() => [...new Set((tournaments || []).map(tournamentYear).filter(Boolean))].sort((a, b) => b.localeCompare(a)), [tournaments]);
-  const tournamentOptions = useMemo(() => [...(tournaments || [])].sort((a, b) => {
-    const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
-    return dateCmp || a.name.localeCompare(b.name, "fr", { sensitivity: "base" });
-  }), [tournaments]);
+  // même ordre que l'Elo (un tournoi sans date est le plus récent), du plus récent au plus ancien
+  const tournamentOptions = useMemo(() => [...chronologicalTournaments(tournaments)].reverse(), [tournaments]);
   const teams = useMemo(() => {
     const names = new Map();
     (tournaments || []).forEach((t) => (t.teams || []).forEach((team) => {
@@ -811,7 +827,7 @@ function DataFiltersPanel({ filters, onChange, tournaments }) {
 }
 
 // ---------- leaderboard ----------
-function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, teamLogos }) {
+function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, teamLogos, showEvolution = true }) {
   const deferredQuery = useDeferredValue(query);
   const rows = useMemo(() => {
     const normalizedQuery = deferredQuery.trim().toLowerCase();
@@ -867,7 +883,7 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
                 <td style={{ padding: "12px 14px", position: "relative", overflow: "hidden" }}>
                   {player.nationality && <span className="vt-flag-row"><CountryFlag code={player.nationality} style={{ width: 46, height: 32 }} /></span>}
                   <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
-                    {rank === 1 && <span className="vt-ping" title="Meilleur sur cette colonne" />}
+                    {rank === 1 && sortKey !== "name" && sortKey !== "nationality" && <span className="vt-ping" title="Meilleur sur cette colonne" />}
                     {logo ? <img src={logo} className="vt-logo" alt="" /> : isFreeAgent(player) && <FreeAgentIcon />}
                     <div>
                       <div className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{player.name}</div>
@@ -876,7 +892,7 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
                   </div>
                 </td>
                 {STAT_FIELDS.map((f) => (
-                  <td key={f.key} className="vt-mono" style={{ padding: "12px 14px", textAlign: "right", color: evolutionColor(player, f) || "var(--text)" }}>
+                  <td key={f.key} className="vt-mono" style={{ padding: "12px 14px", textAlign: "right", color: (showEvolution && evolutionColor(player, f)) || "var(--text)" }}>
                     {fmtStat(player.stats[f.key], f)}
                   </td>
                 ))}
@@ -1862,13 +1878,14 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
       {!alreadyApplied && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, cursor: "pointer" }}>
           <input type="checkbox" checked={applyToStats} onChange={(e) => setApplyToStats(e.target.checked)} />
-          <span style={{ fontSize: 13 }}>Ajouter ces stats au classement général</span>
+          <span style={{ fontSize: 13 }}>Ajouter aux statistiques carrière</span>
         </label>
       )}
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
         {alreadyApplied
-          ? "Ce match compte déjà dans le classement. Toute modification des stats sera répercutée automatiquement."
-          : "Décoche pour enregistrer un match passé (backfill) sans fausser les stats actuelles — tu pourras l'appliquer plus tard depuis la liste des matchs."}
+          ? "Ce match compte dans les statistiques carrière. Toute modification des stats y sera répercutée automatiquement."
+          : "Décoche pour enregistrer un match passé (backfill) sans modifier les statistiques carrière — tu pourras l'y ajouter plus tard depuis la liste des matchs."}
+        {" "}Dans tous les cas, le match est utilisé pour l'Elo, les records et les statistiques historiques.
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
@@ -1980,7 +1997,7 @@ function TournamentsList({ tournaments, onOpen, teamLogos }) {
   }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      {[...tournaments].sort((a, b) => (b.date || "").localeCompare(a.date || "")).map((t) => {
+      {[...chronologicalTournaments(tournaments)].reverse().map((t) => {
         const winner = t.teams.find((x) => x.id === t.winnerTeamId);
         const logo = winner ? getLogo(teamLogos, winner.name) : null;
         return (
@@ -2127,16 +2144,16 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
                   })()}
                   <div style={{ marginTop: 4 }}>
                     {m.appliedToStats ? (
-                      <span style={{ fontSize: 11, color: "var(--green)" }}>✓ Appliqué au classement</span>
+                      <span style={{ fontSize: 11, color: "var(--green)" }}>✓ Dans les statistiques carrière</span>
                     ) : (
-                      <span style={{ fontSize: 11, color: "var(--text-dim)" }}>Pas encore appliqué</span>
+                      <span style={{ fontSize: 11, color: "var(--text-dim)" }} title="Le match compte déjà pour l'Elo, les records et les statistiques historiques">Hors statistiques carrière</span>
                     )}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                   {!m.appliedToStats && (
                     <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onApplyMatch(m.id)}>
-                      Appliquer au classement
+                      Ajouter aux stats carrière
                     </button>
                   )}
                   <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px" }} onClick={() => onEditMatch(m)}><Pencil size={12} /></button>
@@ -2418,7 +2435,7 @@ function RecordsView({ tournaments, players, filters, onFiltersChange }) {
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>
         Sur chaque match, le meilleur rating toutes équipes confondues est le MVP ; le meilleur
         rating de l'équipe adverse au MVP est nommé MJ. Comptés sur tous les matchs enregistrés,
-        appliqués au classement général ou non.
+        ajoutés aux statistiques carrière ou non.
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10 }}>
         <RankedCountList title="Plus de MVP" rows={topMvp} countKey="mvp" unit="MVP" />
@@ -2433,6 +2450,8 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
   const playerNames = useMemo(() => new Map(players.map((p) => [p.id, p.name])), [players]);
   const hiddenSet = new Set(hiddenTeams);
   const visible = ranking.filter((t) => !hiddenSet.has(t.name.trim().toLowerCase()));
+  const eloMin = Math.min(...visible.map((t) => t.elo));
+  const eloMax = Math.max(...visible.map((t) => t.elo));
   const hidden = ranking.filter((t) => hiddenSet.has(t.name.trim().toLowerCase()));
 
   if (ranking.length === 0) {
@@ -2459,7 +2478,7 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
           const rank = i + 1;
           const medal = rank === 1 ? "vt-medal-1" : rank === 2 ? "vt-medal-2" : rank === 3 ? "vt-medal-3" : "";
           const logo = getLogo(teamLogos, team.name);
-          const pct = Math.round((team.elo / ELO_MAX) * 100);
+          const pct = eloBarPercent(team.elo, eloMin, eloMax);
           const last = team.history[team.history.length - 1];
           return (
             <div
@@ -2889,6 +2908,13 @@ function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer
   );
 }
 
+// Barre d'Elo relative aux équipes classées : la plus faible à ~5 %, la meilleure à 100 %.
+// (Sur une échelle 0-2000, 1000 et 1300 donnaient 50 % et 65 % : les écarts étaient invisibles.)
+function eloBarPercent(elo, min, max) {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max - min < 1) return 100;
+  return Math.round(5 + ((elo - min) / (max - min)) * 95);
+}
+
 // ---------- page équipe ----------
 const MEMBER_COLUMNS = [
   { key: "match", label: "Matchs", decimals: 0 },
@@ -3073,7 +3099,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
   const isHidden = hiddenTeams.includes(entry.name.trim().toLowerCase());
   const totalGames = wins + losses;
   const winRate = totalGames ? Math.round((wins / totalGames) * 100) : 0;
-  const pct = Math.round((entry.elo / ELO_MAX) * 100);
+  const pct = eloBarPercent(entry.elo, data.eloRange.min, data.eloRange.max);
   const canEditRoster = organizationsEnabled && Boolean(entry.organization);
 
   return (
@@ -3301,16 +3327,34 @@ export default function App() {
   // after a newer one and overwrite it. A failure stays on screen until it is dismissed — a
   // later successful save does not hide it, because the failed change is still missing.
   const writeQueue = useRef(Promise.resolve());
+  // état de sauvegarde affiché en haut de l'écran : en cours / enregistré / non enregistré
+  const [pendingWrites, setPendingWrites] = useState(0);
+  const [hasSaved, setHasSaved] = useState(false);
+  const failedWrites = useRef([]);
+  const [failedCount, setFailedCount] = useState(0);
   const persist = (write, context = "sauvegarde") => {
+    setPendingWrites((n) => n + 1);
     writeQueue.current = writeQueue.current
       .then(write)
+      .then(() => setHasSaved(true))
       .catch((error) => {
+        failedWrites.current.push({ write, context });
+        setFailedCount(failedWrites.current.length);
         console.error(`[ValTrack] Échec ${context}:`, error);
         const denied = error?.code === "42501" || /row-level security/i.test(error?.message || "");
         setSaveError(denied
           ? `Modification refusée (${context}) : connecte-toi pour modifier les données. Recharge la page pour retrouver l'état enregistré.`
           : `Échec de ${context} dans Supabase : ${error?.message || String(error)}. Recharge la page pour vérifier ce qui a été enregistré.`);
-      });
+      })
+      .finally(() => setPendingWrites((n) => Math.max(0, n - 1)));
+  };
+  // relance les écritures qui ont échoué, dans le même ordre
+  const retryFailedWrites = () => {
+    const toRetry = failedWrites.current;
+    failedWrites.current = [];
+    setFailedCount(0);
+    setSaveError("");
+    toRetry.forEach(({ write, context }) => persist(write, context));
   };
 
   // session Supabase (connexion facultative tant que les règles RLS ne l'exigent pas)
@@ -3371,9 +3415,11 @@ export default function App() {
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
         // progressivement sans empêcher le classement, la recherche ou les tris de fonctionner.
         loadTeamLogosDb((teamKey, url) => {
-          if (!cancelled) {
-            setTeamLogos((prev) => ({ ...prev, [teamKey]: url }));
-          }
+          // ancien logo migré : arrive seul
+          if (!cancelled) setTeamLogos((prev) => ({ ...prev, [teamKey]: url }));
+        }, (batch) => {
+          // tous les logos déjà migrés : appliqués d'un coup
+          if (!cancelled) setTeamLogos((prev) => ({ ...prev, ...batch }));
         }).catch((logoError) => {
           console.warn("[ValTrack] Chargement des logos en arrière-plan impossible :", logoError);
         });
@@ -3826,6 +3872,7 @@ export default function App() {
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {!loaded && <Loader2 className="vt-mono" size={18} style={{ animation: "spin 1s linear infinite", color: "var(--text-dim)" }} />}
+            <SaveStatus pending={pendingWrites} failed={failedCount} saved={hasSaved} onRetry={retryFailedWrites} />
             {supabase && (session ? (
               <>
                 <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{session.user?.email}</span>
@@ -3957,6 +4004,9 @@ export default function App() {
               sortDir={sortDir}
               onSort={toggleSort}
               teamLogos={teamLogos}
+              // vert/rouge = évolution depuis le dernier match, valable seulement pour les stats
+              // carrière : avec un filtre (année, tournoi…), la comparaison n'aurait pas de sens
+              showEvolution={!hasScopedDataFilter(dataFilters)}
             />
           </>
         )}

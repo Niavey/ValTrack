@@ -121,15 +121,16 @@ async function fetchAll(table, columns = "*", applyFilter = null) {
   return out;
 }
 
-async function fetchTeamLogosSafely(onLogo) {
+async function fetchTeamLogosSafely(onLogo, onBatch) {
   ensureConfigured();
   console.log("[ValTrack] Chargement / migration progressive des logos...");
 
   // Logos déjà migrés (simples URL) : une seule requête pour tous.
   const migrated = await fetchAll("team_logos", "team_key,data_url", (q) => q.not("data_url", "like", "data:%"));
-  for (const row of migrated) {
-    if (row.data_url && typeof onLogo === "function") onLogo(row.team_key, row.data_url);
-  }
+  // appliqués d'un seul coup (un seul rafraîchissement de l'écran au lieu d'un par logo)
+  const batch = Object.fromEntries(migrated.filter((row) => row.data_url).map((row) => [row.team_key, row.data_url]));
+  if (typeof onBatch === "function") onBatch(batch);
+  else if (typeof onLogo === "function") Object.entries(batch).forEach(([k, url]) => onLogo(k, url));
 
   // Anciens logos encore en base64 : on ne récupère que leurs clés (les Data URL sont lourdes),
   // puis on les traite un par un.
@@ -367,11 +368,15 @@ export async function loadValtrackData() {
   return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, organizationsEnabled, gameSettings, gameSettingsEnabled };
 }
 
-export async function loadTeamLogosDb(onLogo) {
+export async function loadTeamLogosDb(onLogo, onBatch) {
   const logos = {};
   await fetchTeamLogosSafely((teamKey, url) => {
     logos[teamKey] = url;
     if (typeof onLogo === "function") onLogo(teamKey, url);
+  }, (batch) => {
+    Object.assign(logos, batch);
+    if (typeof onBatch === "function") onBatch(batch);
+    else if (typeof onLogo === "function") Object.entries(batch).forEach(([k, url]) => onLogo(k, url));
   });
   return logos;
 }

@@ -63,3 +63,12 @@ describe("palmarès : Split VCT vs Split T2", () => {
     expect(t2.reasons.join(" ")).toContain("Split T2");
   });
 });
+
+describe("palmarès pondéré par la participation au tournoi", () => {
+  it("un remplaçant qui n'a joué aucune map ne tire aucun point du trophée", () => {
+    const titulaire = classifyMember(member({ since: "2025-01-01", until: "2025-06-01", matches: 20, rating: 1.0, trophies: [{ type: "Champions", participation: 1 }] }), TEAM_RATING);
+    const remplacant = classifyMember(member({ since: "2025-01-01", until: "2025-06-01", matches: 20, rating: 1.0, trophies: [{ type: "Champions", participation: 0 }] }), TEAM_RATING);
+    expect(titulaire.scores.trophyPoints).toBe(5);
+    expect(remplacant.scores.trophyPoints).toBe(0);
+  });
+});
