@@ -70,6 +70,7 @@ export function collectMatchRecords(tournaments, players) {
         buckets[format].push({
           playerId,
           playerName: player.name,
+          matchId: m.id,
           tournamentName: t.name,
           matchLabel: m.label,
           opponentName: (onTeamA ? teamB?.name : teamA?.name) || "",
@@ -102,6 +103,7 @@ export function collectMatchDurationRecords(tournaments) {
       const teamB = t.teams.find((x) => x.id === m.teamBId);
       const totalRounds = (m.mapScores || []).reduce((s, ms) => s + num(ms.a) + num(ms.b), 0);
       buckets[format].push({
+        matchId: m.id,
         tournamentName: t.name,
         matchLabel: m.label,
         teamAName: teamA?.name || "?",

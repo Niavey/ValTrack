@@ -1,16 +1,17 @@
 // Adresses des pages (dans le « # » de l'URL, pour fonctionner sur n'importe quel hébergement) :
 //   #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
+//   #/match/<id> · #/donnees (qualité des données)
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
 // mettre une page en favori.
 
 const LISTS = {
   leaderboard: "classement", tournaments: "tournois", records: "records",
-  teams: "equipes", agents: "agents", maps: "maps",
+  teams: "equipes", agents: "agents", maps: "maps", quality: "donnees",
 };
 const DETAILS = {
   player: ["joueur", "id"], tournament: ["tournoi", "id"], team: ["equipe", "key"],
-  agent: ["agent", "agent"], map: ["map", "map"],
+  agent: ["agent", "agent"], map: ["map", "map"], match: ["match", "id"],
 };
 
 export function viewToHash(view) {

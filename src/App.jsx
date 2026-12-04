@@ -23,13 +23,30 @@ import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary, unknownSidePlayers } from "./domain/participation.js";
 import { validateMatch } from "./domain/matchValidation.js";
 import { viewToHash, hashToView } from "./routing.js";
+import { buildMatchPage, findMatch } from "./domain/matchPage.js";
+import { computeDataQuality, ISSUE_LABELS } from "./domain/dataQuality.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 // Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
 // (securite-rls.sql). Sans connexion, tous les boutons de modification sont masqués.
 const CanEditContext = createContext(true);
 const useCanEdit = () => useContext(CanEditContext);
+// Navigation depuis n'importe quel composant (liens vers un match, une équipe…)
+const NavigateContext = createContext(() => {});
+const useNavigate = () => useContext(NavigateContext);
+
+// Lien vers la page d'un match (texte simple si l'identifiant est inconnu)
+function MatchLink({ id, children }) {
+  const navigate = useNavigate();
+  if (!id) return <>{children}</>;
+  return (
+    <button type="button" className="vt-link" title="Voir le match"
+      onClick={(e) => { e.stopPropagation(); navigate({ name: "match", id }); }}>
+      {children}
+    </button>
+  );
+}
 
 const STORAGE_KEY = "vt_players_v2";
 const TOURNAMENTS_KEY = "vt_tournaments_v1";
@@ -154,6 +171,8 @@ const Styles = () => (
     }
     .vt-th:hover { color: var(--text); }
     .vt-row:hover { background: rgba(255,255,255,0.03); }
+    .vt-link { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255,255,255,0.25); text-underline-offset: 2px; }
+    .vt-link:hover { color: var(--text); text-decoration-color: var(--steel); }
     /* classement : en-tête et colonnes # / Joueur toujours visibles pendant le défilement */
     .vt-board thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
     .vt-board tbody td { border-bottom: 1px solid var(--line); }
@@ -1198,7 +1217,7 @@ function EloHistory({ history }) {
                 <>
                   <span style={{ color: h.result === "W" ? "var(--green)" : "var(--red)", fontWeight: 700, marginRight: 6 }}>{h.result}</span>
                   {h.teamName} vs {h.opponentName}
-                  <span style={{ color: "var(--text-dim)" }}> — {h.tournamentName} · {h.matchLabel}</span>
+                  <span style={{ color: "var(--text-dim)" }}> — {h.tournamentName} · <MatchLink id={h.matchId}>{h.matchLabel}</MatchLink></span>
                   {h.participation < 1 && <span style={{ color: "var(--text-dim)", fontSize: 11 }}> · participation ×{h.participation.toFixed(2)}</span>}
                 </>
               )}
@@ -2311,7 +2330,7 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
             return (
               <div key={m.id} style={{ padding: "12px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                 <div>
-                  <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}>{m.label}</div>
+                  <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}><MatchLink id={m.id}>{m.label}</MatchLink></div>
                   <div style={{ fontSize: 14 }}>
                     {teamA?.name || "?"} <span style={{ color: "var(--text-dim)" }}>vs</span> {teamB?.name || "?"}
                     {winner && <span style={{ marginLeft: 10, color: "var(--gold)", fontSize: 12 }}><Crown size={11} style={{ display: "inline", marginRight: 3 }} />{winner.name}</span>}
@@ -2379,7 +2398,7 @@ function RecordCard({ field, entries }) {
         <span className="vt-mono" style={{ color: "var(--gold)", fontWeight: 700, marginLeft: "auto" }}>{fmt(top[field.key])}</span>
       </div>
       <div style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 22, marginBottom: showBottom ? 10 : 0 }}>
-        {top.tournamentName} · {top.matchLabel}{top.opponentName ? ` vs ${top.opponentName}` : ""}
+        {top.tournamentName} · <MatchLink id={top.matchId}>{top.matchLabel}</MatchLink>{top.opponentName ? ` vs ${top.opponentName}` : ""}
       </div>
 
       {showBottom && (
@@ -2390,7 +2409,7 @@ function RecordCard({ field, entries }) {
             <span className="vt-mono" style={{ color: "var(--text-dim)", marginLeft: "auto" }}>{fmt(bottom[field.key])}</span>
           </div>
           <div style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 22 }}>
-            {bottom.tournamentName} · {bottom.matchLabel}{bottom.opponentName ? ` vs ${bottom.opponentName}` : ""}
+            {bottom.tournamentName} · <MatchLink id={bottom.matchId}>{bottom.matchLabel}</MatchLink>{bottom.opponentName ? ` vs ${bottom.opponentName}` : ""}
           </div>
         </>
       )}
@@ -2416,7 +2435,7 @@ function MatchDurationCard({ title, entries }) {
               <span className="vt-mono" style={{ color: "var(--gold)", fontWeight: 700, marginLeft: "auto" }}>{longest.totalRounds} rounds</span>
             </div>
             <div style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 22, marginBottom: showShortest ? 10 : 0 }}>
-              {longest.tournamentName} · {longest.matchLabel} — {longest.teamAName} vs {longest.teamBName}
+              {longest.tournamentName} · <MatchLink id={longest.matchId}>{longest.matchLabel}</MatchLink> — {longest.teamAName} vs {longest.teamBName}
             </div>
             {showShortest && (
               <>
@@ -2426,7 +2445,7 @@ function MatchDurationCard({ title, entries }) {
                   <span className="vt-mono" style={{ color: "var(--text-dim)", marginLeft: "auto" }}>{shortest.totalRounds} rounds</span>
                 </div>
                 <div style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 22 }}>
-                  {shortest.tournamentName} · {shortest.matchLabel} — {shortest.teamAName} vs {shortest.teamBName}
+                  {shortest.tournamentName} · <MatchLink id={shortest.matchId}>{shortest.matchLabel}</MatchLink> — {shortest.teamAName} vs {shortest.teamBName}
                 </div>
               </>
             )}
@@ -2470,7 +2489,7 @@ function PersonalRecordCard({ field, entries }) {
         <span className="vt-mono" style={{ color: "var(--green)", fontWeight: 700 }}>{fmt(best[field.key])}</span>
       </div>
       <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: showWorst ? 8 : 0 }}>
-        {best.tournamentName} · {best.matchLabel}{best.opponentName ? ` vs ${best.opponentName}` : ""}
+        {best.tournamentName} · <MatchLink id={best.matchId}>{best.matchLabel}</MatchLink>{best.opponentName ? ` vs ${best.opponentName}` : ""}
       </div>
       {showWorst && (
         <>
@@ -2479,7 +2498,7 @@ function PersonalRecordCard({ field, entries }) {
             <span className="vt-mono" style={{ color: "var(--red)", fontWeight: 700 }}>{fmt(worst[field.key])}</span>
           </div>
           <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
-            {worst.tournamentName} · {worst.matchLabel}{worst.opponentName ? ` vs ${worst.opponentName}` : ""}
+            {worst.tournamentName} · <MatchLink id={worst.matchId}>{worst.matchLabel}</MatchLink>{worst.opponentName ? ` vs ${worst.opponentName}` : ""}
           </div>
         </>
       )}
@@ -2728,6 +2747,228 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// ---------- page Match ----------
+function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, onOpenPlayer, onOpenTeam }) {
+  const canEdit = useCanEdit();
+  const data = useMemo(() => buildMatchPage(matchId, tournaments), [matchId, tournaments]);
+  const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+  if (!data) {
+    return (
+      <div>
+        <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={() => onBack(null)}><ChevronLeft size={15} /> Tournois</button>
+        <div className="vt-panel vt-cut-sm" style={{ padding: 20, color: "var(--text-dim)" }}>Match introuvable.</div>
+      </div>
+    );
+  }
+  const { tournament, match, teamA, teamB, winnerId, mapsA, mapsB, eloA, eloB, maps, veto, rowsA, rowsB, unknownPlayers } = data;
+  const teamBlock = (team, side) => {
+    const logo = team ? getLogo(teamLogos, team.name) : null;
+    const won = team && winnerId === team.id;
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexDirection: side === "A" ? "row" : "row-reverse", minWidth: 0, flex: 1, justifyContent: "flex-start" }}>
+        {logo ? <img src={logo} className="vt-logo-lg" alt="" /> : null}
+        <div style={{ textAlign: side === "A" ? "left" : "right", minWidth: 0 }}>
+          <button type="button" className="vt-link vt-display" style={{ fontSize: 24, fontWeight: 700, textDecoration: "none", color: won ? "var(--text)" : "var(--text-dim)" }}
+            onClick={() => team && onOpenTeam(team)}>{team?.name || "?"}</button>
+          {won && <div className="vt-label" style={{ color: "var(--gold)" }}><Crown size={10} style={{ display: "inline", marginRight: 3 }} />Vainqueur</div>}
+        </div>
+      </div>
+    );
+  };
+  const eloLine = (e) => (e ? `${Math.round(e.before)} Elo · ${Math.round(e.expected * 100)} % de chances · ${e.delta >= 0 ? "+" : ""}${Math.round(e.delta)}` : "—");
+  const lineupCol = (ids, agents, igl) => (ids || []).map((id) => (
+    <div key={id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}>
+      {agents[id] ? <AgentFace agent={canonicalAgent(agents[id])} teamLogos={teamLogos} size={24} /> : <span style={{ width: 24 }} />}
+      <button type="button" className="vt-link" style={{ textDecoration: "none" }} onClick={() => onOpenPlayer(id)}>{nameOf(id)}</button>
+      {igl === id && <IglBadge title="IGL de ce match" />}
+    </div>
+  ));
+  const statsTable = (team, rows) => (
+    <div style={{ marginBottom: 18 }}>
+      <div className="vt-label" style={{ marginBottom: 6 }}>{team?.name || "?"}</div>
+      <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 980 }}>
+          <thead>
+            <tr style={{ borderBottom: "1px solid var(--line)" }}>
+              {["Joueur", "Agents", "Maps", "Rating", "ACS", "K / D / A", "KAST", "FK / FD", "Clutch", "Elo"].map((h, i) => (
+                <th key={h} className="vt-th" style={{ padding: "8px 10px", textAlign: i < 2 ? "left" : "right", cursor: "default" }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const st = r.stats || {};
+              return (
+                <tr key={r.id} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer" }} onClick={() => onOpenPlayer(r.id)}>
+                  <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
+                    <span className="vt-display" style={{ fontWeight: 600 }}>{nameOf(r.id)}</span>
+                    {r.mvp && <span className="vt-label" style={{ marginLeft: 6, color: "var(--gold)" }}>MVP</span>}
+                    {r.mj && <span className="vt-label" style={{ marginLeft: 6, color: "var(--steel)" }}>MJ</span>}
+                    {r.igl && <IglBadge title="IGL de ce match" />}
+                  </td>
+                  <td style={{ padding: "6px 10px" }}><div style={{ display: "flex", gap: 3 }}>{r.agents.map((a) => <AgentFace key={a} agent={a} teamLogos={teamLogos} size={26} />)}</div></td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{r.maps}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700 }}>{st.rating !== undefined && st.rating !== "" ? num(st.rating).toFixed(2) : "—"}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{st.acs !== undefined && st.acs !== "" ? Math.round(num(st.acs)) : "—"}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>{num(st.kill)} / {num(st.death)} / {num(st.assist)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{st.kast !== undefined && st.kast !== "" ? `${Math.round(normPct(st.kast))}%` : "—"}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{num(st.fk)} / {num(st.fd)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{num(st.clutch)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
+                    {r.elo ? (
+                      <span title={r.elo.participation < 1 ? `participation ×${r.elo.participation.toFixed(2)}` : undefined}>
+                        <span style={{ color: "var(--text-dim)" }}>{Math.round(r.elo.before)} → </span>{Math.round(r.elo.after)}
+                        <span style={{ marginLeft: 6, fontWeight: 700, color: r.elo.delta >= 0 ? "var(--green)" : "var(--red)" }}>{r.elo.delta >= 0 ? "+" : ""}{Math.round(r.elo.delta)}</span>
+                      </span>
+                    ) : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+  const pickLabel = (p) => (p === "A" ? `Pick ${teamA?.name || "A"}` : p === "B" ? `Pick ${teamB?.name || "B"}` : p === "decider" ? "Decider" : "");
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
+        <button className="vt-btn vt-cut-sm" onClick={() => onBack(tournament.id)}><ChevronLeft size={15} /> {tournament.name}</button>
+        {canEdit && <button className="vt-btn vt-cut-sm" onClick={() => onEdit(tournament, match)}><Pencil size={14} /> Modifier le match</button>}
+      </div>
+
+      <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 20 }}>
+        <div style={{ textAlign: "center", fontSize: 12, color: "var(--text-dim)", marginBottom: 12 }}>
+          {match.label} · {tournament.name}{tournament.date ? ` · ${tournament.date}` : ""}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          {teamBlock(teamA, "A")}
+          <div className="vt-mono vt-display" style={{ fontSize: 40, fontWeight: 700, whiteSpace: "nowrap" }}>
+            <span style={{ color: winnerId === teamA?.id ? "var(--text)" : "var(--text-dim)" }}>{mapsA}</span>
+            <span style={{ color: "var(--text-dim)", margin: "0 10px" }}>—</span>
+            <span style={{ color: winnerId === teamB?.id ? "var(--text)" : "var(--text-dim)" }}>{mapsB}</span>
+          </div>
+          {teamBlock(teamB, "B")}
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginTop: 12, fontSize: 12, color: "var(--text-dim)", flexWrap: "wrap" }}>
+          <span>Avant le match : {eloLine(eloA)}</span>
+          <span>{eloLine(eloB)}</span>
+        </div>
+      </div>
+
+      {unknownPlayers.length > 0 && (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 12, marginBottom: 16, border: "1px solid var(--red)", color: "var(--red)", fontSize: 13 }}>
+          Équipe inconnue : {unknownPlayers.map(nameOf).join(", ")} — stats ignorées dans les calculs.
+        </div>
+      )}
+
+      <div className="vt-label" style={{ marginBottom: 8 }}>Maps</div>
+      {maps.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun score de map saisi.</div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 10, marginBottom: 22 }}>
+          {maps.map((m) => (
+            <div key={m.index} className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
+                <span className="vt-display" style={{ fontWeight: 700, fontSize: 16 }}>
+                  Map {m.index + 1}{m.name && <> · <MapNameLink name={m.name} /></>}
+                </span>
+                <span className="vt-mono" style={{ fontWeight: 700 }}>
+                  <span style={{ color: m.a > m.b ? "var(--green)" : "var(--text-dim)" }}>{m.a}</span> – <span style={{ color: m.b > m.a ? "var(--green)" : "var(--text-dim)" }}>{m.b}</span>
+                </span>
+              </div>
+              {m.pick && <div className="vt-label" style={{ marginBottom: 8 }}>{pickLabel(m.pick)}</div>}
+              {(m.lineupA || m.lineupB) ? (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 13 }}>
+                  <div>{lineupCol(m.lineupA, m.agents, data.igl.A)}</div>
+                  <div>{lineupCol(m.lineupB, m.agents, data.igl.B)}</div>
+                </div>
+              ) : <div style={{ fontSize: 12, color: "var(--text-dim)" }}>Compo non saisie.</div>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(veto.bans.length > 0 || veto.picks.some((p) => p.by === "decider" && !p.played)) && (
+        <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 22 }}>
+          <span className="vt-label" style={{ marginRight: 8 }}>Veto</span>
+          {veto.bans.map((b, i) => <span key={i} style={{ marginRight: 12 }}>Ban {b.side === "A" ? teamA?.name : teamB?.name} : <strong style={{ color: "var(--text)" }}>{b.map}</strong></span>)}
+          {veto.picks.filter((p) => p.by === "decider" && !p.played).map((p) => <span key={p.map}>Decider non jouée : <strong style={{ color: "var(--text)" }}>{p.map}</strong></span>)}
+        </div>
+      )}
+
+      <div className="vt-label" style={{ marginBottom: 8 }}>Statistiques</div>
+      {rowsA.length + rowsB.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>Aucune stat de joueur saisie.</div>
+      ) : (
+        <>
+          {statsTable(teamA, rowsA)}
+          {statsTable(teamB, rowsB)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function MapNameLink({ name }) {
+  const navigate = useNavigate();
+  return <button type="button" className="vt-link" onClick={() => navigate({ name: "map", map: name })}>{name}</button>;
+}
+
+// ---------- qualité des données ----------
+function DataQualityView({ tournaments, onBack }) {
+  const q = useMemo(() => computeDataQuality(tournaments), [tournaments]);
+  const [openKind, setOpenKind] = useState(null);
+  const groups = Object.entries(ISSUE_LABELS)
+    .map(([kind, label]) => ({ kind, label, items: q.issues.filter((i) => i.kind === kind) }))
+    .filter((g) => g.items.length);
+  const colorOf = (v) => (v === null ? "var(--text-dim)" : v >= 0.9 ? "var(--green)" : v >= 0.6 ? "var(--gold)" : "var(--red)");
+  return (
+    <div>
+      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Tournois</button>
+      <h1 className="vt-display" style={{ fontSize: 28, fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>Qualité des données</h1>
+      <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 18 }}>
+        {q.totals.matches} matchs · {q.totals.maps} maps jouées. Plus les matchs sont complets, plus l'Elo, les rôles, les agents,
+        l'IGL et les records sont fiables.
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10, marginBottom: 24 }}>
+        {q.coverage.map((c) => (
+          <div key={c.key} className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+            <div className="vt-label" style={{ marginBottom: 6 }}>{c.label}</div>
+            <div className="vt-mono vt-display" style={{ fontSize: 26, fontWeight: 700, color: colorOf(c.value) }}>{c.value === null ? "—" : `${Math.round(c.value * 100)} %`}</div>
+            <div style={{ height: 4, background: "var(--panel-raised)", margin: "6px 0" }}><div style={{ height: "100%", width: `${Math.round((c.value || 0) * 100)}%`, background: colorOf(c.value) }} /></div>
+            <div style={{ fontSize: 11, color: "var(--text-dim)" }}>{c.count}</div>
+          </div>
+        ))}
+      </div>
+      <div className="vt-label" style={{ marginBottom: 8 }}>À compléter</div>
+      {groups.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14 }}>Rien à compléter : toutes les données sont renseignées.</div>
+      ) : groups.map((g) => (
+        <div key={g.kind} className="vt-panel vt-cut-sm" style={{ marginBottom: 8 }}>
+          <button type="button" onClick={() => setOpenKind(openKind === g.kind ? null : g.kind)}
+            style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", background: "none", border: "none", color: "var(--text)", cursor: "pointer", fontSize: 14 }}>
+            <span>{g.label}</span>
+            <span className="vt-mono" style={{ fontWeight: 700, color: "var(--gold)" }}>{g.items.length}{openKind === g.kind ? " ▴" : " ▾"}</span>
+          </button>
+          {openKind === g.kind && (
+            <div style={{ borderTop: "1px solid var(--line)", padding: "4px 14px 10px" }}>
+              {g.items.map((i) => (
+                <div key={i.kind + i.matchId} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", fontSize: 13, flexWrap: "wrap" }}>
+                  <span><MatchLink id={i.matchId}>{i.teams} · {i.label}</MatchLink> <span style={{ color: "var(--text-dim)" }}>— {i.tournamentName}{i.date ? ` (${i.date})` : ""}</span></span>
+                  <span style={{ color: "var(--text-dim)" }}>{i.detail}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -3431,7 +3672,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
           {bestGain ? (
             <>
               <div className="vt-mono" style={{ color: "var(--green)", fontWeight: 700, fontSize: 20 }}>+{Math.round(bestGain.delta)}</div>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {bestGain.opponentName} — {bestGain.tournamentName} · {bestGain.matchLabel}</div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {bestGain.opponentName} — {bestGain.tournamentName} · <MatchLink id={bestGain.matchId}>{bestGain.matchLabel}</MatchLink></div>
             </>
           ) : <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune victoire enregistrée.</div>}
         </div>
@@ -3440,7 +3681,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
           {worstLoss ? (
             <>
               <div className="vt-mono" style={{ color: "var(--red)", fontWeight: 700, fontSize: 20 }}>{Math.round(worstLoss.delta)}</div>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {worstLoss.opponentName} — {worstLoss.tournamentName} · {worstLoss.matchLabel}</div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {worstLoss.opponentName} — {worstLoss.tournamentName} · <MatchLink id={worstLoss.matchId}>{worstLoss.matchLabel}</MatchLink></div>
             </>
           ) : <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune défaite enregistrée.</div>}
         </div>
@@ -3461,7 +3702,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
                 ) : (
                   <span style={{ fontSize: 13 }}>
                     <span style={{ color: h.result === "W" ? "var(--green)" : "var(--red)", fontWeight: 700, marginRight: 6 }}>{h.result}</span>
-                    vs {h.opponentName} <span style={{ color: "var(--text-dim)" }}>— {h.tournamentName} · {h.matchLabel}</span>
+                    vs {h.opponentName} <span style={{ color: "var(--text-dim)" }}>— {h.tournamentName} · <MatchLink id={h.matchId}>{h.matchLabel}</MatchLink></span>
                   </span>
                 )}
               </div>
@@ -4080,9 +4321,17 @@ export default function App() {
     [activePlayerId, tournaments, players, organizations, playerElo],
   );
   const activeTournament = view.name === "tournament" ? tournaments.find((t) => t.id === view.id) : null;
+  // tournoi du match ouvert dans la page Match (pour pouvoir le modifier depuis cette page)
+  const matchTournament = view.name === "match" ? findMatch(tournaments, view.id)?.tournament || null : null;
+  const editTournament = activeTournament || matchTournament;
+  const navigateTo = (next) => {
+    if (LIST_VIEWS.has(view.name)) scrollPositions.current[view.name] = window.scrollY;
+    setView(next);
+  };
 
   return (
     <CanEditContext.Provider value={canEdit}>
+    <NavigateContext.Provider value={navigateTo}>
     <div className="vt-root" style={{ paddingBottom: 60 }}>
       <Styles />
       <div style={{ maxWidth: 1450, margin: "0 auto", padding: "28px 20px" }}>
@@ -4131,7 +4380,7 @@ export default function App() {
         <nav className="vt-nav vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 22, overflowX: "auto", paddingBottom: 2 }}>
           {[
             ["leaderboard", ["leaderboard", "player"], <Award key="i" size={14} />, "Classement", backToLeaderboard],
-            ["tournaments", ["tournaments", "tournament"], <Trophy key="i" size={14} />, "Tournois", backToTournaments],
+            ["tournaments", ["tournaments", "tournament", "match", "quality"], <Trophy key="i" size={14} />, "Tournois", backToTournaments],
             ["records", ["records"], <Flame key="i" size={14} />, "Records", () => setView({ name: "records" })],
             ["teams", ["teams", "team"], <Shield key="i" size={14} />, "Équipes", () => setView({ name: "teams" })],
             ["agents", ["agents", "agent"], <Crosshair key="i" size={14} />, "Agents", () => setView({ name: "agents" })],
@@ -4161,6 +4410,16 @@ export default function App() {
             onOpenTeam={openTeam}
           />
         )}
+        {view.name === "match" && (
+          <MatchPage
+            matchId={view.id} tournaments={tournaments} players={players} teamLogos={teamLogos}
+            onBack={(tournamentId) => setView(tournamentId ? { name: "tournament", id: tournamentId } : { name: "tournaments" })}
+            onEdit={(_t, m) => { setEditingMatch(m); setModal("addTournamentMatch"); }}
+            onOpenPlayer={(id) => setView({ name: "player", id })}
+            onOpenTeam={(team) => openTeam(orgKeyOf(team))}
+          />
+        )}
+        {view.name === "quality" && <DataQualityView tournaments={tournaments} onBack={() => setView({ name: "tournaments" })} />}
         {view.name === "maps" && (
           <MapsView tournaments={tournaments} gameDataVersion={gameDataVersion} settingsEnabled={gameSettingsEnabled}
             onAddMap={addCustomMap} onRemoveMap={removeCustomMap}
@@ -4245,7 +4504,8 @@ export default function App() {
 
         {view.name === "tournaments" && (
           <>
-            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+              <button className="vt-btn vt-cut-sm" onClick={() => setView({ name: "quality" })}><ListPlus size={14} /> Qualité des données</button>
               {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("createTournament")}><Plus size={14} /> Nouveau tournoi</button>}
             </div>
             <TournamentsList tournaments={tournaments} onOpen={openTournament} teamLogos={teamLogos} />
@@ -4299,9 +4559,9 @@ export default function App() {
           onSave={(team, newOrganization, extra) => saveTeam(activeTournament.id, team, newOrganization, extra)}
         />
       )}
-      {modal === "addTournamentMatch" && activeTournament && (
+      {modal === "addTournamentMatch" && editTournament && (
         <AddTournamentMatchModal
-          tournament={activeTournament}
+          tournament={editTournament}
           players={players}
           existingMatch={editingMatch}
           usualAgents={usualAgents}
@@ -4311,7 +4571,7 @@ export default function App() {
             return id && team.playerIds.includes(id) ? id : null;
           }}
           onClose={() => { setModal(null); setEditingMatch(null); }}
-          onSave={(match, wasApplied) => saveTournamentMatch(activeTournament.id, match, wasApplied)}
+          onSave={(match, wasApplied) => saveTournamentMatch(editTournament.id, match, wasApplied)}
         />
       )}
       {modal === "finishTournament" && activeTournament && (
@@ -4322,6 +4582,7 @@ export default function App() {
         />
       )}
     </div>
+    </NavigateContext.Provider>
     </CanEditContext.Provider>
   );
 }
