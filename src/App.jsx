@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useDeferredValue, createContext, 
 import {
   Search, Plus, Upload, X, ChevronLeft, Crosshair,
   Trash2, ArrowUp, ArrowDown, Swords, Loader2, Pencil, UserCog, ListPlus,
-  Trophy, Award, Image as ImageIcon, Globe, Users, Crown, Flame, GitCompare, Shield, UserX, Map as MapIcon,
+  Trophy, Award, Image as ImageIcon, Globe, Users, Crown, Flame, GitCompare, Shield, UserX, Map as MapIcon, Activity,
 } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
@@ -25,6 +25,7 @@ import { validateMatch } from "./domain/matchValidation.js";
 import { viewToHash, hashToView } from "./routing.js";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { computeDataQuality, ISSUE_LABELS } from "./domain/dataQuality.js";
+import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
@@ -1298,6 +1299,13 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
         </button>
         <button
           className="vt-btn vt-cut-sm"
+          style={{ background: tab === "performance" ? "var(--panel-raised)" : "var(--panel)", borderColor: tab === "performance" ? "var(--steel)" : "var(--line)" }}
+          onClick={() => setTab("performance")}
+        >
+          <Activity size={14} /> Performances
+        </button>
+        <button
+          className="vt-btn vt-cut-sm"
           style={{ background: tab === "records" ? "var(--panel-raised)" : "var(--panel)", borderColor: tab === "records" ? "var(--steel)" : "var(--line)" }}
           onClick={() => setTab("records")}
         >
@@ -1305,7 +1313,9 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
         </button>
       </div>
 
-      {tab === "records" ? (
+      {tab === "performance" ? (
+        <PlayerPerformance player={player} tournaments={tournaments} eloHistory={eloHistory} onOpenTeam={onOpenTeam} />
+      ) : tab === "records" ? (
         <PlayerRecordsSection player={player} tournaments={tournaments} players={players} />
       ) : (
         <>
@@ -3290,6 +3300,338 @@ function MapDetail({ mapName, tournaments, teamLogos, onBack, onOpenTeam, onOpen
   );
 }
 
+// ---------- graphiques et analyses (pages Équipe et Joueur) ----------
+// Graduations « rondes » pour l'axe vertical
+function niceTicks(min, max, count = 4) {
+  const span = max - min || 1;
+  const raw = span / count;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) || raw;
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) ticks.push(Number(v.toFixed(6)));
+  return ticks;
+}
+
+// Courbe d'une seule série (Elo ou Rating), un point par match. Survol : valeur + match ;
+// clic : ouvre le match.
+function LineChart({ points, format = (v) => String(v), color = "var(--red)", height = 210, reference = null, referenceLabel = "", emptyText = "Pas encore assez de matchs pour tracer une courbe." }) {
+  const navigate = useNavigate();
+  const wrapRef = useRef(null);
+  const [width, setWidth] = useState(640);
+  const [hover, setHover] = useState(null);
+  const enough = points.length >= 2;
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return undefined;
+    const update = () => setWidth(Math.max(260, el.clientWidth));
+    update();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [enough]);
+  if (!enough) return <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13 }}>{emptyText}</div>;
+
+  const pad = { left: 46, right: 14, top: 14, bottom: 26 };
+  const values = points.map((p) => p.value);
+  if (reference !== null) values.push(reference);
+  let min = Math.min(...values), max = Math.max(...values);
+  const margin = (max - min || Math.abs(max) * 0.1 || 1) * 0.08;
+  min -= margin; max += margin;
+  const ticks = niceTicks(min, max, 4).filter((v) => v >= min && v <= max);
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const x = (i) => pad.left + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+  const y = (v) => pad.top + (1 - (v - min) / (max - min)) * plotH;
+  const path = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
+  const showDots = points.length <= 40;
+  const firstYear = points[0].date?.slice(0, 4) || "";
+  const lastYear = points[points.length - 1].date?.slice(0, 4) || "";
+  const h = hover !== null ? points[hover] : null;
+  const shown = h || points[points.length - 1];
+  const matchCount = points.filter((p) => p.matchId).length;
+
+  const onMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * width;
+    const i = Math.round(((px - pad.left) / plotW) * (points.length - 1));
+    setHover(Math.max(0, Math.min(points.length - 1, i)));
+  };
+
+  return (
+    <div ref={wrapRef} className="vt-panel vt-cut-sm" style={{ position: "relative", padding: "6px 4px 2px" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", minHeight: 22, padding: "2px 12px 0", fontSize: 12 }}>
+        <span className="vt-mono" style={{ fontWeight: 700, fontSize: 14 }}>{format(shown.value)}</span>
+        <span style={{ color: shown.result === "W" ? "var(--green)" : shown.result === "L" ? "var(--red)" : "var(--text)" }}>{shown.label}</span>
+        <span style={{ color: "var(--text-dim)" }}>{shown.sub}{shown.date ? ` · ${shown.date}` : ""}</span>
+        {!h && <span style={{ color: "var(--text-dim)", marginLeft: "auto" }}>dernier point — survole la courbe</span>}
+      </div>
+      <svg width={width - 8} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Courbe : ${points.length} points, de ${format(points[0].value)} à ${format(points[points.length - 1].value)}`}
+        style={{ display: "block", cursor: h?.matchId ? "pointer" : "default" }}
+        onMouseMove={onMove} onMouseLeave={() => setHover(null)}
+        onClick={() => { if (h?.matchId) navigate({ name: "match", id: h.matchId }); }}>
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,0.06)" />
+            <text x={pad.left - 8} y={y(v) + 4} textAnchor="end" fontSize="11" fill="var(--text-dim)" fontFamily="'JetBrains Mono', monospace">{format(v)}</text>
+          </g>
+        ))}
+        {reference !== null && (
+          <g>
+            <line x1={pad.left} x2={width - pad.right} y1={y(reference)} y2={y(reference)} stroke="var(--text-dim)" strokeDasharray="4 4" strokeOpacity="0.6" />
+            {referenceLabel && <text x={width - pad.right} y={y(reference) - 5} textAnchor="end" fontSize="10" fill="var(--text-dim)">{referenceLabel}</text>}
+          </g>
+        )}
+        <path d={path} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        {showDots && points.map((p, i) => (
+          <circle key={i} cx={x(i)} cy={y(p.value)} r="2.5" fill={color} />
+        ))}
+        {h && (
+          <g>
+            <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} stroke="rgba(255,255,255,0.25)" />
+            <circle cx={x(hover)} cy={y(h.value)} r="5" fill={color} stroke="var(--panel)" strokeWidth="2" />
+          </g>
+        )}
+        <text x={pad.left} y={height - 7} fontSize="11" fill="var(--text-dim)">{firstYear}</text>
+        <text x={width - pad.right} y={height - 7} fontSize="11" fill="var(--text-dim)" textAnchor="end">{lastYear !== firstYear ? lastYear + " · " : ""}{matchCount} match{matchCount > 1 ? "s" : ""}</text>
+      </svg>
+    </div>
+  );
+}
+
+// Forme récente : une case par match (le plus récent à droite), cliquable
+function FormStrip({ form }) {
+  const navigate = useNavigate();
+  if (!form.results.length) return <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucun match enregistré.</div>;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", gap: 4 }}>
+        {form.results.map((h, i) => (
+          <button key={i} type="button" className="vt-mono" title={`${h.result === "W" ? "Victoire" : "Défaite"} vs ${h.opponentName} — ${h.tournamentName} · ${h.matchLabel || ""}`}
+            onClick={() => h.matchId && navigate({ name: "match", id: h.matchId })}
+            style={{ width: 26, height: 26, border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12, color: "#0A0E13", background: h.result === "W" ? "var(--green)" : "var(--red)" }}>
+            {h.result === "W" ? "V" : "D"}
+          </button>
+        ))}
+      </div>
+      <div style={{ fontSize: 13, color: "var(--text-dim)" }}>
+        <strong style={{ color: "var(--text)" }}>{form.wins}V – {form.losses}D</strong> sur les {form.results.length} derniers
+        {form.streak && form.streak.count >= 2 && <> · série de <strong style={{ color: form.streak.result === "W" ? "var(--green)" : "var(--red)" }}>{form.streak.count} {form.streak.result === "W" ? "victoires" : "défaites"}</strong></>}
+        {" · "}<span className="vt-mono" style={{ color: form.eloChange >= 0 ? "var(--green)" : "var(--red)" }}>{form.eloChange >= 0 ? "+" : ""}{Math.round(form.eloChange)} Elo</span>
+      </div>
+    </div>
+  );
+}
+
+const pctText = (v) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)} %`);
+const signed = (v) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
+const winColor = (rate) => (rate === null || rate === undefined ? "var(--text-dim)" : rate >= 0.55 ? "var(--green)" : rate <= 0.45 ? "var(--red)" : "var(--text)");
+
+function WinRateBar({ rate }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+      <span className="vt-mono" style={{ color: winColor(rate), minWidth: 42, textAlign: "right" }}>{pctText(rate)}</span>
+      <div style={{ width: 70, height: 4, background: "var(--panel-raised)" }}>
+        {rate !== null && <div style={{ height: "100%", width: `${Math.round(rate * 100)}%`, background: winColor(rate) }} />}
+      </div>
+    </div>
+  );
+}
+
+const thStyle = (align = "right") => ({ padding: "9px 12px", textAlign: align, cursor: "default", whiteSpace: "nowrap" });
+const tdStyle = (align = "right") => ({ padding: "9px 12px", textAlign: align, whiteSpace: "nowrap" });
+
+function TeamMapPool({ pool }) {
+  if (!pool.maps.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13, marginBottom: 22 }}>Aucune map nommée pour l'instant : renseigne le nom des maps dans la fenêtre des matchs.</div>;
+  return (
+    <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 780 }}>
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--line)" }}>
+            <th className="vt-th" style={thStyle("left")}>Map</th>
+            <th className="vt-th" style={thStyle()}>Jouées</th>
+            <th className="vt-th" style={thStyle()}>Bilan</th>
+            <th className="vt-th" style={thStyle()}>% victoire</th>
+            <th className="vt-th" style={thStyle()}>Diff. rounds</th>
+            <th className="vt-th" style={thStyle()} title="Maps choisies par l'équipe">Pick</th>
+            <th className="vt-th" style={thStyle()} title="Maps choisies par l'adversaire">Pick adv.</th>
+            <th className="vt-th" style={thStyle()}>Decider</th>
+            <th className="vt-th" style={thStyle()} title="Maps bannies par l'équipe">Ban</th>
+            <th className="vt-th" style={thStyle()} title="Fois où l'adversaire l'a bannie">Ban adv.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pool.maps.map((r) => (
+            <tr key={r.map} style={{ borderBottom: "1px solid var(--line)" }}>
+              <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}><MapNameLink name={r.map} /></span></td>
+              <td className="vt-mono" style={tdStyle()}>{r.played || "—"}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.played ? `${r.wins}-${r.played - r.wins}` : "—"}</td>
+              <td style={tdStyle()}>{r.played ? <WinRateBar rate={r.winRate} /> : <span style={{ color: "var(--text-dim)" }}>—</span>}</td>
+              <td className="vt-mono" style={{ ...tdStyle(), color: !r.played ? "var(--text-dim)" : r.roundDiff > 0 ? "var(--green)" : r.roundDiff < 0 ? "var(--red)" : "var(--text)" }}>{r.played ? signed(r.roundDiff) : "—"}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.picks || "—"}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.opponentPicks || "—"}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.deciders || "—"}</td>
+              <td className="vt-mono" style={{ ...tdStyle(), color: r.bans ? "var(--red)" : undefined }}>{r.bans || "—"}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.opponentBans || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TeamAgentsSection({ data, teamLogos }) {
+  const navigate = useNavigate();
+  if (!data.maps) return <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13, marginBottom: 22 }}>Aucune map avec agents pour l'instant.</div>;
+  return (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 8, marginBottom: 18 }}>
+        {data.agents.map((a) => (
+          <button key={a.agent} type="button" className="vt-panel vt-cut-sm vt-row" onClick={() => navigate({ name: "agent", agent: a.agent })}
+            style={{ display: "flex", alignItems: "center", gap: 10, padding: 10, cursor: "pointer", color: "var(--text)", textAlign: "left", font: "inherit" }}>
+            {teamLogos[agentLogoKey(a.agent)] && <AgentFace agent={a.agent} teamLogos={teamLogos} size={34} />}
+            <div style={{ minWidth: 0 }}>
+              <div className="vt-display" style={{ fontWeight: 600, fontSize: 14 }}>{a.agent}</div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
+                <span className="vt-mono" style={{ color: "var(--text)" }}>{pctText(a.pickRate)}</span> des maps · <span style={{ color: winColor(a.winRate) }}>{pctText(a.winRate)} V</span>
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+      {data.comps.length > 0 && (
+        <>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Compo la plus jouée par map</div>
+          <div className="vt-panel vt-cut" style={{ padding: 4, marginBottom: 22 }}>
+            {data.comps.map((c, i) => (
+              <div key={c.mapName + i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "9px 14px", borderBottom: i < data.comps.length - 1 ? "1px solid var(--line)" : "none" }}>
+                <span className="vt-display" style={{ fontWeight: 600, fontSize: 15, minWidth: 90 }}>{c.mapName ? <MapNameLink name={c.mapName} /> : "Map sans nom"}</span>
+                <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", flex: 1 }}>
+                  {c.agents.map((a) => <AgentFace key={a} agent={a} teamLogos={teamLogos} size={28} />)}
+                </span>
+                <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
+                  {c.played} map{c.played > 1 ? "s" : ""} · <span style={{ color: winColor(c.wins / c.played) }}>{c.wins}V – {c.played - c.wins}D</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function RecordByTypeTable({ rows }) {
+  if (!rows.length) return null;
+  return (
+    <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 460 }}>
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--line)" }}>
+            <th className="vt-th" style={thStyle("left")}>Type de tournoi</th>
+            <th className="vt-th" style={thStyle()}>Matchs</th>
+            <th className="vt-th" style={thStyle()}>Bilan</th>
+            <th className="vt-th" style={thStyle()}>% victoire</th>
+            <th className="vt-th" style={thStyle()}>Elo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.type} style={{ borderBottom: "1px solid var(--line)" }}>
+              <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, color: TROPHY_COLOR[r.type] || "var(--text)" }}>{r.type}</span></td>
+              <td className="vt-mono" style={tdStyle()}>{r.matches}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.wins}-{r.losses}</td>
+              <td style={tdStyle()}><WinRateBar rate={r.winRate} /></td>
+              <td className="vt-mono" style={{ ...tdStyle(), color: r.eloDelta >= 0 ? "var(--green)" : "var(--red)" }}>{signed(r.eloDelta)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Splits d'un joueur (par équipe ou par type de tournoi)
+function SplitsTable({ rows, firstLabel, onOpen, showPeriod }) {
+  if (!rows.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13, marginBottom: 22 }}>Aucun match enregistré dans les tournois.</div>;
+  const stat = (g, key, decimals, suffix = "") => {
+    if (!num(g.stats.match)) return "—";
+    if (key === "rating" && !num(g.stats._ratingCount)) return "—";
+    if (key === "kast" && !num(g.stats._kastCount)) return "—";
+    return fmtStat(g.stats[key], { decimals, suffix });
+  };
+  return (
+    <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--line)" }}>
+            <th className="vt-th" style={thStyle("left")}>{firstLabel}</th>
+            {showPeriod && <th className="vt-th" style={thStyle("left")}>Période</th>}
+            <th className="vt-th" style={thStyle()}>Matchs</th>
+            <th className="vt-th" style={thStyle()}>Bilan</th>
+            <th className="vt-th" style={thStyle()}>Rating</th>
+            <th className="vt-th" style={thStyle()}>ACS</th>
+            <th className="vt-th" style={thStyle()}>KD</th>
+            <th className="vt-th" style={thStyle()}>KAST</th>
+            <th className="vt-th" style={thStyle()}>Elo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((g) => (
+            <tr key={g.key} className={onOpen ? "vt-row" : undefined} style={{ borderBottom: "1px solid var(--line)", cursor: onOpen ? "pointer" : "default" }} onClick={() => onOpen?.(g.key)}>
+              <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, fontSize: 15, color: showPeriod ? "var(--text)" : TROPHY_COLOR[g.label] || "var(--text)" }}>{g.label}</span></td>
+              {showPeriod && <td style={{ ...tdStyle("left"), fontSize: 12, color: "var(--text-dim)" }}>{formatPeriod(g.first, g.last, false)}</td>}
+              <td className="vt-mono" style={tdStyle()}>{g.matches}</td>
+              <td className="vt-mono" style={tdStyle()}><span style={{ color: winColor(g.winRate) }}>{g.wins}-{g.losses}</span></td>
+              <td className="vt-mono" style={{ ...tdStyle(), fontWeight: 700 }}>{stat(g, "rating", 2)}</td>
+              <td className="vt-mono" style={tdStyle()}>{stat(g, "acs", 0)}</td>
+              <td className="vt-mono" style={tdStyle()}>{stat(g, "kd", 2)}</td>
+              <td className="vt-mono" style={tdStyle()}>{stat(g, "kast", 0, "%")}</td>
+              <td className="vt-mono" style={{ ...tdStyle(), color: g.eloDelta >= 0 ? "var(--green)" : "var(--red)" }}>{signed(g.eloDelta)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Onglet « Performances » du profil joueur : courbes Elo et Rating, forme, splits
+function PlayerPerformance({ player, tournaments, eloHistory, onOpenTeam }) {
+  const splits = useMemo(() => computePlayerSplits(player.id, tournaments), [player.id, tournaments]);
+  const ratingSeries = useMemo(() => playerRatingSeries(player.id, tournaments), [player.id, tournaments]);
+  const eloSeries = useMemo(() => playerEloSeries(eloHistory), [eloHistory]);
+  const form = useMemo(() => recentForm(eloHistory, 10), [eloHistory]);
+  return (
+    <div>
+      <div className="vt-label" style={{ marginBottom: 8 }}>Forme récente</div>
+      <div style={{ marginBottom: 22 }}><FormStrip form={form} /></div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14, marginBottom: 22 }}>
+        <div>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Évolution de l'Elo</div>
+          <LineChart points={eloSeries} format={(v) => String(Math.round(v))} color="var(--red)" reference={ELO_START} referenceLabel={`départ ${ELO_START}`} />
+        </div>
+        <div>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Rating match par match</div>
+          <LineChart points={ratingSeries} format={(v) => v.toFixed(2)} color="var(--steel)" reference={1} referenceLabel="1,00" emptyText="Pas encore assez de matchs avec un Rating saisi." />
+        </div>
+      </div>
+
+      <div className="vt-label" style={{ marginBottom: 4 }}>Par équipe</div>
+      <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
+        Calculés sur les matchs des tournois (tous les matchs enregistrés, appliqués au classement ou non).
+        Les stats ajoutées à la main sur le profil n'y figurent pas. La colonne Elo additionne les gains et pertes de ces matchs.
+      </InfoTip>
+      <SplitsTable rows={splits.byTeam} firstLabel="Équipe" showPeriod onOpen={onOpenTeam} />
+
+      <div className="vt-label" style={{ marginBottom: 8 }}>Par type de tournoi</div>
+      <SplitsTable rows={splits.byType} firstLabel="Type" />
+    </div>
+  );
+}
+
 // ---------- Meilleurs 5 d'une équipe ----------
 function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer }) {
   const best = useMemo(() => computeBestFive(teamKey, members, agentPlays), [teamKey, members, agentPlays]);
@@ -3518,6 +3860,14 @@ function RosterEditModal({ teamName, organization, players, currentIds, teamName
   );
 }
 
+const TEAM_TABS = [
+  ["overview", "Aperçu", Shield],
+  ["players", "Joueurs", Users],
+  ["performance", "Performances", MapIcon],
+  ["history", "Histoire", Trophy],
+  ["best", "Meilleurs 5", Crown],
+];
+
 function TeamProfile({ teamKey, tournaments, players, organizations, organizationsEnabled, playerElo, agentPlays = [], teamLogos, hiddenTeams, onToggleHidden, onBack, onOpenPlayer, onSaveOrganization }) {
   const canEdit = useCanEdit();
   const data = useMemo(
@@ -3525,7 +3875,15 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
     [teamKey, tournaments, players, organizations, playerElo],
   );
   const [editingRoster, setEditingRoster] = useState(false);
-  const [tab, setTab] = useState("team");
+  const [tab, setTab] = useState("overview");
+  const history = data?.entry.history;
+  const insights = useMemo(() => ({
+    form: recentForm(history || [], 10),
+    eloSeries: teamEloSeries(history || []),
+    byType: teamRecordByType(history || []),
+    mapPool: computeTeamMapPool(teamKey, tournaments),
+    teamAgents: computeTeamAgents(teamKey, tournaments),
+  }), [history, teamKey, tournaments]);
 
   if (!data) {
     return (
@@ -3537,6 +3895,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
   }
 
   const { entry, rank, wins, losses, bestGain, worstLoss, recent, active, former, palmares, legends, historic } = data;
+  const { form, eloSeries, byType, mapPool, teamAgents } = insights;
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
   const logo = getLogo(teamLogos, entry.name);
   const isHidden = hiddenTeams.includes(entry.name.trim().toLowerCase());
@@ -3572,18 +3931,16 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
         </div>
       </div>
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
-        {[["team", "Équipe", <Shield key="i" size={14} />], ["best", "Meilleurs 5", <Crown key="i" size={14} />]].map(([id, label, icon]) => (
+      <div className="vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 18, overflowX: "auto" }}>
+        {TEAM_TABS.map(([id, label, Icon]) => (
           <button key={id} className="vt-btn vt-cut-sm" onClick={() => setTab(id)}
-            style={{ background: tab === id ? "var(--panel-raised)" : "var(--panel)", borderColor: tab === id ? "var(--steel)" : "var(--line)" }}>
-            {icon} {label}
+            style={{ flexShrink: 0, background: tab === id ? "var(--panel-raised)" : "var(--panel)", borderColor: tab === id ? "var(--steel)" : "var(--line)" }}>
+            <Icon size={14} /> {label}
           </button>
         ))}
       </div>
 
-      {tab === "best" ? (
-        <BestFiveSection teamKey={teamKey} members={data.members} agentPlays={agentPlays} teamLogos={teamLogos} onOpenPlayer={onOpenPlayer} />
-      ) : (<>
+      {tab === "overview" && (<>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 22 }}>
         <StatCard label="Matchs" value={totalGames} />
         <StatCard label="Victoires" value={wins} accent="var(--green)" />
@@ -3592,6 +3949,64 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
         <StatCard label="Trophées" value={palmares.length} accent="var(--gold)" />
       </div>
 
+      <div className="vt-label" style={{ marginBottom: 8 }}>Forme récente</div>
+      <div style={{ marginBottom: 22 }}><FormStrip form={form} /></div>
+
+      <div className="vt-label" style={{ marginBottom: 4 }}>Évolution de l'Elo</div>
+      <InfoTip label="Comment est tracée la courbe ?" style={{ marginBottom: 8 }}>
+        Un point par match : l'Elo moyen des joueurs alignés avant le match, plus le gain ou la perte du match.
+        Survole un point pour voir le match, clique pour l'ouvrir.
+      </InfoTip>
+      <div style={{ marginBottom: 22 }}>
+        <LineChart points={eloSeries} format={(v) => String(Math.round(v))} color="var(--red)" reference={ELO_START} referenceLabel={`départ ${ELO_START}`} />
+      </div>
+
+      {(mapPool.best || mapPool.worst || mapPool.mostBanned) && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, marginBottom: 10 }}>
+          {[["Meilleure map", mapPool.best, "var(--green)"], ["Map la plus difficile", mapPool.worst, "var(--red)"]].filter(([, r]) => r).map(([label, r, c]) => (
+            <div key={label} className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+              <div className="vt-label" style={{ marginBottom: 8 }}>{label}</div>
+              <div className="vt-display" style={{ fontWeight: 700, fontSize: 20 }}><MapNameLink name={r.map} /></div>
+              <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
+                <span className="vt-mono" style={{ color: c }}>{pctText(r.winRate)}</span> de victoires · {r.wins}-{r.played - r.wins} · {signed(r.roundDiff)} rounds
+              </div>
+            </div>
+          ))}
+          {mapPool.mostBanned && (
+            <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+              <div className="vt-label" style={{ marginBottom: 8 }}>Map la plus bannie</div>
+              <div className="vt-display" style={{ fontWeight: 700, fontSize: 20 }}><MapNameLink name={mapPool.mostBanned.map} /></div>
+              <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
+                bannie {mapPool.mostBanned.bans} fois sur {mapPool.vetoMatches} veto{mapPool.vetoMatches > 1 ? "s" : ""} renseigné{mapPool.vetoMatches > 1 ? "s" : ""}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, marginBottom: 22 }}>
+        <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Plus gros gain Elo</div>
+          {bestGain ? (
+            <>
+              <div className="vt-mono" style={{ color: "var(--green)", fontWeight: 700, fontSize: 20 }}>+{Math.round(bestGain.delta)}</div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {bestGain.opponentName} — {bestGain.tournamentName} · <MatchLink id={bestGain.matchId}>{bestGain.matchLabel}</MatchLink></div>
+            </>
+          ) : <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune victoire enregistrée.</div>}
+        </div>
+        <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Plus grosse perte Elo</div>
+          {worstLoss ? (
+            <>
+              <div className="vt-mono" style={{ color: "var(--red)", fontWeight: 700, fontSize: 20 }}>{Math.round(worstLoss.delta)}</div>
+              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {worstLoss.opponentName} — {worstLoss.tournamentName} · <MatchLink id={worstLoss.matchId}>{worstLoss.matchLabel}</MatchLink></div>
+            </>
+          ) : <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune défaite enregistrée.</div>}
+        </div>
+      </div>
+
+      </>)}
+
+      {tab === "players" && (<>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
         <div className="vt-label">
           Roster actif{entry.manualRoster && <span style={{ color: "var(--steel)", marginLeft: 8 }}>· corrigé à la main</span>}
@@ -3606,6 +4021,36 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun joueur.</div>
       ) : <MemberTable rows={active} active onOpenPlayer={onOpenPlayer} />}
 
+      <div className="vt-label" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
+      <InfoTip label="D'où viennent ces stats ?" style={{ marginBottom: 8 }}>
+        Stats calculées uniquement sur leurs matchs avec {entry.name} (tous les matchs enregistrés).
+      </InfoTip>
+      {former.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun ancien joueur.</div>
+      ) : <MemberTable rows={former} detailed onOpenPlayer={onOpenPlayer} />}
+
+      </>)}
+
+      {tab === "performance" && (<>
+      <div className="vt-label" style={{ marginBottom: 4 }}>Map pool</div>
+      <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
+        Toutes les maps nommées des matchs de l'équipe. Pick / Ban : choix de l'équipe au veto ;
+        Pick adv. / Ban adv. : choix de ses adversaires. Les vetos ne comptent que pour les matchs où ils ont été saisis
+        ({mapPool.vetoMatches} match{mapPool.vetoMatches > 1 ? "s" : ""}).
+      </InfoTip>
+      <TeamMapPool pool={mapPool} />
+
+      <div className="vt-label" style={{ marginBottom: 4 }}>Agents</div>
+      <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
+        Part des maps où l'équipe a joué chaque agent et taux de victoire sur ces maps. Seules les {teamAgents.maps} map{teamAgents.maps > 1 ? "s" : ""} où les agents ont été saisis comptent.
+      </InfoTip>
+      <TeamAgentsSection data={teamAgents} teamLogos={teamLogos} />
+
+      <div className="vt-label" style={{ marginBottom: 8 }}>Bilan par type de tournoi</div>
+      <RecordByTypeTable rows={byType} />
+      </>)}
+
+      {tab === "history" && (<>
       <div className="vt-label" style={{ marginBottom: 8 }}>Palmarès</div>
       {palmares.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun tournoi remporté pour l'instant.</div>
@@ -3658,35 +4103,6 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
         </div>
       )}
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
-      <InfoTip label="D'où viennent ces stats ?" style={{ marginBottom: 8 }}>
-        Stats calculées uniquement sur leurs matchs avec {entry.name} (tous les matchs enregistrés).
-      </InfoTip>
-      {former.length === 0 ? (
-        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun ancien joueur.</div>
-      ) : <MemberTable rows={former} detailed onOpenPlayer={onOpenPlayer} />}
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, marginBottom: 22 }}>
-        <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Plus gros gain Elo</div>
-          {bestGain ? (
-            <>
-              <div className="vt-mono" style={{ color: "var(--green)", fontWeight: 700, fontSize: 20 }}>+{Math.round(bestGain.delta)}</div>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {bestGain.opponentName} — {bestGain.tournamentName} · <MatchLink id={bestGain.matchId}>{bestGain.matchLabel}</MatchLink></div>
-            </>
-          ) : <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune victoire enregistrée.</div>}
-        </div>
-        <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Plus grosse perte Elo</div>
-          {worstLoss ? (
-            <>
-              <div className="vt-mono" style={{ color: "var(--red)", fontWeight: 700, fontSize: 20 }}>{Math.round(worstLoss.delta)}</div>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>vs {worstLoss.opponentName} — {worstLoss.tournamentName} · <MatchLink id={worstLoss.matchId}>{worstLoss.matchLabel}</MatchLink></div>
-            </>
-          ) : <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune défaite enregistrée.</div>}
-        </div>
-      </div>
-
       <div className="vt-label" style={{ marginBottom: 8 }}>Historique récent</div>
       {recent.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>Aucun événement enregistré.</div>
@@ -3715,6 +4131,10 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
       )}
 
       </>)}
+
+      {tab === "best" && (
+        <BestFiveSection teamKey={teamKey} members={data.members} agentPlays={agentPlays} teamLogos={teamLogos} onOpenPlayer={onOpenPlayer} />
+      )}
 
       {editingRoster && (
         <RosterEditModal
