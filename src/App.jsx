@@ -17,17 +17,19 @@ import { buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
 import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
 import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
-import { collectIglStats, isIgl, iglShare, getMatchIgl, lastIglOfOrg, IGL_CONFIG } from "./domain/igl.js";
+import { collectIglStats, isIgl, iglShare, lastIglOfOrg, IGL_CONFIG } from "./domain/igl.js";
 import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
-import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary, unknownSidePlayers } from "./domain/participation.js";
-import { validateMatch } from "./domain/matchValidation.js";
+import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
+import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
+import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
+import MatchEditor from "./components/MatchEditor.jsx";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { computeDataQuality, ISSUE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 // Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
 // (securite-rls.sql). Sans connexion, tous les boutons de modification sont masqués.
@@ -68,17 +70,6 @@ function CountryFlag({ code, style = {} }) {
       }}
     />
   );
-}
-
-// pressing Enter moves to the next input in the same table/group instead of submitting or doing nothing
-function focusNextInput(e) {
-  if (e.key !== "Enter") return;
-  e.preventDefault();
-  const container = e.currentTarget.closest("table") || e.currentTarget.closest(".vt-input-flow");
-  if (!container) return;
-  const inputs = Array.from(container.querySelectorAll("input"));
-  const idx = inputs.indexOf(e.currentTarget);
-  if (idx > -1 && idx < inputs.length - 1) inputs[idx + 1].focus();
 }
 
 // ---------- style block (design system) ----------
@@ -199,6 +190,7 @@ const Styles = () => (
     .vt-medal-3 { color: var(--bronze); }
     .vt-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
     .vt-scroll::-webkit-scrollbar-thumb { background: var(--line); }
+    @media (max-width: 560px) { .vt-hide-sm { display: none !important; } }
     .vt-overlay {
       position: fixed; inset: 0; background: rgba(6,8,11,0.75);
       display: flex; align-items: center; justify-content: center;
@@ -360,29 +352,6 @@ function SortHeader({ field, sortKey, sortDir, onClick, align = "right" }) {
         {active && (sortDir === "desc" ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
       </span>
     </th>
-  );
-}
-
-function ModalShell({ title, onClose, children, wide, maxWidth }) {
-  return (
-    <div className="vt-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="vt-panel vt-cut vt-scroll" style={{ width: "100%", maxWidth: maxWidth || (wide ? 680 : 460), maxHeight: "88vh", overflowY: "auto" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid var(--line)" }}>
-          <h2 className="vt-display" style={{ fontSize: 20, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.03em" }}>{title}</h2>
-          <button className="vt-btn vt-cut-sm" style={{ padding: 6 }} onClick={onClose}><X size={16} /></button>
-        </div>
-        <div style={{ padding: 20 }}>{children}</div>
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children }) {
-  return (
-    <div style={{ marginBottom: 12 }}>
-      <div className="vt-label" style={{ marginBottom: 5 }}>{label}</div>
-      {children}
-    </div>
   );
 }
 
@@ -1144,13 +1113,6 @@ function AgentIcon({ agent, teamLogos, onSetLogo, size = 36 }) {
   );
 }
 
-// Tête de l'agent si une image a été ajoutée, sinon son nom (pour rester lisible)
-function AgentFace({ agent, teamLogos, size = 28 }) {
-  const image = teamLogos[agentLogoKey(agent)];
-  if (!image) return <span className="vt-display" style={{ fontWeight: 600, fontSize: 13 }}>{agent}</span>;
-  return <img src={image} alt={agent} title={agent} style={{ width: size, height: size, objectFit: "cover", border: "1px solid var(--line)", flexShrink: 0 }} />;
-}
-
 function RoleBadge({ role }) {
   if (!role) return null;
   const info = ROLES[role];
@@ -1237,6 +1199,7 @@ function EloHistory({ history }) {
 // ---------- player detail ----------
 function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agentProfile, iglCount = null, eloHistory = [], clubStatuses = [], onOpenTeam, onAddMatch, onEditProfile, onCorrectStats, onDeletePlayer, onUpdate, onBack }) {
   const canEdit = useCanEdit();
+  const confirm = useConfirm();
   const [tab, setTab] = useState("profile");
   const [compareOpen, setCompareOpen] = useState(false);
   const history = [...(player.teamHistory || [])].reverse();
@@ -1284,7 +1247,9 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
             <button className="vt-btn vt-cut-sm" onClick={() => setCompareOpen(true)}><GitCompare size={14} /> Comparer</button>
             {canEdit && <button className="vt-btn vt-cut-sm" onClick={onEditProfile}><UserCog size={14} /> Profil</button>}
             {canEdit && <button className="vt-btn vt-cut-sm" onClick={onCorrectStats}><Pencil size={14} /> Corriger</button>}
-            {canEdit && <button className="vt-btn vt-cut-sm" onClick={onDeletePlayer} title="Supprimer le joueur"><Trash2 size={14} /></button>}
+            {canEdit && <button className="vt-btn vt-cut-sm" title="Supprimer le joueur" onClick={async () => {
+              if (await confirm({ title: `Supprimer ${player.name} ?`, message: "Le joueur et ses stats carrière seront supprimés définitivement. Cette action est irréversible.", confirmLabel: "Supprimer", danger: true })) onDeletePlayer();
+            }}><Trash2 size={14} /></button>}
           </div>
         </div>
       </div>
@@ -1648,535 +1613,6 @@ function EditTournamentModal({ tournament, onClose, onSave }) {
           }}
         >
           Enregistrer
-        </button>
-      </div>
-    </ModalShell>
-  );
-}
-
-// stats entered per player, excluding maps/round which are now derived once from the map scores
-const TOURNAMENT_PLAYER_FIELDS = MATCH_INPUT_FIELDS.filter((k) => k !== "maps" && k !== "round");
-
-// nom de la map : liste des maps connues + saisie libre ("Autre…")
-function MapNameInput({ value, onChange }) {
-  const known = !value || getMaps().includes(value);
-  const [custom, setCustom] = useState(!known);
-  if (custom) {
-    return (
-      <input className="vt-input" style={{ width: 110, padding: "7px 8px" }} placeholder="Nom de la map" value={value}
-        onChange={(e) => onChange(e.target.value)} onBlur={() => { if (!value) setCustom(false); }} autoFocus={!value} />
-    );
-  }
-  return (
-    <select className="vt-select" style={{ width: 110, padding: "7px 8px", color: value ? undefined : "var(--text-dim)" }} value={value}
-      onChange={(e) => { if (e.target.value === "__other") { setCustom(true); onChange(""); } else onChange(e.target.value); }}>
-      <option value="">Map ?</option>
-      {getMaps().map((name) => <option key={name} value={name}>{name}</option>)}
-      <option value="__other">Autre…</option>
-    </select>
-  );
-}
-
-function RosterPicker({ team, players, selected, onToggle, hint }) {
-  return (
-    <div style={{ marginTop: 8 }}>
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 6 }}>
-        {hint ?? <>Effectif de {team.playerIds.length} joueurs — sélectionne les 5 qui commencent le match.
-        Les remplacements se règlent ensuite map par map (bouton « Compo »).</>}
-      </div>
-      <div className="vt-panel vt-cut-sm" style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: 8 }}>
-        {team.playerIds.map((id) => {
-          const p = players.find((x) => x.id === id);
-          if (!p) return null;
-          const on = selected.includes(id);
-          return (
-            <button
-              type="button"
-              key={id}
-              onClick={() => onToggle(id)}
-              className="vt-cut-sm"
-              style={{
-                padding: "5px 10px", fontSize: 12, cursor: "pointer",
-                border: "1px solid " + (on ? "var(--red)" : "var(--line)"),
-                background: on ? "var(--red-dim)" : "var(--panel-raised)",
-                color: on ? "var(--text)" : "var(--text-dim)",
-              }}
-            >
-              {p.name}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, onClose, onSave }) {
-  const isEdit = !!existingMatch;
-  const wasApplied = existingMatch?.appliedToStats || false;
-
-  const [label, setLabel] = useState(existingMatch?.label || "");
-  const [teamAId, setTeamAId] = useState(existingMatch?.teamAId || tournament.teams[0]?.id || "");
-  const [teamBId, setTeamBId] = useState(existingMatch?.teamBId || tournament.teams[1]?.id || "");
-  const [winnerTeamId, setWinnerTeamId] = useState(existingMatch?.winnerTeamId || "");
-  const [applyToStats, setApplyToStats] = useState(isEdit ? wasApplied : true);
-  const [saveError, setSaveError] = useState("");
-
-  const teamA = tournament.teams.find((t) => t.id === teamAId);
-  const teamB = tournament.teams.find((t) => t.id === teamBId);
-  const aExceeds = (teamA?.playerIds.length || 0) > 5;
-  const bExceeds = (teamB?.playerIds.length || 0) > 5;
-
-  // Composition de départ : les 5 qui commencent. Les maps suivantes la reprennent, sauf
-  // remplacement saisi sur une map (qui vaut alors aussi pour les maps d'après).
-  const defaultStarters = (team) => ((team?.playerIds.length || 0) <= 5 ? (team?.playerIds || []) : []);
-  const initialStarters = (team, side) => {
-    if (!existingMatch) return defaultStarters(team);
-    const first = (existingMatch.mapScores || []).find((m) => Array.isArray(m[`lineup${side}`]));
-    if (first) return first[`lineup${side}`];
-    // ancien match : les joueurs ayant des stats
-    return Object.keys(existingMatch.stats || {}).filter((id) => team?.playerIds.includes(id));
-  };
-  const [startersA, setStartersA] = useState(() => initialStarters(teamA, "A"));
-  const [startersB, setStartersB] = useState(() => initialStarters(teamB, "B"));
-  const [mapScores, setMapScores] = useState(() => (existingMatch?.mapScores?.length
-    ? compactLineups(existingMatch.mapScores, initialStarters(teamA, "A"), initialStarters(teamB, "B"))
-    : [{ a: "", b: "" }]));
-  const [openLineup, setOpenLineup] = useState(null);
-  // veto : bans des deux équipes (rangés sur la 1re map à l'enregistrement) + pick de chaque map
-  const [bans, setBans] = useState(() => existingMatch?.mapScores?.[0]?.veto?.bans || []);
-  // decider connue mais pas jouée (ex. 2-0 en BO3)
-  const [unplayedDecider, setUnplayedDecider] = useState(() => existingMatch?.mapScores?.[0]?.veto?.decider || "");
-  // IGL de chaque équipe sur ce match (un nouveau match reprend le dernier IGL connu de l'équipe)
-  const [igl, setIgl] = useState(() => (existingMatch
-    ? getMatchIgl(existingMatch)
-    : { A: defaultIgl(tournament.teams.find((t) => t.id === teamAId)), B: defaultIgl(tournament.teams.find((t) => t.id === teamBId)) }));
-  const setBan = (idx, field, value) => setBans((list) => list.map((b, i) => (i === idx ? { ...b, [field]: value } : b)));
-  const [rows, setRows] = useState(() => {
-    if (!existingMatch) return {};
-    const out = {};
-    Object.entries(existingMatch.stats).forEach(([pid, vals]) => {
-      out[pid] = Object.fromEntries(TOURNAMENT_PLAYER_FIELDS.map((k) => [k, vals[k] ?? ""]));
-    });
-    return out;
-  });
-
-  const toggleId = (ids, id) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
-  const toggleA = (id) => setStartersA((ids) => toggleId(ids, id));
-  const toggleB = (id) => setStartersB((ids) => toggleId(ids, id));
-
-  // changer d'équipe remet à zéro la compo de ce camp (départ + remplacements par map)
-  const changeTeam = (side, id) => {
-    const team = tournament.teams.find((t) => t.id === id);
-    if (side === "A") { setTeamAId(id); setStartersA(defaultStarters(team)); }
-    else { setTeamBId(id); setStartersB(defaultStarters(team)); }
-    setIgl((v) => ({ ...v, [side]: defaultIgl(team) }));
-    setMapScores((rows) => rows.map(({ [`lineup${side}`]: _drop, ...rest }) => rest));
-  };
-
-  const resolvedMaps = resolveLineups(mapScores, startersA, startersB);
-  const toggleMapLineup = (idx, side, id) => setMapScores((rows) => rows.map((r, i) => (
-    i === idx ? { ...r, [`lineup${side}`]: toggleId(resolvedMaps[idx][`lineup${side}`], id) } : r
-  )));
-  const resetMapLineup = (idx) => setMapScores((rows) => rows.map((r, i) => {
-    if (i !== idx) return r;
-    const { lineupA: _a, lineupB: _b, ...rest } = r;
-    return rest;
-  }));
-
-  // joueurs ayant joué au moins une map (ou la compo de départ tant qu'aucun score n'est saisi)
-  const playedResolved = resolvedMaps.filter(isPlayedMap);
-  const lineupMaps = playedResolved.length ? playedResolved : [{ lineupA: startersA, lineupB: startersB }];
-  const rosterIds = Array.from(new Set([...lineupMaps.flatMap((m) => m.lineupA), ...lineupMaps.flatMap((m) => m.lineupB)]));
-  const roster = rosterIds.map((id) => players.find((p) => p.id === id)).filter(Boolean);
-  const participation = computeParticipation({ mapScores: resolvedMaps, stats: {} }, teamA, teamB);
-  const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
-
-  const setMapScore = (idx, side, value) => setMapScores((rows) => rows.map((r, i) => i === idx ? { ...r, [side]: value } : r));
-  const setMapAgent = (idx, playerId, value) => setMapScores((rows) => rows.map((r, i) => (
-    i === idx ? { ...r, agents: { ...(r.agents || {}), [playerId]: value } } : r
-  )));
-  const fillMapAgents = (idx, pick) => setMapScores((rows) => rows.map((r, i) => {
-    if (i !== idx) return r;
-    const ids = [...resolvedMaps[idx].lineupA, ...resolvedMaps[idx].lineupB];
-    const agents = { ...(r.agents || {}) };
-    ids.forEach((id) => { if (!agents[id]) { const a = pick(id); if (a) agents[id] = a; } });
-    return { ...r, agents };
-  }));
-  const copyPreviousAgents = (idx) => fillMapAgents(idx, (id) => mapScores[idx - 1]?.agents?.[id] || "");
-  const openMapPanel = (idx) => {
-    if (openLineup === idx) { setOpenLineup(null); return; }
-    // ouverture d'une map sans agents : on reprend ceux de la map précédente (visibles, modifiables)
-    const hasAgents = Object.values(mapScores[idx].agents || {}).some(Boolean);
-    if (idx > 0 && !hasAgents && Object.values(mapScores[idx - 1].agents || {}).some(Boolean)) copyPreviousAgents(idx);
-    setOpenLineup(idx);
-  };
-  const addMapRow = () => setMapScores((rows) => [...rows, { a: "", b: "" }]);
-  const removeMapRow = (idx) => setMapScores((rows) => rows.filter((_, i) => i !== idx));
-
-  const totalMaps = mapScores.filter((m) => m.a !== "" || m.b !== "").length;
-  const totalRounds = mapScores.reduce((sum, m) => sum + num(m.a) + num(m.b), 0);
-
-  const alreadyApplied = isEdit && wasApplied;
-
-  const setCell = (playerId, field) => (e) => {
-    setRows((r) => ({ ...r, [playerId]: { ...(r[playerId] || {}), [field]: e.target.value } }));
-  };
-
-  const labels = STAT_LABELS;
-
-  return (
-    <ModalShell title={`${isEdit ? "Modifier le match" : "Ajouter un match"} — ${tournament.name}`} onClose={onClose} wide maxWidth={900}>
-      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 12 }}>
-        <Field label="Étiquette *">
-          <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => setLabel(e.target.value)} />
-        </Field>
-        <Field label="Équipe A">
-          <select className="vt-select" style={{ width: "100%" }} value={teamAId} onChange={(e) => changeTeam("A", e.target.value)}>
-            <option value="">—</option>
-            {tournament.teams.filter((t) => !t.eliminated || t.id === teamAId).map((t) => <option key={t.id} value={t.id}>{t.name}{t.eliminated ? " (éliminée)" : ""}</option>)}
-          </select>
-        </Field>
-        <Field label="Équipe B">
-          <select className="vt-select" style={{ width: "100%" }} value={teamBId} onChange={(e) => changeTeam("B", e.target.value)}>
-            <option value="">—</option>
-            {tournament.teams.filter((t) => !t.eliminated || t.id === teamBId).map((t) => <option key={t.id} value={t.id}>{t.name}{t.eliminated ? " (éliminée)" : ""}</option>)}
-          </select>
-        </Field>
-      </div>
-
-      {teamA && teamB && (
-        <>
-          {aExceeds && <RosterPicker team={teamA} players={players} selected={startersA} onToggle={toggleA} />}
-          {bExceeds && <RosterPicker team={teamB} players={players} selected={startersB} onToggle={toggleB} />}
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            {[["A", teamA], ["B", teamB]].map(([side, team]) => (
-              <Field key={side} label={`IGL de ${team.name}`}>
-                <select className="vt-select" style={{ width: "100%", color: igl[side] ? undefined : "var(--text-dim)" }} value={igl[side] || ""}
-                  onChange={(e) => setIgl((v) => ({ ...v, [side]: e.target.value || null }))}>
-                  <option value="">— Non renseigné —</option>
-                  {team.playerIds.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
-                </select>
-              </Field>
-            ))}
-          </div>
-
-          <Field label="Équipe gagnante de ce match (facultatif)">
-            <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
-              <option value="">— Non renseignée —</option>
-              <option value={teamA.id}>{teamA.name}</option>
-              <option value={teamB.id}>{teamB.name}</option>
-            </select>
-          </Field>
-        </>
-      )}
-
-      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Score par map</div>
-      <div className="vt-input-flow" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {mapScores.map((m, i) => {
-          const resolved = resolvedMaps[i];
-          const prev = i === 0 ? { lineupA: startersA, lineupB: startersB } : resolvedMaps[i - 1];
-          const changes = [
-            substitutionSummary(prev.lineupA, resolved.lineupA, nameOf),
-            substitutionSummary(prev.lineupB, resolved.lineupB, nameOf),
-          ].filter(Boolean).join(" · ");
-          const sizeWarning = isPlayedMap(m) && teamA && teamB && (resolved.lineupA.length !== 5 || resolved.lineupB.length !== 5)
-            ? `${resolved.lineupA.length} v ${resolved.lineupB.length} joueurs` : "";
-          const hasOverride = Array.isArray(m.lineupA) || Array.isArray(m.lineupB);
-          return (
-          <div key={i}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 13, color: "var(--text-dim)", width: 46 }}>Map {i + 1}</span>
-            <MapNameInput value={m.map || ""} onChange={(v) => setMapScore(i, "map", v)} />
-            <select className="vt-select" title="Qui a choisi cette map (veto)" style={{ width: 120, padding: "7px 8px", color: m.pick ? undefined : "var(--text-dim)" }}
-              value={m.pick || ""} onChange={(e) => setMapScore(i, "pick", e.target.value)}>
-              <option value="">Pick ?</option>
-              <option value="A">Pick {teamA?.name || "A"}</option>
-              <option value="B">Pick {teamB?.name || "B"}</option>
-              <option value="decider">Decider</option>
-            </select>
-            <input
-              type="number" className="vt-input vt-mono" style={{ width: 70 }}
-              placeholder={teamA?.name || "A"} value={m.a}
-              onChange={(e) => setMapScore(i, "a", e.target.value)}
-              onKeyDown={focusNextInput}
-            />
-            <span style={{ color: "var(--text-dim)" }}>—</span>
-            <input
-              type="number" className="vt-input vt-mono" style={{ width: 70 }}
-              placeholder={teamB?.name || "B"} value={m.b}
-              onChange={(e) => setMapScore(i, "b", e.target.value)}
-              onKeyDown={focusNextInput}
-            />
-            {teamA && teamB && (
-              <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "4px 8px", fontSize: 11, borderColor: openLineup === i ? "var(--steel)" : undefined }} onClick={() => openMapPanel(i)} title="Qui a joué cette map, avec quel agent">
-                <Users size={12} /> Compo & agents
-              </button>
-            )}
-            {mapScores.length > 1 && (
-              <button className="vt-btn vt-cut-sm" style={{ padding: "4px 8px" }} onClick={() => removeMapRow(i)}><Trash2 size={12} /></button>
-            )}
-            {changes && <span style={{ fontSize: 11, color: "var(--gold)" }}>↺ {changes}</span>}
-            {sizeWarning && <span style={{ fontSize: 11, color: "var(--red)" }}>{sizeWarning}</span>}
-            {isPlayedMap(m) && teamA && teamB && (() => {
-              const ids = [...resolved.lineupA, ...resolved.lineupB];
-              const filled = ids.filter((id) => m.agents?.[id]).length;
-              return <span style={{ fontSize: 11, color: filled === ids.length && ids.length ? "var(--green)" : "var(--text-dim)" }}>agents {filled}/{ids.length}</span>;
-            })()}
-          </div>
-          {openLineup === i && teamA && teamB && (
-            <div className="vt-panel vt-cut-sm" style={{ padding: "4px 10px 10px", margin: "6px 0 4px 54px" }}>
-              <RosterPicker team={teamA} players={players} selected={resolved.lineupA} onToggle={(id) => toggleMapLineup(i, "A", id)} hint={`${teamA.name} — joueurs sur la map ${i + 1}`} />
-              <RosterPicker team={teamB} players={players} selected={resolved.lineupB} onToggle={(id) => toggleMapLineup(i, "B", id)} hint={`${teamB.name} — joueurs sur la map ${i + 1}`} />
-              <div className="vt-label" style={{ margin: "12px 0 6px", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                Agents sur la map {i + 1}
-                {i > 0 && <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => copyPreviousAgents(i)}>Copier la map {i}</button>}
-                <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => fillMapAgents(i, (id) => usualAgents.get(id) || "")} title="Remplit les cases vides avec l'agent le plus joué de chaque joueur">Agents habituels</button>
-              </div>
-              <div className="vt-input-flow" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: "4px 16px" }}>
-                {[["A", resolved.lineupA], ["B", resolved.lineupB]].map(([side, ids]) => (
-                  <div key={side} style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                    {ids.map((id) => {
-                      const value = m.agents?.[id] || "";
-                      const role = agentRole(value);
-                      return (
-                        <label key={id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, minWidth: 0 }}>
-                          <span title={nameOf(id)} style={{ width: 84, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nameOf(id)}</span>
-                          <input
-                            className="vt-input" list="vt-agent-list" placeholder={usualAgents.get(id) || "Agent"}
-                            style={{ flex: "1 1 0", width: 0, minWidth: 0, padding: "4px 8px", fontSize: 12 }}
-                            value={value}
-                            onChange={(e) => setMapAgent(i, id, e.target.value)}
-                            onBlur={(e) => setMapAgent(i, id, canonicalAgent(e.target.value))}
-                            onKeyDown={focusNextInput}
-                          />
-                          <span style={{ width: 26, height: 26, flexShrink: 0, display: "inline-flex" }}>
-                            {role && teamLogos[agentLogoKey(value)] && <AgentFace agent={canonicalAgent(value)} teamLogos={teamLogos} size={26} />}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                Un changement de compo s'applique aussi aux maps suivantes, sauf si elles ont leur propre compo.
-                {hasOverride && <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => resetMapLineup(i)}>Reprendre la compo précédente</button>}
-              </div>
-            </div>
-          )}
-          </div>
-          );
-        })}
-      </div>
-      <datalist id="vt-agent-list">{getAgents().map((a) => <option key={a.name} value={a.name}>{ROLES[a.role].label}</option>)}</datalist>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8 }}>
-        <button className="vt-btn vt-cut-sm" onClick={addMapRow}><Plus size={14} /> Ajouter une map</button>
-        <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-          {totalMaps} map{totalMaps > 1 ? "s" : ""} · {totalRounds} round{totalRounds > 1 ? "s" : ""} au total
-        </span>
-      </div>
-
-      <div className="vt-label" style={{ margin: "14px 0 6px" }}>Bans (facultatif)</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {bans.map((b, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 13, color: "var(--text-dim)", width: 46 }}>Ban {i + 1}</span>
-            <select className="vt-select" style={{ width: 150, padding: "7px 8px" }} value={b.side} onChange={(e) => setBan(i, "side", e.target.value)}>
-              <option value="A">{teamA?.name || "Équipe A"}</option>
-              <option value="B">{teamB?.name || "Équipe B"}</option>
-            </select>
-            <MapNameInput value={b.map || ""} onChange={(v) => setBan(i, "map", v)} />
-            <button className="vt-btn vt-cut-sm" style={{ padding: "4px 8px" }} onClick={() => setBans((list) => list.filter((_, j) => j !== i))}><Trash2 size={12} /></button>
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 6 }}>
-        <button className="vt-btn vt-cut-sm" onClick={() => setBans((list) => [...list, { side: list.length % 2 === 0 ? "A" : "B", map: "" }])}>
-          <Plus size={14} /> Ajouter un ban
-        </button>
-        <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-          Avec le pick de chaque map, ça alimente les % de pick et de ban de l'onglet Maps.
-        </span>
-      </div>
-      {mapScores.some((m) => isPlayedMap(m) && m.pick === "decider") ? null : (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 13, color: "var(--text-dim)" }}>Decider non jouée</span>
-          <MapNameInput value={unplayedDecider} onChange={setUnplayedDecider} />
-          {unplayedDecider && <button className="vt-btn vt-cut-sm" style={{ padding: "4px 8px" }} onClick={() => setUnplayedDecider("")}><X size={12} /></button>}
-          <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-            Si le match s'est fini avant la decider (ex. 2-0 en BO3) : elle compte dans le % de decider, pas comme map jouée.
-          </span>
-        </div>
-      )}
-
-      {isEdit && teamA && teamB && unknownSidePlayers(existingMatch, teamA, teamB).length > 0 && (
-        <div className="vt-panel vt-cut-sm" style={{ padding: 12, marginTop: 16, border: "1px solid var(--red)", color: "var(--red)", fontSize: 12 }}>
-          Équipe inconnue : {unknownSidePlayers(existingMatch, teamA, teamB).map(nameOf).join(", ")} {unknownSidePlayers(existingMatch, teamA, teamB).length > 1 ? "ont" : "a"} des
-          stats sur ce match sans faire partie de {teamA.name} ni de {teamB.name}. Ces stats ne comptent nulle part
-          (Elo, rôles, agents, MVP) : ajoute le joueur à l'effectif de son équipe dans le tournoi, sinon elles seront
-          retirées à l'enregistrement.
-        </div>
-      )}
-
-      {teamA && teamB && roster.length === 0 && (
-        <div className="vt-panel vt-cut-sm" style={{ padding: 14, marginTop: 16, color: "var(--red)", fontSize: 13 }}>
-          Aucun joueur sélectionné pour l'instant — coche les joueurs qui ont participé dans les
-          listes ci-dessus pour pouvoir entrer leurs stats.
-        </div>
-      )}
-
-      {roster.length > 0 && (
-        <>
-          <div className="vt-label" style={{ margin: "16px 0 8px" }}>Stats des joueurs pour ce match</div>
-          {alreadyApplied && (
-            <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
-              Ce match est déjà appliqué au classement. Tu peux modifier les stats ici :
-              le classement du joueur sera corrigé automatiquement à l'enregistrement.
-            </div>
-          )}
-          <div className="vt-panel vt-cut-sm vt-scroll" style={{ overflowX: "auto" }}>
-            <table className="vt-input-flow" style={{ borderCollapse: "collapse", minWidth: 820 }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid var(--line)" }}>
-                  <th className="vt-th" style={{ padding: "8px 10px", textAlign: "left" }}>Joueur</th>
-                  <th className="vt-th" style={{ padding: "8px 6px", textAlign: "left" }}>Agent</th>
-                  <th className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }} title="Calculé depuis la compo de chaque map">Maps</th>
-                  <th className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }} title="Calculé depuis la compo de chaque map">Rounds</th>
-                  {TOURNAMENT_PLAYER_FIELDS.map((k) => (
-                    <th key={k} className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }}>{labels[k]}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {roster.map((p) => (
-                  <tr key={p.id} style={{ borderBottom: "1px solid var(--line)" }}>
-                    <td style={{ padding: "6px 10px", fontSize: 13, whiteSpace: "nowrap" }}>{p.name}</td>
-                    <td style={{ padding: "4px 6px" }}>
-                      <div style={{ display: "flex", gap: 3 }}>
-                        {[...new Set(mapScores.filter(isPlayedMap).map((mm) => canonicalAgent(mm.agents?.[p.id])).filter(Boolean))].map((a) => (
-                          <AgentFace key={a} agent={a} teamLogos={teamLogos} size={30} />
-                        ))}
-                      </div>
-                    </td>
-                    <td className="vt-mono" style={{ padding: "6px 10px", fontSize: 12, textAlign: "right", color: "var(--text-dim)" }}>{participation.get(p.id)?.maps ?? 0}</td>
-                    <td className="vt-mono" style={{ padding: "6px 10px", fontSize: 12, textAlign: "right", color: "var(--text-dim)" }}>{participation.get(p.id)?.rounds ?? 0}</td>
-                    {TOURNAMENT_PLAYER_FIELDS.map((k) => (
-                      <td key={k} style={{ padding: "4px 6px" }}>
-                        <input
-                          type="number" step="any" className="vt-input vt-mono"
-                          style={{ width: 62, padding: "5px 6px", fontSize: 12 }}
-                          value={rows[p.id]?.[k] || ""}
-                          onChange={setCell(p.id, k)}
-                          onKeyDown={focusNextInput}
-                        />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 6 }}>
-            Maps et rounds sont calculés pour chaque joueur à partir de la compo de chaque map :
-            un remplaçant ne reçoit que les maps qu'il a jouées. Saisis ses stats sur ses maps à lui.
-          </div>
-          {(() => {
-            const missing = roster.filter((p) => {
-              const vals = rows[p.id];
-              return !vals || !Object.values(vals).some((v) => v !== "" && v !== undefined);
-            });
-            return missing.length > 0 ? (
-              <div className="vt-panel vt-cut-sm" style={{ padding: 12, marginTop: 8, border: "1px solid var(--red)", color: "var(--red)", fontSize: 12 }}>
-                Aucune stat saisie pour {missing.length} joueur{missing.length > 1 ? "s" : ""} — {missing.length > 1 ? "ils" : "il"} ne
-                {missing.length > 1 ? " seront" : " sera"} pas comptabilisé{missing.length > 1 ? "s" : ""} pour ce match : {missing.map((p) => p.name).join(", ")}.
-              </div>
-            ) : null;
-          })()}
-        </>
-      )}
-
-      {!alreadyApplied && (
-        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, cursor: "pointer" }}>
-          <input type="checkbox" checked={applyToStats} onChange={(e) => setApplyToStats(e.target.checked)} />
-          <span style={{ fontSize: 13 }}>Ajouter aux statistiques carrière</span>
-        </label>
-      )}
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
-        {alreadyApplied
-          ? "Ce match compte dans les statistiques carrière. Toute modification des stats y sera répercutée automatiquement."
-          : "Décoche pour enregistrer un match passé (backfill) sans modifier les statistiques carrière — tu pourras l'y ajouter plus tard depuis la liste des matchs."}
-        {" "}Dans tous les cas, le match est utilisé pour l'Elo, les records et les statistiques historiques.
-      </div>
-
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
-        {saveError && <span style={{ color: "var(--red)", fontSize: 12, maxWidth: 480 }}>{saveError}</span>}
-        <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
-        <button
-          className="vt-btn vt-btn-primary vt-cut-sm"
-          onClick={() => {
-            if (!label.trim()) { setSaveError("Ajoute une étiquette."); return; }
-            // validation centrale : erreurs bloquantes, avertissements à confirmer
-            const check = validateMatch(
-              { teamAId, teamBId, winnerTeamId: winnerTeamId || null, mapScores: resolvedMaps, igl },
-              { teamA, teamB },
-            );
-            if (!check.ok) { setSaveError(check.errors.join(" ")); return; }
-            if (check.warnings.length && !window.confirm(`${check.warnings.join("\n")}\n\nEnregistrer quand même ?`)) return;
-            const stats = {};
-            Object.entries(rows).forEach(([playerId, vals]) => {
-              // un joueur retiré de toutes les compos ne garde pas de stats sur ce match
-              if (!rosterIds.includes(playerId)) return;
-              const hasValue = Object.values(vals).some((v) => v !== "" && v !== undefined);
-              if (!hasValue) return;
-              const played = participation.get(playerId);
-              stats[playerId] = computeMatchDerived({
-                ...vals,
-                maps: played ? played.maps : totalMaps,
-                round: played ? played.rounds : totalRounds,
-              });
-            });
-            if (Object.keys(stats).length === 0) { setSaveError("Aucune stat saisie."); return; }
-            // chaque map jouée enregistre sa compo exacte ; une map sans score n'en a pas
-            const savedMapScores = resolvedMaps.map((m) => {
-              if (!isPlayedMap(m)) {
-                const { lineupA: _a, lineupB: _b, agents: _ag, pick: _p, ...rest } = m;
-                return rest;
-              }
-              // agents : nom officiel, et seulement pour les joueurs présents sur la map
-              const present = new Set([...m.lineupA, ...m.lineupB]);
-              const agents = Object.fromEntries(Object.entries(m.agents || {})
-                .map(([id, a]) => [id, canonicalAgent(a)])
-                .filter(([id, a]) => a && present.has(id)));
-              const { agents: _old, ...rest } = m;
-              return Object.keys(agents).length ? { ...rest, agents } : rest;
-            }).map((m, i) => {
-              const { veto: _v, ...rest } = m;
-              const cleanBans = bans.filter((b) => b.map).map((b) => ({ side: b.side === "B" ? "B" : "A", map: b.map }));
-              // la decider non jouée n'a de sens que si aucune map jouée n'est marquée decider
-              const decider = unplayedDecider && !mapScores.some((mm) => isPlayedMap(mm) && mm.pick === "decider") ? unplayedDecider : "";
-              if (i !== 0) return rest;
-              const { igl: _oldIgl, ...base } = rest;
-              const iglOut = { ...(igl.A && teamA?.playerIds.includes(igl.A) ? { A: igl.A } : {}), ...(igl.B && teamB?.playerIds.includes(igl.B) ? { B: igl.B } : {}) };
-              return {
-                ...base,
-                ...(cleanBans.length || decider ? { veto: { bans: cleanBans, ...(decider ? { decider } : {}) } } : {}),
-                ...(Object.keys(iglOut).length ? { igl: iglOut } : {}),
-              };
-            });
-            onSave(
-              {
-                id: existingMatch?.id || uid(),
-                label: label.trim(), teamAId, teamBId, winnerTeamId: winnerTeamId || null,
-                mapScores: savedMapScores, stats,
-                appliedToStats: alreadyApplied ? true : applyToStats,
-              },
-              wasApplied
-            );
-          }}
-        >
-          {isEdit ? "Enregistrer les modifications" : "Enregistrer"}
         </button>
       </div>
     </ModalShell>
@@ -2989,6 +2425,7 @@ const fixed = (v, d = 2) => (v === null || v === undefined ? "—" : v.toFixed(d
 
 function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, gameDataVersion, settingsEnabled, onAddAgent, onRemoveAgent }) {
   const canEdit = useCanEdit();
+  const confirm = useConfirm();
   const overview = useMemo(() => computeAgentOverview(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const byName = new Map(overview.agents.map((a) => [a.agent, a]));
   // tous les agents connus apparaissent (même jamais joués) pour pouvoir leur ajouter une image
@@ -3029,7 +2466,7 @@ function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, g
                     {customNames.has(a.agent) && <span className="vt-label">ajouté</span>}
                     {canEdit && customNames.has(a.agent) && settingsEnabled && (
                       <button className="vt-btn vt-cut-sm" style={{ padding: "3px 6px", marginLeft: "auto" }} title="Retirer cet agent de la liste"
-                        onClick={(e) => { e.stopPropagation(); if (window.confirm(`Retirer ${a.agent} de la liste des agents ? Les matchs déjà saisis ne changent pas.`)) onRemoveAgent(a.agent); }}>
+                        onClick={async (e) => { e.stopPropagation(); if (await confirm({ title: `Retirer ${a.agent} ?`, message: "Il disparaît de la liste des agents. Les matchs déjà saisis ne changent pas.", confirmLabel: "Retirer", danger: true })) onRemoveAgent(a.agent); }}>
                         <X size={11} />
                       </button>
                     )}
@@ -3175,6 +2612,7 @@ function AddGameItemForm({ kind, enabled, onAdd }) {
 // ---------- onglet Maps ----------
 function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onRemoveMap, onOpenMap }) {
   const canEdit = useCanEdit();
+  const confirm = useConfirm();
   const overview = useMemo(() => computeMapOverview(tournaments, getMaps()), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const bar = (v, color) => (
     <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
@@ -3214,7 +2652,7 @@ function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onR
                 <td style={{ padding: "10px 14px", textAlign: "right" }}>
                   {canEdit && isCustomMap(m.map) && settingsEnabled && (
                     <button className="vt-btn vt-cut-sm" style={{ padding: "4px 7px" }} title="Retirer cette map de la liste"
-                      onClick={(e) => { e.stopPropagation(); if (window.confirm(`Retirer ${m.map} de la liste des maps ? Les matchs déjà saisis ne changent pas.`)) onRemoveMap(m.map); }}>
+                      onClick={async (e) => { e.stopPropagation(); if (await confirm({ title: `Retirer ${m.map} ?`, message: "Elle disparaît de la liste des maps. Les matchs déjà saisis ne changent pas.", confirmLabel: "Retirer", danger: true })) onRemoveMap(m.map); }}>
                       <X size={12} />
                     </button>
                   )}
@@ -4754,6 +4192,7 @@ export default function App() {
     <NavigateContext.Provider value={navigateTo}>
     <div className="vt-root" style={{ paddingBottom: 60 }}>
       <Styles />
+      <ConfirmHost>
       <div style={{ maxWidth: 1450, margin: "0 auto", padding: "28px 20px" }}>
         <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 14, marginBottom: 20 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -4915,9 +4354,7 @@ export default function App() {
             onAddMatch={() => setModal("addMatch")}
             onEditProfile={() => setModal("editProfile")}
             onCorrectStats={() => setModal("correctStats")}
-            onDeletePlayer={() => {
-              if (window.confirm(`Supprimer définitivement ${activePlayer.name} ? Cette action est irréversible.`)) deletePlayer(activePlayer.id);
-            }}
+            onDeletePlayer={() => deletePlayer(activePlayer.id)}
             onUpdate={updatePlayer}
           />
         )}
@@ -4980,7 +4417,7 @@ export default function App() {
         />
       )}
       {modal === "addTournamentMatch" && editTournament && (
-        <AddTournamentMatchModal
+        <MatchEditor
           tournament={editTournament}
           players={players}
           existingMatch={editingMatch}
@@ -5001,6 +4438,7 @@ export default function App() {
           onSave={(winnerTeamId) => finishTournament(activeTournament.id, winnerTeamId)}
         />
       )}
+      </ConfirmHost>
     </div>
     </NavigateContext.Provider>
     </CanEditContext.Provider>
