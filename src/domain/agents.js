@@ -115,7 +115,8 @@ export function collectAgentMaps(tournaments) {
           sides[side].add(agent);
         });
         maps.push({
-          mapName: map.map || "", tournamentId: t.id,
+          mapName: map.map || "", tournamentId: t.id, matchId: m.id,
+          winner: num(map.a) > num(map.b) ? "A" : num(map.b) > num(map.a) ? "B" : null,
           teams: { A: teamA ? { key: orgKeyOf(teamA), name: teamA.name } : null, B: teamB ? { key: orgKeyOf(teamB), name: teamB.name } : null },
           agents: sides,
         });

@@ -214,8 +214,8 @@ function computeEloStateUncached(tournaments, config) {
           const before = entry.elo;
           entry.elo = clamp(before + delta);
           entry.history.push({
-            type: "match", tournamentId: t.id, tournamentName: t.name, matchId: m.id, matchLabel: m.label,
-            teamName: sides[side].name, opponentName: opponent.name, result: won ? "W" : "L",
+            type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", matchId: m.id, matchLabel: m.label,
+            teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
             delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
           });
           const w = maps || 1;
@@ -224,7 +224,7 @@ function computeEloStateUncached(tournaments, config) {
         });
 
         teamEntry(sides[side]).history.push({
-          type: "match", tournamentId: t.id, tournamentName: t.name, matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
+          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
           result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
           strengthBefore: side === "A" ? strengthA : strengthB,
           opponentStrengthBefore: side === "A" ? strengthB : strengthA,
@@ -245,9 +245,9 @@ function computeEloStateUncached(tournaments, config) {
           const entry = playerEntry(id);
           const before = entry.elo;
           entry.elo = clamp(before + bonus * share);
-          entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
+          entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
         });
-        teamEntry(winnerTeam).history.push({ type: "trophy", tournamentName: t.name, tournamentType: t.type, delta: bonus });
+        teamEntry(winnerTeam).history.push({ type: "trophy", tournamentId: t.id, date: t.date || "", tournamentName: t.name, tournamentType: t.type, delta: bonus });
       }
     }
   });
