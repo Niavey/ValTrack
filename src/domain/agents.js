@@ -1,5 +1,5 @@
 import { num } from "./stats.js";
-import { isPlayedMap } from "./participation.js";
+import { isPlayedMap, sideOnMap } from "./participation.js";
 import { chronologicalTournaments, orgKeyOf } from "./elo.js";
 import { agentRole, canonicalAgent, ROLES } from "./valorant.js";
 
@@ -24,7 +24,8 @@ export function collectAgentPlays(tournaments) {
         Object.entries(map.agents).forEach(([playerId, rawAgent]) => {
           const agent = canonicalAgent(rawAgent);
           if (!agent) return;
-          const side = map.lineupB?.includes(playerId) || (!map.lineupA?.includes(playerId) && teamB?.playerIds.includes(playerId)) ? "B" : "A";
+          const side = sideOnMap(playerId, map, teamA, teamB);
+          if (!side) return; // équipe inconnue : ignoré
           const team = side === "A" ? teamA : teamB;
           const own = num(side === "A" ? map.a : map.b);
           const other = num(side === "A" ? map.b : map.a);
@@ -109,7 +110,8 @@ export function collectAgentMaps(tournaments) {
         Object.entries(map.agents).forEach(([id, raw]) => {
           const agent = canonicalAgent(raw);
           if (!agent) return;
-          const side = map.lineupB?.includes(id) || (!map.lineupA?.includes(id) && teamB?.playerIds.includes(id)) ? "B" : "A";
+          const side = sideOnMap(id, map, teamA, teamB);
+          if (!side) return; // équipe inconnue : ignoré
           sides[side].add(agent);
         });
         maps.push({

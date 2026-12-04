@@ -2,7 +2,8 @@ import { emptyStats, applyMatchToStats } from "./stats.js";
 import { collectIglStats, isIgl, iglShare } from "./igl.js";
 import { computeParticipation } from "./participation.js";
 import { computeMvpMj } from "./records.js";
-import { ELO_CONFIG, computeTeamElo, chronologicalTournaments, orgKeyOf } from "./elo.js";
+import { ELO_CONFIG, computeTeamElo, chronologicalTournaments, orgKeyOf, orgNames } from "./elo.js";
+import { tenureInTeam } from "./tenure.js";
 import { classifyClubMembers } from "./legends.js";
 
 const pickExtreme = (list, better) => (list.length ? list.reduce((a, b) => (better(a, b) ? b : a)) : null);
@@ -15,7 +16,7 @@ const hasAnyValue = (row) => Object.values(row || {}).some((v) => v !== "" && v 
 //   - palmarès, avec le roster qui a réellement gagné
 // Les stats par équipe utilisent tous les matchs enregistrés (appliqués au classement ou non),
 // comme les records et les MVP/MJ.
-export function buildTeamPage(key, tournaments, players, { organizations = [], playerElo = new Map(), config = ELO_CONFIG } = {}) {
+export function buildTeamPage(key, tournaments, players, { organizations = [], playerElo = new Map(), config = ELO_CONFIG, today = new Date().toISOString().slice(0, 10) } = {}) {
   const ranking = computeTeamElo(tournaments, config, organizations, players);
   const rankIndex = ranking.findIndex((r) => r.key === key);
   if (rankIndex === -1) return null;
@@ -55,7 +56,7 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
         const s = stintOf(id);
         s.stats = applyMatchToStats(s.stats, row);
       });
-      const { mvpId, mjId } = computeMvpMj(m.stats, teamA);
+      const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
       if (mvpId && participation.get(mvpId)?.side === side) stintOf(mvpId).mvp += 1;
       if (mjId && participation.get(mjId)?.side === side) stintOf(mjId).mj += 1;
     });
@@ -68,9 +69,16 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
 
   // IGL de métier dans CE club : coché IGL sur assez de ses maps avec l'équipe
   const iglStats = collectIglStats(tournaments);
+  const teamNames = orgNames(key, tournaments, entry.organization);
   const toRow = (id) => {
     const iglCount = iglStats.get(id)?.byOrg.get(key);
     const s = stints.get(id) || stintOf(id);
+    const active = activeSet.has(id);
+    // durée au club : vrais passages de l'historique d'équipes ; à défaut, dates des tournois
+    // (jusqu'à aujourd'hui pour un joueur encore dans l'équipe)
+    const tenure = tenureInTeam(playerById.get(id), teamNames, today);
+    const fallbackUntil = active ? today : s.last;
+    const fallbackYears = s.first && fallbackUntil ? Math.max(0, (Date.parse(fallbackUntil) - Date.parse(s.first)) / (365.25 * 864e5)) : 0;
     return {
       id,
       player: playerById.get(id) || null,
@@ -78,8 +86,10 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
       iglShare: iglShare(iglCount),
       elo: playerElo.get(id)?.elo ?? config.start,
       stats: { ...s.stats, mvp: s.mvp, mj: s.mj },
-      since: s.first,
-      until: s.last,
+      since: tenure?.since || s.first,
+      until: active ? "" : (tenure?.until || s.last),
+      tenureYears: tenure ? tenure.years : fallbackYears,
+      clubStints: tenure?.stints || 1,
       tournaments: s.tournaments.size,
       trophies: s.trophies,
     };

@@ -20,9 +20,11 @@ export function classifyMatchFormat(mapScores) {
 // each entry carrying enough context (tournament, match label, opponent) to trace the record
 // MVP = highest rating in the match, all players combined. MJ = highest rating among the
 // players NOT on the MVP's team (i.e. the best performer on the opposing side).
-export function computeMvpMj(matchStats, teamA) {
+export function computeMvpMj(matchStats, teamA, teamB = null) {
   const entries = Object.entries(matchStats || {})
     .filter(([, vals]) => hasStatValue(vals?.rating))
+    // avec teamB connue, un joueur qui n'est dans aucune des deux équipes est ignoré
+    .filter(([pid]) => !teamB || teamA?.playerIds.includes(pid) || teamB.playerIds.includes(pid))
     .map(([pid, vals]) => ({
       pid, rating: num(vals.rating), onTeamA: !!teamA?.playerIds.includes(pid),
     }));
@@ -41,7 +43,8 @@ export function computeMvpMjCounts(tournaments) {
     (t.matches || []).forEach((m) => {
       if (!m.stats || Object.keys(m.stats).length === 0) return;
       const teamA = t.teams.find((x) => x.id === m.teamAId);
-      const { mvpId, mjId } = computeMvpMj(m.stats, teamA);
+      const teamB = t.teams.find((x) => x.id === m.teamBId);
+      const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
       if (mvpId) { counts[mvpId] = counts[mvpId] || { mvp: 0, mj: 0 }; counts[mvpId].mvp += 1; }
       if (mjId) { counts[mjId] = counts[mjId] || { mvp: 0, mj: 0 }; counts[mjId].mj += 1; }
     });

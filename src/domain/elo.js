@@ -86,8 +86,39 @@ function hasRating(v) {
   return v !== "" && v !== undefined && v !== null && !Number.isNaN(Number(String(v).replace(",", ".")));
 }
 
+// Ordre de rejeu : tournois datés par date ; un tournoi SANS date est considéré comme le plus
+// récent (en cours de saisie) et passe donc après. À date égale, l'ordre de chargement est
+// conservé (tri stable), et les matchs restent dans leur ordre de création.
 export function chronologicalTournaments(tournaments) {
-  return [...(tournaments || [])].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  return [...(tournaments || [])].sort((a, b) => {
+    if (!a.date && !b.date) return 0;
+    if (!a.date) return 1;
+    if (!b.date) return -1;
+    return a.date.localeCompare(b.date);
+  });
+}
+
+// Part des maps du tournoi jouées par chaque joueur avec une équipe donnée (0 à 1).
+// Sert à pondérer le bonus de victoire : un remplaçant qui n'a rien joué ne prend rien.
+export function tournamentParticipation(t, team) {
+  let teamMaps = 0;
+  const played = new Map();
+  (t.matches || []).forEach((m) => {
+    if (m.teamAId !== team.id && m.teamBId !== team.id) return;
+    const side = m.teamAId === team.id ? "A" : "B";
+    const teamA = t.teams.find((x) => x.id === m.teamAId);
+    const teamB = t.teams.find((x) => x.id === m.teamBId);
+    const participation = computeParticipation(m, teamA, teamB);
+    const matchMaps = Math.max(1, playedMaps(m.mapScores).length);
+    teamMaps += matchMaps;
+    participation.forEach((p, id) => {
+      if (p.side !== side) return;
+      played.set(id, (played.get(id) || 0) + (p.maps || matchMaps));
+    });
+  });
+  // aucun match enregistré pour cette équipe : on ne sait rien, tout le roster compte
+  if (teamMaps === 0) return new Map(team.playerIds.map((id) => [id, 1]));
+  return new Map(team.playerIds.map((id) => [id, Math.min(1, (played.get(id) || 0) / teamMaps)]));
 }
 
 // Identité d'une équipe dans le temps : son organisation si elle est rattachée à une, sinon
@@ -100,7 +131,22 @@ export function orgKeyOf(team) {
 // Rejoue tous les matchs et renvoie :
 //   players : Map playerId → { elo, history[] }
 //   teams   : Map nom d'équipe (minuscules) → { name, history[] }  (historique au niveau équipe)
+// Cache : rejouer tout l'historique coûte cher, et le même état est demandé par le classement,
+// les pages équipe, les badges de Légende… Les données React étant immuables (un nouveau
+// tableau à chaque modification), le tableau des tournois sert de clé : toute modification
+// produit un nouveau tableau, donc un nouveau calcul.
+const eloStateCache = new WeakMap();
+
 export function computeEloState(tournaments, config = ELO_CONFIG) {
+  const key = tournaments || [];
+  const cached = eloStateCache.get(key);
+  if (cached && cached.config === config) return cached.result;
+  const result = computeEloStateUncached(tournaments, config);
+  eloStateCache.set(key, { config, result });
+  return result;
+}
+
+function computeEloStateUncached(tournaments, config) {
   const clamp = (v) => Math.max(config.min, Math.min(config.max, v));
   const players = new Map();
   const teams = new Map();
@@ -185,16 +231,19 @@ export function computeEloState(tournaments, config = ELO_CONFIG) {
       }
     });
 
-    // bonus de victoire en tournoi pour chaque joueur du roster vainqueur
+    // bonus de victoire en tournoi, pondéré par la part des maps du tournoi jouées par chacun
     if (t.finished && t.winnerTeamId) {
       const winnerTeam = t.teams.find((x) => x.id === t.winnerTeamId);
       if (winnerTeam) {
         const bonus = config.tournamentBonus[t.type] ?? 0;
+        const shares = tournamentParticipation(t, winnerTeam);
         winnerTeam.playerIds.forEach((id) => {
+          const share = shares.get(id) || 0;
+          if (share <= 0) return;
           const entry = playerEntry(id);
           const before = entry.elo;
-          entry.elo = clamp(before + bonus);
-          entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo });
+          entry.elo = clamp(before + bonus * share);
+          entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
         });
         teamEntry(winnerTeam).history.push({ type: "trophy", tournamentName: t.name, tournamentType: t.type, delta: bonus });
       }
@@ -270,7 +319,19 @@ export function currentMainRoster(key, tournaments, config = ELO_CONFIG, rosterO
 }
 
 // Classement des équipes : Elo actuel = moyenne des Elo des 5 joueurs principaux.
-export function computeTeamElo(tournaments, config = ELO_CONFIG, organizations = [], players = null) {
+// dernier classement calculé, réutilisé tant que les mêmes données sont passées
+let teamEloCache = null;
+const NO_ORGANIZATIONS = [];
+
+export function computeTeamElo(tournaments, config = ELO_CONFIG, organizations = NO_ORGANIZATIONS, players = null) {
+  const c = teamEloCache;
+  if (c && c.tournaments === tournaments && c.config === config && c.organizations === organizations && c.players === players) return c.result;
+  const result = computeTeamEloUncached(tournaments, config, organizations, players);
+  teamEloCache = { tournaments, config, organizations, players, result };
+  return result;
+}
+
+function computeTeamEloUncached(tournaments, config, organizations, players) {
   const { players: eloByPlayer, teams } = computeEloState(tournaments, config);
   const orgs = new Map((organizations || []).map((o) => [o.id, o]));
   const names = new Map();

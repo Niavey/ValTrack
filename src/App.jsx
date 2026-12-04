@@ -20,7 +20,8 @@ import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
 import { collectIglStats, isIgl, iglShare, getMatchIgl, lastIglOfOrg, IGL_CONFIG } from "./domain/igl.js";
 import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
-import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary } from "./domain/participation.js";
+import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary, unknownSidePlayers } from "./domain/participation.js";
+import { validateMatch } from "./domain/matchValidation.js";
 import { FILTER_TYPES, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
@@ -1747,6 +1748,15 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
         </div>
       )}
 
+      {isEdit && teamA && teamB && unknownSidePlayers(existingMatch, teamA, teamB).length > 0 && (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 12, marginTop: 16, border: "1px solid var(--red)", color: "var(--red)", fontSize: 12 }}>
+          Équipe inconnue : {unknownSidePlayers(existingMatch, teamA, teamB).map(nameOf).join(", ")} {unknownSidePlayers(existingMatch, teamA, teamB).length > 1 ? "ont" : "a"} des
+          stats sur ce match sans faire partie de {teamA.name} ni de {teamB.name}. Ces stats ne comptent nulle part
+          (Elo, rôles, agents, MVP) : ajoute le joueur à l'effectif de son équipe dans le tournoi, sinon elles seront
+          retirées à l'enregistrement.
+        </div>
+      )}
+
       {teamA && teamB && roster.length === 0 && (
         <div className="vt-panel vt-cut-sm" style={{ padding: 14, marginTop: 16, color: "var(--red)", fontSize: 13 }}>
           Aucun joueur sélectionné pour l'instant — coche les joueurs qui ont participé dans les
@@ -1837,12 +1847,19 @@ function AddTournamentMatchModal({ tournament, players, existingMatch, usualAgen
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
-        {saveError && <span style={{ color: "var(--red)", fontSize: 12 }}>{saveError}</span>}
+        {saveError && <span style={{ color: "var(--red)", fontSize: 12, maxWidth: 480 }}>{saveError}</span>}
         <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
         <button
           className="vt-btn vt-btn-primary vt-cut-sm"
           onClick={() => {
             if (!label.trim()) { setSaveError("Ajoute une étiquette."); return; }
+            // validation centrale : erreurs bloquantes, avertissements à confirmer
+            const check = validateMatch(
+              { teamAId, teamBId, winnerTeamId: winnerTeamId || null, mapScores: resolvedMaps, igl },
+              { teamA, teamB },
+            );
+            if (!check.ok) { setSaveError(check.errors.join(" ")); return; }
+            if (check.warnings.length && !window.confirm(`${check.warnings.join("\n")}\n\nEnregistrer quand même ?`)) return;
             const stats = {};
             Object.entries(rows).forEach(([playerId, vals]) => {
               // un joueur retiré de toutes les compos ne garde pas de stats sur ce match

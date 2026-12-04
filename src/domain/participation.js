@@ -22,6 +22,20 @@ export function playedMaps(mapScores) {
   return (mapScores || []).filter(isPlayedMap);
 }
 
+// Camp d'un joueur sur une map : compo de la map si elle existe, sinon effectif de l'équipe.
+// null = dans aucune des deux équipes (donnée incohérente : on ne devine pas).
+export function sideOnMap(playerId, map, teamA, teamB) {
+  if (map?.lineupA?.includes(playerId)) return "A";
+  if (map?.lineupB?.includes(playerId)) return "B";
+  return sideOf(playerId, teamA, teamB);
+}
+
+// Joueurs ayant des stats sur un match sans appartenir à l'une des deux équipes
+export function unknownSidePlayers(match, teamA, teamB) {
+  return Object.keys(match?.stats || {}).filter((id) => !sideOf(id, teamA, teamB)
+    && !(match.mapScores || []).some((m) => m.lineupA?.includes(id) || m.lineupB?.includes(id)));
+}
+
 function sideOf(playerId, teamA, teamB) {
   if (teamA?.playerIds?.includes(playerId)) return "A";
   if (teamB?.playerIds?.includes(playerId)) return "B";
@@ -48,14 +62,18 @@ export function computeParticipation(match, teamA, teamB) {
       const lineup = map[`lineup${side}`];
       const ids = Array.isArray(lineup)
         ? lineup
-        : legacyIds.filter((id) => (sideOf(id, teamA, teamB) || "B") === side);
+        // joueur présent dans les stats mais dans aucune des deux équipes : ignoré (équipe inconnue)
+        : legacyIds.filter((id) => sideOf(id, teamA, teamB) === side);
       ids.forEach((id) => add(id, side, map, index));
     }
   });
 
   // ancien match sans score de map : les joueurs des stats ont "participé", sans maps comptées
   if (out.size === 0) {
-    legacyIds.forEach((id) => out.set(id, { side: sideOf(id, teamA, teamB) || "B", maps: 0, rounds: 0, mapIndexes: [] }));
+    legacyIds.forEach((id) => {
+      const side = sideOf(id, teamA, teamB);
+      if (side) out.set(id, { side, maps: 0, rounds: 0, mapIndexes: [] });
+    });
   }
   return out;
 }
