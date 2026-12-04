@@ -22,6 +22,7 @@ import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgent
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, substitutionSummary, unknownSidePlayers } from "./domain/participation.js";
 import { validateMatch } from "./domain/matchValidation.js";
+import { viewToHash, hashToView } from "./routing.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
@@ -153,6 +154,14 @@ const Styles = () => (
     }
     .vt-th:hover { color: var(--text); }
     .vt-row:hover { background: rgba(255,255,255,0.03); }
+    /* classement : en-tête et colonnes # / Joueur toujours visibles pendant le défilement */
+    .vt-board thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
+    .vt-board tbody td { border-bottom: 1px solid var(--line); }
+    .vt-board .vt-stick { position: sticky; z-index: 1; background: var(--panel); }
+    .vt-board thead .vt-stick { z-index: 3; }
+    .vt-board .vt-stick-0 { left: 0; min-width: 56px; }
+    .vt-board .vt-stick-1 { left: 56px; min-width: 200px; box-shadow: 1px 0 0 var(--line); }
+    .vt-board .vt-row:hover td.vt-stick { background: #141b24; }
     .vt-ping {
       width: 7px; height: 7px; border-radius: 50%;
       background: var(--red);
@@ -204,6 +213,33 @@ const Styles = () => (
 );
 
 // ---------- small UI atoms ----------
+// Explication repliée : « ⓘ Comment … ? » ouvre une bulle (clic ailleurs ou Échap pour fermer)
+function InfoTip({ label = "Comment c'est calculé ?", children, style }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={ref} style={{ position: "relative", ...style }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
+        style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--text-dim)", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}>
+        <span style={{ width: 15, height: 15, borderRadius: "50%", border: "1px solid currentColor", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700 }}>i</span>
+        {label}
+      </button>
+      {open && (
+        <div className="vt-panel vt-cut-sm" role="note" style={{ position: "absolute", zIndex: 30, top: "calc(100% + 6px)", left: 0, width: "min(520px, calc(100vw - 40px))", padding: "12px 14px", fontSize: 13, lineHeight: 1.55, color: "var(--text)", boxShadow: "0 10px 30px rgba(0,0,0,0.45)" }}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
 function RankBadge({ rank }) {
   if (!rank || rank > 3) return null;
   const cls = rank === 1 ? "vt-medal-1" : rank === 2 ? "vt-medal-2" : "vt-medal-3";
@@ -627,6 +663,95 @@ function SaveStatus({ pending, failed, saved, onRetry }) {
   return null;
 }
 
+// ---------- recherche globale (Ctrl+K / ⌘K) ----------
+const searchKey = (v) => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+function GlobalSearch({ players, tournaments, organizations, onNavigate, gameDataVersion }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const inputRef = useRef(null);
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); inputRef.current?.focus(); setOpen(true); }
+    };
+    const onClick = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onClick);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onClick); };
+  }, []);
+
+  // tout ce qu'on peut chercher, recalculé seulement quand les données changent
+  const entries = useMemo(() => [
+    ...players.map((p) => ({ type: "Joueur", label: p.name, hint: currentTeam(p) || (isFreeAgent(p) ? "Agent libre" : ""), view: { name: "player", id: p.id } })),
+    ...computeTeamElo(tournaments, undefined, organizations, players).map((t) => ({ type: "Équipe", label: t.name, hint: `${Math.round(t.elo)} Elo`, view: { name: "team", key: t.key } })),
+    ...tournaments.map((t) => ({ type: "Tournoi", label: t.name, hint: [t.type, t.date].filter(Boolean).join(" · "), view: { name: "tournament", id: t.id } })),
+    ...getAgents().map((a) => ({ type: "Agent", label: a.name, hint: ROLES[a.role]?.label || "", view: { name: "agent", agent: a.name } })),
+    ...getMaps().map((m) => ({ type: "Map", label: m, hint: "", view: { name: "map", map: m } })),
+  ], [players, tournaments, organizations, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const q = searchKey(query.trim());
+  const results = q
+    ? entries
+      .map((e) => ({ e, k: searchKey(e.label) }))
+      .filter(({ k }) => k.includes(q))
+      .sort((x, y) => Number(y.k.startsWith(q)) - Number(x.k.startsWith(q)) || x.k.length - y.k.length)
+      .slice(0, 8)
+      .map(({ e }) => e)
+    : [];
+
+  const go = (entry) => {
+    if (!entry) return;
+    onNavigate(entry.view);
+    setQuery("");
+    setOpen(false);
+    inputRef.current?.blur();
+  };
+
+  return (
+    <div ref={boxRef} style={{ position: "relative", flex: "1 1 260px", maxWidth: 420 }}>
+      <div className="vt-panel vt-cut-sm" style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px" }}>
+        <Search size={14} color="#8792A0" />
+        <input
+          ref={inputRef}
+          value={query}
+          placeholder="Rechercher un joueur, une équipe, un agent…"
+          aria-label="Recherche globale"
+          onFocus={() => setOpen(true)}
+          onChange={(e) => { setQuery(e.target.value); setActive(0); setOpen(true); }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, results.length - 1)); }
+            if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+            if (e.key === "Enter") go(results[active]);
+            if (e.key === "Escape") { setOpen(false); e.currentTarget.blur(); }
+          }}
+          style={{ background: "none", border: "none", outline: "none", color: "var(--text)", fontSize: 13, width: "100%", minWidth: 0 }}
+        />
+        <span className="vt-mono" style={{ fontSize: 10, color: "var(--text-dim)", border: "1px solid var(--line)", padding: "1px 5px", whiteSpace: "nowrap" }}>Ctrl K</span>
+      </div>
+      {open && q && (
+        <div className="vt-panel vt-cut-sm" role="listbox" style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 40, padding: 4, boxShadow: "0 10px 30px rgba(0,0,0,0.45)" }}>
+          {results.length === 0 ? (
+            <div style={{ padding: "10px 12px", fontSize: 13, color: "var(--text-dim)" }}>Aucun résultat.</div>
+          ) : results.map((r, i) => (
+            <div key={r.type + r.label + i} role="option" aria-selected={i === active}
+              onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); go(r); }}
+              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 12px", cursor: "pointer", background: i === active ? "var(--panel-raised)" : "transparent" }}>
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <span className="vt-display" style={{ fontWeight: 600 }}>{r.label}</span>
+                {r.hint && <span style={{ fontSize: 12, color: "var(--text-dim)", marginLeft: 8 }}>{r.hint}</span>}
+              </span>
+              <span className="vt-label" style={{ flexShrink: 0 }}>{r.type}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- connexion (Supabase Auth) ----------
 function LoginModal({ onClose }) {
   const [email, setEmail] = useState("");
@@ -746,19 +871,6 @@ function ImportModal({ onClose, onImport }) {
   );
 }
 
-function PlayerSortHeader({ sortKey, sortDir, onClick }) {
-  let icon = null;
-  if (sortKey === "name") icon = sortDir === "asc" ? <ArrowUp size={12} /> : <ArrowDown size={12} />;
-  else if (sortKey === "nationality") icon = <Globe size={12} />;
-  return (
-    <th className="vt-th" style={{ padding: "10px 14px", textAlign: "left" }} onClick={() => onClick("name")} title="Clique pour changer le tri : A→Z, puis Z→A, puis par nationalité">
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>Joueur {icon}</span>
-    </th>
-  );
-}
-
-
-
 function DataFiltersPanel({ filters, onChange, tournaments }) {
   const years = useMemo(() => [...new Set((tournaments || []).map(tournamentYear).filter(Boolean))].sort((a, b) => b.localeCompare(a)), [tournaments]);
   // même ordre que l'Elo (un tournoi sans date est le plus récent), du plus récent au plus ancien
@@ -835,8 +947,55 @@ function DataFiltersPanel({ filters, onChange, tournaments }) {
 }
 
 // ---------- leaderboard ----------
+// Vues du classement : un nombre réduit de colonnes par défaut, le tableau complet à la demande
+const LEADERBOARD_PRESETS = {
+  essentiel: { label: "Essentiel", keys: ["elo", "match", "rating", "acs", "kd", "kast", "fkDiff", "clutchPct"] },
+  combat: { label: "Combat", keys: ["rating", "acs", "kd", "kill", "death", "fk", "fd", "multiKill"] },
+  complet: { label: "Complet", keys: null }, // toutes les colonnes
+};
+const LEADERBOARD_PREF_KEY = "vt_leaderboard_columns_v1";
+
+function readLeaderboardPref() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LEADERBOARD_PREF_KEY) || "null");
+    if (raw && (LEADERBOARD_PRESETS[raw.preset] || (raw.preset === "perso" && Array.isArray(raw.keys)))) return raw;
+  } catch { /* stockage indisponible : vue par défaut */ }
+  return { preset: "essentiel", keys: null };
+}
+
+function ColumnPicker({ visibleKeys, onChange, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
+    const esc = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [onClose]);
+  const toggle = (key) => onChange(visibleKeys.includes(key) ? visibleKeys.filter((k) => k !== key) : STAT_FIELDS.map((f) => f.key).filter((k) => k === key || visibleKeys.includes(k)));
+  return (
+    <div ref={ref} className="vt-panel vt-cut-sm" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 20, padding: 10, width: 280, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px", boxShadow: "0 10px 30px rgba(0,0,0,0.45)" }}>
+      {STAT_FIELDS.map((f) => (
+        <label key={f.key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+          <input type="checkbox" checked={visibleKeys.includes(f.key)} onChange={() => toggle(f.key)} />
+          {f.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, teamLogos, showEvolution = true }) {
   const deferredQuery = useDeferredValue(query);
+  const [pref, setPref] = useState(readLeaderboardPref);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const savePref = (next) => {
+    setPref(next);
+    try { localStorage.setItem(LEADERBOARD_PREF_KEY, JSON.stringify(next)); } catch { /* préférence non mémorisée */ }
+  };
+  const visibleKeys = pref.preset === "perso" ? pref.keys : (LEADERBOARD_PRESETS[pref.preset].keys || STAT_FIELDS.map((f) => f.key));
+  const columns = STAT_FIELDS.filter((f) => visibleKeys.includes(f.key));
+
   const rows = useMemo(() => {
     const normalizedQuery = deferredQuery.trim().toLowerCase();
     const filtered = normalizedQuery
@@ -847,8 +1006,8 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
       if (sortKey === "name") {
         compareAsc = a.name.localeCompare(b.name, "fr", { sensitivity: "base" });
       } else if (sortKey === "nationality") {
-        const an = countryLabel(a.nationality) || "\uffff";
-        const bn = countryLabel(b.nationality) || "\uffff";
+        const an = countryLabel(a.nationality) || "￿";
+        const bn = countryLabel(b.nationality) || "￿";
         compareAsc = an.localeCompare(bn, "fr", { sensitivity: "base" });
         if (compareAsc === 0) compareAsc = num(b.stats.rating) - num(a.stats.rating);
       } else {
@@ -868,47 +1027,72 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
     );
   }
 
+  const statSort = sortKey !== "name" && sortKey !== "nationality";
+  const arrow = (key) => (sortKey === key ? (sortDir === "desc" ? <ArrowDown size={12} /> : <ArrowUp size={12} />) : null);
+  const hiddenSort = statSort && !visibleKeys.includes(sortKey) ? STAT_FIELDS.find((f) => f.key === sortKey) : null;
+
   return (
-    <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1550 }}>
-        <thead>
-          <tr style={{ borderBottom: "1px solid var(--line)" }}>
-            <th className="vt-th" style={{ padding: "10px 14px", textAlign: "left" }}>#</th>
-            <PlayerSortHeader sortKey={sortKey} sortDir={sortDir} onClick={onSort} />
-            {STAT_FIELDS.map((f) => (
-              <SortHeader key={f.key} field={f} sortKey={sortKey} sortDir={sortDir} onClick={onSort} />
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((player, i) => {
-            const rank = i + 1;
-            const medal = rank === 1 ? "vt-medal-1" : rank === 2 ? "vt-medal-2" : rank === 3 ? "vt-medal-3" : "";
-            const logo = getLogo(teamLogos, currentTeam(player));
-            return (
-              <tr key={player.id} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer", contentVisibility: "auto", containIntrinsicSize: "48px" }} onClick={() => onOpenPlayer(player.id)}>
-                <td className={"vt-display vt-mono " + medal} style={{ padding: "12px 14px", fontSize: 18, fontWeight: 700 }}>{rank}</td>
-                <td style={{ padding: "12px 14px", position: "relative", overflow: "hidden" }}>
-                  {player.nationality && <span className="vt-flag-row"><CountryFlag code={player.nationality} style={{ width: 46, height: 32 }} /></span>}
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
-                    {rank === 1 && sortKey !== "name" && sortKey !== "nationality" && <span className="vt-ping" title="Meilleur sur cette colonne" />}
-                    {logo ? <img src={logo} className="vt-logo" alt="" /> : isFreeAgent(player) && <FreeAgentIcon />}
-                    <div>
-                      <div className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{player.name}</div>
-                      {currentTeam(player) ? <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{currentTeam(player)}</div> : isFreeAgent(player) && <div style={{ fontSize: 12, color: "var(--gold)", whiteSpace: "nowrap" }}>Agent libre</div>}
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+        <span className="vt-label" style={{ marginRight: 4 }}>Vue</span>
+        {Object.entries(LEADERBOARD_PRESETS).map(([id, p]) => (
+          <button key={id} className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11, borderColor: pref.preset === id ? "var(--steel)" : undefined, background: pref.preset === id ? "var(--panel-raised)" : "var(--panel)" }}
+            onClick={() => savePref({ preset: id, keys: null })}>{p.label}</button>
+        ))}
+        <div style={{ position: "relative" }}>
+          <button className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11, borderColor: pref.preset === "perso" ? "var(--steel)" : undefined, background: pref.preset === "perso" ? "var(--panel-raised)" : "var(--panel)" }}
+            onClick={() => setPickerOpen((o) => !o)}>Colonnes{pref.preset === "perso" ? ` (${visibleKeys.length})` : ""}</button>
+          {pickerOpen && <ColumnPicker visibleKeys={visibleKeys} onChange={(keys) => savePref({ preset: "perso", keys })} onClose={() => setPickerOpen(false)} />}
+        </div>
+        {hiddenSort && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>Trié par {hiddenSort.label} (colonne masquée)</span>}
+      </div>
+
+      <div className="vt-panel vt-cut vt-scroll vt-board" style={{ overflow: "auto", maxHeight: "calc(100vh - 160px)" }}>
+        <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 320 + columns.length * 88 }}>
+          <thead>
+            <tr>
+              <th className="vt-th vt-stick vt-stick-0" style={{ padding: "10px 14px", textAlign: "left", width: 56 }}>#</th>
+              <th className="vt-th vt-stick vt-stick-1" style={{ padding: "10px 14px", textAlign: "left" }} onClick={() => onSort("name")} title="Clique pour changer le tri : A→Z, puis Z→A, puis par nationalité">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  Joueur {sortKey === "nationality" ? <Globe size={12} /> : arrow("name")}
+                </span>
+              </th>
+              {columns.map((f) => (
+                <SortHeader key={f.key} field={f} sortKey={sortKey} sortDir={sortDir} onClick={onSort} />
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((player, i) => {
+              const rank = i + 1;
+              const medal = rank === 1 ? "vt-medal-1" : rank === 2 ? "vt-medal-2" : rank === 3 ? "vt-medal-3" : "";
+              const logo = getLogo(teamLogos, currentTeam(player));
+              return (
+                <tr key={player.id} className="vt-row" style={{ cursor: "pointer", contentVisibility: "auto", containIntrinsicSize: "48px" }} onClick={() => onOpenPlayer(player.id)}>
+                  <td className={"vt-display vt-mono vt-stick vt-stick-0 " + medal} style={{ padding: "12px 14px", fontSize: 18, fontWeight: 700 }}>{rank}</td>
+                  <td className="vt-stick vt-stick-1" style={{ padding: "12px 14px", overflow: "hidden" }}>
+                    {/* grand drapeau estompé derrière le nom (la colonne Pays sert au tri) */}
+                    {player.nationality && <span className="vt-flag-row"><CountryFlag code={player.nationality} style={{ width: 46, height: 32 }} /></span>}
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
+                      {rank === 1 && statSort && <span className="vt-ping" title="Meilleur sur cette colonne" />}
+                      {logo ? <img src={logo} className="vt-logo" alt="" /> : isFreeAgent(player) && <FreeAgentIcon />}
+                      <div style={{ minWidth: 0 }}>
+                        <div className="vt-display" style={{ fontWeight: 600, fontSize: 15, whiteSpace: "nowrap" }}>{player.name}</div>
+                        {currentTeam(player) ? <div style={{ fontSize: 12, color: "var(--text-dim)", whiteSpace: "nowrap" }}>{currentTeam(player)}</div> : isFreeAgent(player) && <div style={{ fontSize: 12, color: "var(--gold)", whiteSpace: "nowrap" }}>Agent libre</div>}
+                      </div>
                     </div>
-                  </div>
-                </td>
-                {STAT_FIELDS.map((f) => (
-                  <td key={f.key} className="vt-mono" style={{ padding: "12px 14px", textAlign: "right", color: (showEvolution && evolutionColor(player, f)) || "var(--text)" }}>
-                    {fmtStat(player.stats[f.key], f)}
                   </td>
-                ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  {columns.map((f) => (
+                    <td key={f.key} className="vt-mono" style={{ padding: "12px 14px", textAlign: "right", color: (showEvolution && evolutionColor(player, f)) || "var(--text)" }}>
+                      {fmtStat(player.stats[f.key], f)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -2428,10 +2612,10 @@ function RecordsView({ tournaments, players, filters, onFiltersChange }) {
   return (
     <div>
       <DataFiltersPanel filters={filters} onChange={onFiltersChange} tournaments={tournaments} />
-      <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 20 }}>
+      <InfoTip label="Comment sont choisis les records ?" style={{ marginBottom: 20 }}>
         Meilleure et plus faible performance d'un joueur sur un seul match, tous tournois confondus.
         Le format (BO3/BO5) est déterminé par le nombre de maps gagnées par l'équipe qui l'emporte.
-      </div>
+      </InfoTip>
       <RecordsSection title="BO3" entries={BO3} />
       <RecordsSection title="BO5" entries={BO5} />
 
@@ -2442,11 +2626,11 @@ function RecordsView({ tournaments, players, filters, onFiltersChange }) {
       </div>
 
       <div className="vt-label" style={{ marginBottom: 4 }}>MVP & MJ</div>
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>
+      <InfoTip label="Qui est MVP / MJ ?" style={{ marginBottom: 10 }}>
         Sur chaque match, le meilleur rating toutes équipes confondues est le MVP ; le meilleur
         rating de l'équipe adverse au MVP est nommé MJ. Comptés sur tous les matchs enregistrés,
         ajoutés aux statistiques carrière ou non.
-      </div>
+      </InfoTip>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10 }}>
         <RankedCountList title="Plus de MVP" rows={topMvp} countKey="mvp" unit="MVP" />
         <RankedCountList title="Plus de MJ" rows={topMj} countKey="mj" unit="MJ" />
@@ -2477,13 +2661,13 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
 
   return (
     <div>
-      <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 16 }}>
+      <InfoTip label="Comment fonctionne l'Elo ?" style={{ marginBottom: 16 }}>
         L'Elo appartient aux joueurs : celui d'une équipe est la moyenne de ses 5 joueurs principaux
         (ceux qui ont le plus joué lors de son dernier tournoi). Il suit donc le roster : un joueur
         qui change d'équipe emporte son Elo avec lui. Recalculé sur tous les matchs enregistrés,
         dans l'ordre chronologique ; battre un favori rapporte gros, un remplaçant gagne selon ses
         maps jouées, et gagner un tournoi donne un bonus à chaque joueur du roster vainqueur.
-      </div>
+      </InfoTip>
       <div className="vt-panel vt-cut" style={{ padding: 4, marginBottom: hidden.length > 0 ? 16 : 0 }}>
         {visible.map((team, i) => {
           const rank = i + 1;
@@ -2568,12 +2752,12 @@ function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, g
   return (
     <div>
       {canEdit && <AddGameItemForm kind="agent" enabled={settingsEnabled} onAdd={onAddAgent} />}
-      <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 16 }}>
+      <InfoTip label="Comment sont calculées ces stats ?" style={{ marginBottom: 16 }}>
         Basé sur les {overview.totalMaps} map{overview.totalMaps > 1 ? "s" : ""} où les agents ont été saisis. Pick rate = part des
         maps où au moins une des deux équipes a pris l'agent. Rating = Rating du match, attribué aux maps jouées
         sur l'agent (estimation si le joueur a changé d'agent en cours de match). Clique sur une case vide pour
         ajouter l'image d'un agent.
-      </div>
+      </InfoTip>
       <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 860 }}>
           <thead>
@@ -2750,10 +2934,10 @@ function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onR
   return (
     <div>
       {canEdit && <AddGameItemForm kind="map" enabled={settingsEnabled} onAdd={(name) => onAddMap(name)} />}
-      <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 16 }}>
+      <InfoTip label="Comment sont calculés ces % ?" style={{ marginBottom: 16 }}>
         Jouée = part des {overview.playedTotal} maps jouées (avec un nom). Pick, ban et decider = part des {overview.vetoMatches} match{overview.vetoMatches > 1 ? "s" : ""} où
         le veto a été saisi (choix « Pick » de chaque map et « Bans » dans la fenêtre d'un match).
-      </div>
+      </InfoTip>
       <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 860 }}>
           <thead>
@@ -2870,15 +3054,19 @@ function BestFiveSection({ teamKey, members, agentPlays, teamLogos, onOpenPlayer
   const best = useMemo(() => computeBestFive(teamKey, members, agentPlays), [teamKey, members, agentPlays]);
   return (
     <div>
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 12 }}>
+      <InfoTip label="Comment est choisie l'équipe-type ?" style={{ marginBottom: 8 }}>
         L'équipe-type de toute l'histoire du club : un joueur par poste, choisi selon son Rating avec
         cette équipe (au moins {BEST_FIVE_CONFIG.minMatches} matchs). Le rôle est celui qu'il jouait ici,
         déduit de ses agents. Le Flex revient à un vrai Flex s'il y en a un, sinon au meilleur joueur restant.
         L'un des 5 doit être un IGL de métier du club (IGL sur au moins {Math.round(IGL_CONFIG.share * 100)} % de ses maps avec l'équipe).
+      </InfoTip>
+      {(!best.iglAvailable || best.withoutRole > 0) && (
+        <div style={{ fontSize: 12, color: "var(--gold)", marginBottom: 12 }}>
         {!best.iglAvailable && <> Aucun IGL de métier éligible pour l'instant : renseigne l'IGL de chaque équipe dans la fenêtre des matchs.</>}
         {best.withoutRole > 0 && <> {best.withoutRole} joueur{best.withoutRole > 1 ? "s" : ""} éligible{best.withoutRole > 1 ? "s" : ""} n'{best.withoutRole > 1 ? "ont" : "a"} pas
           encore assez de maps avec agents pour avoir un rôle : complète leurs matchs pour qu'{best.withoutRole > 1 ? "ils" : "il"} soi{best.withoutRole > 1 ? "ent" : "t"} classé{best.withoutRole > 1 ? "s" : ""}.</>}
-      </div>
+        </div>
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
         {best.slots.map(({ slot, member }) => {
           const info = ROLES[slot];
@@ -3198,11 +3386,11 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
       )}
 
       <div className="vt-label" style={{ marginBottom: 4 }}>Légendes du club</div>
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+      <InfoTip label="Qui devient Légende ?" style={{ marginBottom: 8 }}>
         Trois chemins mènent au statut de Légende : une longévité exceptionnelle à elle seule, un gros
         palmarès avec une vraie durée dans l'équipe, ou un ensemble solide longévité + palmarès +
         performance. Les Figures historiques ont marqué l'équipe sans aller jusque-là.
-      </div>
+      </InfoTip>
       {legends.length + historic.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Pas encore de légende ni de figure historique.</div>
       ) : (
@@ -3230,9 +3418,9 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
       )}
 
       <div className="vt-label" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+      <InfoTip label="D'où viennent ces stats ?" style={{ marginBottom: 8 }}>
         Stats calculées uniquement sur leurs matchs avec {entry.name} (tous les matchs enregistrés).
-      </div>
+      </InfoTip>
       {former.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun ancien joueur.</div>
       ) : <MemberTable rows={former} detailed onOpenPlayer={onOpenPlayer} />}
@@ -3327,7 +3515,8 @@ export default function App() {
   const [saveError, setSaveError] = useState("");
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!supabase);
-  const [view, setView] = useState({ name: "leaderboard" });
+  // la page affichée vient de l'adresse (#/joueur/…, #/equipe/…) : actualiser la garde
+  const [view, setView] = useState(() => hashToView(window.location.hash) || { name: "leaderboard" });
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState(null); // 'addPlayer' | 'editProfile' | 'correctStats' | 'addMatch' | 'import' | 'createTournament' | 'addTeam' | 'editTeam' | 'addTournamentMatch' | 'finishTournament' | null
   const [editingTeam, setEditingTeam] = useState(null);
@@ -3459,6 +3648,24 @@ export default function App() {
     return () => cancelAnimationFrame(id);
   }, [view]);
 
+  // page → adresse : chaque changement de page ajoute une entrée à l'historique du navigateur
+  useEffect(() => {
+    const hash = viewToHash(view);
+    if (window.location.hash === hash) return;
+    if (!window.location.hash) window.history.replaceState(null, "", hash);
+    else window.history.pushState(null, "", hash);
+  }, [view]);
+  // adresse → page : boutons précédent / suivant, lien ou favori
+  useEffect(() => {
+    const onNavigate = () => {
+      const next = hashToView(window.location.hash) || { name: "leaderboard" };
+      setView((current) => (viewToHash(current) === viewToHash(next) ? current : next));
+    };
+    window.addEventListener("popstate", onNavigate);
+    window.addEventListener("hashchange", onNavigate);
+    return () => { window.removeEventListener("popstate", onNavigate); window.removeEventListener("hashchange", onNavigate); };
+  }, []);
+
   const openPlayer = (id) => {
     scrollPositions.current.leaderboard = window.scrollY;
     setView({ name: "player", id });
@@ -3475,6 +3682,7 @@ export default function App() {
   const backToTournaments = () => setView({ name: "tournaments" });
 
   const toggleSort = (key) => {
+    // « Joueur » : A→Z, puis Z→A, puis par nationalité
     if (key === "name") {
       if (sortKey === "name" && sortDir === "asc") { setSortDir("desc"); return; }
       if (sortKey === "name" && sortDir === "desc") { setSortKey("nationality"); setSortDir("asc"); return; }
@@ -3888,6 +4096,7 @@ export default function App() {
               <div className="vt-label" style={{ color: "var(--text-dim)" }}>Registre de performances</div>
             </div>
           </div>
+          <GlobalSearch players={players} tournaments={tournaments} organizations={organizations} onNavigate={(next) => setView(next)} gameDataVersion={gameDataVersion} />
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {!loaded && <Loader2 className="vt-mono" size={18} style={{ animation: "spin 1s linear infinite", color: "var(--text-dim)" }} />}
             <SaveStatus pending={pendingWrites} failed={failedCount} saved={hasSaved} onRetry={retryFailedWrites} />
@@ -3918,50 +4127,25 @@ export default function App() {
           </div>
         )}
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 22 }}>
-          <button
-            className="vt-btn vt-cut-sm"
-            style={{ background: (view.name === "leaderboard" || view.name === "player") ? "var(--panel-raised)" : "var(--panel)", borderColor: (view.name === "leaderboard" || view.name === "player") ? "var(--steel)" : "var(--line)" }}
-            onClick={backToLeaderboard}
-          >
-            <Award size={14} /> Classement
-          </button>
-          <button
-            className="vt-btn vt-cut-sm"
-            style={{ background: (view.name === "tournaments" || view.name === "tournament") ? "var(--panel-raised)" : "var(--panel)", borderColor: (view.name === "tournaments" || view.name === "tournament") ? "var(--steel)" : "var(--line)" }}
-            onClick={backToTournaments}
-          >
-            <Trophy size={14} /> Tournois
-          </button>
-          <button
-            className="vt-btn vt-cut-sm"
-            style={{ background: view.name === "records" ? "var(--panel-raised)" : "var(--panel)", borderColor: view.name === "records" ? "var(--steel)" : "var(--line)" }}
-            onClick={() => setView({ name: "records" })}
-          >
-            <Flame size={14} /> Records
-          </button>
-          <button
-            className="vt-btn vt-cut-sm"
-            style={{ background: (view.name === "teams" || view.name === "team") ? "var(--panel-raised)" : "var(--panel)", borderColor: (view.name === "teams" || view.name === "team") ? "var(--steel)" : "var(--line)" }}
-            onClick={() => setView({ name: "teams" })}
-          >
-            <Shield size={14} /> Équipes
-          </button>
-          <button
-            className="vt-btn vt-cut-sm"
-            style={{ background: (view.name === "agents" || view.name === "agent") ? "var(--panel-raised)" : "var(--panel)", borderColor: (view.name === "agents" || view.name === "agent") ? "var(--steel)" : "var(--line)" }}
-            onClick={() => setView({ name: "agents" })}
-          >
-            <Crosshair size={14} /> Agents
-          </button>
-          <button
-            className="vt-btn vt-cut-sm"
-            style={{ background: (view.name === "maps" || view.name === "map") ? "var(--panel-raised)" : "var(--panel)", borderColor: (view.name === "maps" || view.name === "map") ? "var(--steel)" : "var(--line)" }}
-            onClick={() => setView({ name: "maps" })}
-          >
-            <MapIcon size={14} /> Maps
-          </button>
-        </div>
+        {/* menu principal : défile horizontalement sur petit écran au lieu de déborder */}
+        <nav className="vt-nav vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 22, overflowX: "auto", paddingBottom: 2 }}>
+          {[
+            ["leaderboard", ["leaderboard", "player"], <Award key="i" size={14} />, "Classement", backToLeaderboard],
+            ["tournaments", ["tournaments", "tournament"], <Trophy key="i" size={14} />, "Tournois", backToTournaments],
+            ["records", ["records"], <Flame key="i" size={14} />, "Records", () => setView({ name: "records" })],
+            ["teams", ["teams", "team"], <Shield key="i" size={14} />, "Équipes", () => setView({ name: "teams" })],
+            ["agents", ["agents", "agent"], <Crosshair key="i" size={14} />, "Agents", () => setView({ name: "agents" })],
+            ["maps", ["maps", "map"], <MapIcon key="i" size={14} />, "Maps", () => setView({ name: "maps" })],
+          ].map(([id, views, icon, label, onClick]) => {
+            const active = views.includes(view.name);
+            return (
+              <button key={id} className="vt-btn vt-cut-sm" onClick={onClick} aria-current={active ? "page" : undefined}
+                style={{ flexShrink: 0, background: active ? "var(--panel-raised)" : "var(--panel)", borderColor: active ? "var(--steel)" : "var(--line)" }}>
+                {icon} {label}
+              </button>
+            );
+          })}
+        </nav>
 
         {view.name === "records" && <RecordsView tournaments={tournaments} players={players} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
