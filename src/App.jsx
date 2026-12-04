@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
+import { useState, useEffect, useMemo, useRef, useDeferredValue, createContext, useContext } from "react";
 import {
   Search, Plus, Upload, X, ChevronLeft, Crosshair,
   Trash2, ArrowUp, ArrowDown, Swords, Loader2, Pencil, UserCog, ListPlus,
@@ -24,6 +24,11 @@ import { computeParticipation, resolveLineups, compactLineups, isPlayedMap, subs
 import { validateMatch } from "./domain/matchValidation.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeMatchDerived, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+
+// Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
+// (securite-rls.sql). Sans connexion, tous les boutons de modification sont masqués.
+const CanEditContext = createContext(true);
+const useCanEdit = () => useContext(CanEditContext);
 
 const STORAGE_KEY = "vt_players_v2";
 const TOURNAMENTS_KEY = "vt_tournaments_v1";
@@ -247,6 +252,7 @@ function TeamLogoUpload({ team, teamLogos, onSetLogo, size = "sm" }) {
 }
 
 function TrophySection({ player, onUpdate }) {
+  const canEdit = useCanEdit();
   const [type, setType] = useState(TROPHY_TYPES[0]);
   const [detail, setDetail] = useState("");
   const trophies = [...(player.trophies || [])].sort((a, b) => (TROPHY_RANK[b.type] ?? 0) - (TROPHY_RANK[a.type] ?? 0));
@@ -270,19 +276,21 @@ function TrophySection({ player, onUpdate }) {
               <div key={t.id} className="vt-trophy-pill vt-cut-sm" style={{ borderColor: c }}>
                 <Trophy size={14} color={c} />
                 <span className="vt-display" style={{ fontSize: 13, fontWeight: 600, color: c }}>{t.type}{t.detail ? " — " + t.detail : ""}</span>
-                <button onClick={() => remove(t.id)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", padding: 0, display: "flex" }}><X size={12} /></button>
+                {canEdit && <button onClick={() => remove(t.id)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", padding: 0, display: "flex" }}><X size={12} /></button>}
               </div>
             );
           })}
         </div>
       )}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <select className="vt-select" value={type} onChange={(e) => setType(e.target.value)}>
-          {TROPHY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-        </select>
-        <input className="vt-input" style={{ flex: "1 1 160px" }} placeholder="Détail (ex : Madrid 2024, EMEA)" value={detail} onChange={(e) => setDetail(e.target.value)} />
-        <button className="vt-btn vt-cut-sm" onClick={add}><Plus size={14} /> Ajouter</button>
-      </div>
+      {canEdit && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <select className="vt-select" value={type} onChange={(e) => setType(e.target.value)}>
+            {TROPHY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <input className="vt-input" style={{ flex: "1 1 160px" }} placeholder="Détail (ex : Madrid 2024, EMEA)" value={detail} onChange={(e) => setDetail(e.target.value)} />
+          <button className="vt-btn vt-cut-sm" onClick={add}><Plus size={14} /> Ajouter</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -1024,6 +1032,7 @@ function EloHistory({ history }) {
 
 // ---------- player detail ----------
 function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agentProfile, iglCount = null, eloHistory = [], clubStatuses = [], onOpenTeam, onAddMatch, onEditProfile, onCorrectStats, onDeletePlayer, onUpdate, onBack }) {
+  const canEdit = useCanEdit();
   const [tab, setTab] = useState("profile");
   const [compareOpen, setCompareOpen] = useState(false);
   const history = [...(player.teamHistory || [])].reverse();
@@ -1067,11 +1076,11 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onAddMatch}><ListPlus size={14} /> Ajouter un match</button>
+            {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onAddMatch}><ListPlus size={14} /> Ajouter un match</button>}
             <button className="vt-btn vt-cut-sm" onClick={() => setCompareOpen(true)}><GitCompare size={14} /> Comparer</button>
-            <button className="vt-btn vt-cut-sm" onClick={onEditProfile}><UserCog size={14} /> Profil</button>
-            <button className="vt-btn vt-cut-sm" onClick={onCorrectStats}><Pencil size={14} /> Corriger</button>
-            <button className="vt-btn vt-cut-sm" onClick={onDeletePlayer} title="Supprimer le joueur"><Trash2 size={14} /></button>
+            {canEdit && <button className="vt-btn vt-cut-sm" onClick={onEditProfile}><UserCog size={14} /> Profil</button>}
+            {canEdit && <button className="vt-btn vt-cut-sm" onClick={onCorrectStats}><Pencil size={14} /> Corriger</button>}
+            {canEdit && <button className="vt-btn vt-cut-sm" onClick={onDeletePlayer} title="Supprimer le joueur"><Trash2 size={14} /></button>}
           </div>
         </div>
       </div>
@@ -2029,6 +2038,7 @@ function TournamentsList({ tournaments, onOpen, teamLogos }) {
 }
 
 function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated }) {
+  const canEdit = useCanEdit();
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   return (
     <div>
@@ -2055,8 +2065,8 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
             </div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="vt-btn vt-cut-sm" onClick={onEditInfo}><Pencil size={14} /> Modifier</button>
-            {!tournament.finished && (
+            {canEdit && <button className="vt-btn vt-cut-sm" onClick={onEditInfo}><Pencil size={14} /> Modifier</button>}
+            {canEdit && !tournament.finished && (
               <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onFinish} disabled={tournament.teams.length < 2}>
                 <Crown size={14} /> Terminer le tournoi
               </button>
@@ -2067,7 +2077,7 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
         <div className="vt-label">Équipes</div>
-        <button className="vt-btn vt-cut-sm" onClick={onAddTeam}><Users size={14} /> Ajouter une équipe</button>
+        {canEdit && <button className="vt-btn vt-cut-sm" onClick={onAddTeam}><Users size={14} /> Ajouter une équipe</button>}
       </div>
       {tournament.teams.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucune équipe pour l'instant.</div>
@@ -2078,22 +2088,22 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
             const isWinner = tournament.winnerTeamId === team.id;
             return (
               <div key={team.id} className="vt-panel vt-cut-sm" style={{ padding: 14, opacity: team.eliminated ? 0.55 : 1, border: isWinner ? "1px solid var(--gold)" : team.eliminated ? "1px solid var(--red)" : undefined }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }} onClick={() => onEditTeam(team)}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }} onClick={() => canEdit && onEditTeam(team)}>
                   {logo && <img src={logo} className="vt-logo" alt="" />}
                   <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>{team.name}</span>
                   {isWinner && <Crown size={14} color="#E8B95E" />}
                   {team.eliminated && <span className="vt-label" style={{ color: "var(--red)" }}>Éliminée</span>}
                 </div>
-                <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.6, cursor: "pointer" }} onClick={() => onEditTeam(team)}>
+                <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.6, cursor: "pointer" }} onClick={() => canEdit && onEditTeam(team)}>
                   {team.playerIds.map((id) => players.find((p) => p.id === id)?.name).filter(Boolean).join(", ") || "Aucun joueur"}
                 </div>
-                <button
+                {canEdit && <button
                   className="vt-btn vt-cut-sm"
                   style={{ marginTop: 10, padding: "4px 8px", fontSize: 11 }}
                   onClick={(e) => { e.stopPropagation(); onToggleEliminated(team.id); }}
                 >
                   {team.eliminated ? "Réintégrer" : "Marquer éliminée"}
-                </button>
+                </button>}
               </div>
             );
           })}
@@ -2102,9 +2112,9 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
         <div className="vt-label">Matchs</div>
-        <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onAddMatch} disabled={tournament.teams.length < 2}>
+        {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onAddMatch} disabled={tournament.teams.length < 2}>
           <ListPlus size={14} /> Ajouter un match
-        </button>
+        </button>}
       </div>
       {tournament.matches.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Aucun match pour l'instant.</div>
@@ -2151,12 +2161,12 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                  {!m.appliedToStats && (
+                  {canEdit && !m.appliedToStats && (
                     <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onApplyMatch(m.id)}>
                       Ajouter aux stats carrière
                     </button>
                   )}
-                  <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px" }} onClick={() => onEditMatch(m)}><Pencil size={12} /></button>
+                  {canEdit && <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px" }} onClick={() => onEditMatch(m)}><Pencil size={12} /></button>}
                 </div>
               </div>
             );
@@ -2446,6 +2456,7 @@ function RecordsView({ tournaments, players, filters, onFiltersChange }) {
 }
 
 function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamLogos, hiddenTeams, onToggleHidden, onOpenTeam }) {
+  const canEdit = useCanEdit();
   const ranking = useMemo(() => computeTeamElo(tournaments, undefined, organizations, players), [tournaments, organizations, players]);
   const playerNames = useMemo(() => new Map(players.map((p) => [p.id, p.name])), [players]);
   const hiddenSet = new Set(hiddenTeams);
@@ -2505,13 +2516,13 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
                 </span>
               )}
               <div className="vt-mono vt-display" style={{ fontWeight: 700, fontSize: 18, flexShrink: 0 }}>{Math.round(team.elo)}</div>
-              <button
+{canEdit && (              <button
                 className="vt-btn vt-cut-sm" style={{ padding: "5px 8px", flexShrink: 0 }}
                 title="Retirer du classement (org dissoute)"
                 onClick={(e) => { e.stopPropagation(); onToggleHidden(team.name); }}
               >
                 <X size={12} />
-              </button>
+              </button>)}
             </div>
           );
         })}
@@ -2525,9 +2536,9 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
               <div key={team.key} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", opacity: 0.6, borderBottom: i < hidden.length - 1 ? "1px solid var(--line)" : "none" }}>
                 <div style={{ flex: 1 }} className="vt-display">{team.name}</div>
                 <div className="vt-mono">{Math.round(team.elo)}</div>
-                <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onToggleHidden(team.name)}>
+{canEdit && (                <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onToggleHidden(team.name)}>
                   Réintégrer
-                </button>
+                </button>)}
               </div>
             ))}
           </div>
@@ -2542,6 +2553,7 @@ const pct = (v) => `${Math.round((v || 0) * 100)} %`;
 const fixed = (v, d = 2) => (v === null || v === undefined ? "—" : v.toFixed(d));
 
 function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, gameDataVersion, settingsEnabled, onAddAgent, onRemoveAgent }) {
+  const canEdit = useCanEdit();
   const overview = useMemo(() => computeAgentOverview(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const byName = new Map(overview.agents.map((a) => [a.agent, a]));
   // tous les agents connus apparaissent (même jamais joués) pour pouvoir leur ajouter une image
@@ -2555,7 +2567,7 @@ function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, g
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
   return (
     <div>
-      <AddGameItemForm kind="agent" enabled={settingsEnabled} onAdd={onAddAgent} />
+      {canEdit && <AddGameItemForm kind="agent" enabled={settingsEnabled} onAdd={onAddAgent} />}
       <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 16 }}>
         Basé sur les {overview.totalMaps} map{overview.totalMaps > 1 ? "s" : ""} où les agents ont été saisis. Pick rate = part des
         maps où au moins une des deux équipes a pris l'agent. Rating = Rating du match, attribué aux maps jouées
@@ -2580,7 +2592,7 @@ function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, g
                     <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>{a.agent}</span>
                     {!known.has(a.agent) && <span className="vt-label">hors liste</span>}
                     {customNames.has(a.agent) && <span className="vt-label">ajouté</span>}
-                    {customNames.has(a.agent) && settingsEnabled && (
+                    {canEdit && customNames.has(a.agent) && settingsEnabled && (
                       <button className="vt-btn vt-cut-sm" style={{ padding: "3px 6px", marginLeft: "auto" }} title="Retirer cet agent de la liste"
                         onClick={(e) => { e.stopPropagation(); if (window.confirm(`Retirer ${a.agent} de la liste des agents ? Les matchs déjà saisis ne changent pas.`)) onRemoveAgent(a.agent); }}>
                         <X size={11} />
@@ -2727,6 +2739,7 @@ function AddGameItemForm({ kind, enabled, onAdd }) {
 
 // ---------- onglet Maps ----------
 function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onRemoveMap, onOpenMap }) {
+  const canEdit = useCanEdit();
   const overview = useMemo(() => computeMapOverview(tournaments, getMaps()), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const bar = (v, color) => (
     <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
@@ -2736,7 +2749,7 @@ function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onR
   );
   return (
     <div>
-      <AddGameItemForm kind="map" enabled={settingsEnabled} onAdd={(name) => onAddMap(name)} />
+      {canEdit && <AddGameItemForm kind="map" enabled={settingsEnabled} onAdd={(name) => onAddMap(name)} />}
       <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 16 }}>
         Jouée = part des {overview.playedTotal} maps jouées (avec un nom). Pick, ban et decider = part des {overview.vetoMatches} match{overview.vetoMatches > 1 ? "s" : ""} où
         le veto a été saisi (choix « Pick » de chaque map et « Bans » dans la fenêtre d'un match).
@@ -2764,7 +2777,7 @@ function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onR
                 <td style={{ padding: "10px 14px" }}>{bar(m.deciderRate, "var(--gold)")}</td>
                 <td className="vt-mono" style={{ padding: "10px 14px", textAlign: "right" }}>{m.avgRounds === null ? "—" : m.avgRounds.toFixed(1)}</td>
                 <td style={{ padding: "10px 14px", textAlign: "right" }}>
-                  {isCustomMap(m.map) && settingsEnabled && (
+                  {canEdit && isCustomMap(m.map) && settingsEnabled && (
                     <button className="vt-btn vt-cut-sm" style={{ padding: "4px 7px" }} title="Retirer cette map de la liste"
                       onClick={(e) => { e.stopPropagation(); if (window.confirm(`Retirer ${m.map} de la liste des maps ? Les matchs déjà saisis ne changent pas.`)) onRemoveMap(m.map); }}>
                       <X size={12} />
@@ -3077,6 +3090,7 @@ function RosterEditModal({ teamName, organization, players, currentIds, teamName
 }
 
 function TeamProfile({ teamKey, tournaments, players, organizations, organizationsEnabled, playerElo, agentPlays = [], teamLogos, hiddenTeams, onToggleHidden, onBack, onOpenPlayer, onSaveOrganization }) {
+  const canEdit = useCanEdit();
   const data = useMemo(
     () => buildTeamPage(teamKey, tournaments, players, { organizations, playerElo }),
     [teamKey, tournaments, players, organizations, playerElo],
@@ -3100,7 +3114,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
   const totalGames = wins + losses;
   const winRate = totalGames ? Math.round((wins / totalGames) * 100) : 0;
   const pct = eloBarPercent(entry.elo, data.eloRange.min, data.eloRange.max);
-  const canEditRoster = organizationsEnabled && Boolean(entry.organization);
+  const canEditRoster = canEdit && organizationsEnabled && Boolean(entry.organization);
 
   return (
     <div>
@@ -3122,9 +3136,9 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
                 <div style={{ height: "100%", width: `${pct}%`, background: "var(--red)" }} />
               </div>
             </div>
-            <button className="vt-btn vt-cut-sm" onClick={() => onToggleHidden(entry.name)}>
+{canEdit && (            <button className="vt-btn vt-cut-sm" onClick={() => onToggleHidden(entry.name)}>
               {isHidden ? "Réintégrer" : "Retirer"}
-            </button>
+            </button>)}
           </div>
         </div>
       </div>
@@ -3312,6 +3326,7 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(!supabase);
   const [view, setView] = useState({ name: "leaderboard" });
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState(null); // 'addPlayer' | 'editProfile' | 'correctStats' | 'addMatch' | 'import' | 'createTournament' | 'addTeam' | 'editTeam' | 'addTournamentMatch' | 'finishTournament' | null
@@ -3357,10 +3372,10 @@ export default function App() {
     toRetry.forEach(({ write, context }) => persist(write, context));
   };
 
-  // session Supabase (connexion facultative tant que les règles RLS ne l'exigent pas)
+  // session Supabase : sans connexion, l'appli est en lecture seule (règles RLS de la base)
   useEffect(() => {
     if (!supabase) return undefined;
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setAuthReady(true); });
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
     return () => data.subscription.unsubscribe();
   }, []);
@@ -3838,6 +3853,8 @@ export default function App() {
   // snapshot never gets baked into real storage
   const rawActivePlayer = view.name === "player" ? players.find((p) => p.id === view.id) : null;
   const activePlayerId = view.name === "player" ? view.id : null;
+  // sans Supabase configuré, rien ne s'enregistre de toute façon : on ne bloque pas l'interface
+  const canEdit = !supabase || Boolean(session);
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
@@ -3857,6 +3874,7 @@ export default function App() {
   const activeTournament = view.name === "tournament" ? tournaments.find((t) => t.id === view.id) : null;
 
   return (
+    <CanEditContext.Provider value={canEdit}>
     <div className="vt-root" style={{ paddingBottom: 60 }}>
       <Styles />
       <div style={{ maxWidth: 1450, margin: "0 auto", padding: "28px 20px" }}>
@@ -3883,6 +3901,13 @@ export default function App() {
             ))}
           </div>
         </header>
+
+        {authReady && !canEdit && (
+          <div className="vt-cut-sm" style={{ background: "var(--panel)", border: "1px solid var(--line)", color: "var(--text-dim)", padding: "10px 14px", fontSize: 13, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <span>Mode lecture seule — connecte-toi pour modifier les données.</span>
+            <button className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11 }} onClick={() => setModal("login")}>Connexion</button>
+          </div>
+        )}
 
         {saveError && (
           <div className="vt-cut-sm" style={{ background: "var(--red-dim)", border: "1px solid var(--red)", color: "var(--red)", padding: "10px 14px", fontSize: 13, marginBottom: 18 }}>
@@ -3941,12 +3966,12 @@ export default function App() {
         {view.name === "records" && <RecordsView tournaments={tournaments} players={players} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
         {view.name === "agents" && (
-          <AgentsView tournaments={tournaments} players={players} teamLogos={teamLogos} onSetLogo={setLogo}
+          <AgentsView tournaments={tournaments} players={players} teamLogos={teamLogos} onSetLogo={canEdit ? setLogo : undefined}
             gameDataVersion={gameDataVersion} settingsEnabled={gameSettingsEnabled} onAddAgent={addCustomAgent} onRemoveAgent={removeCustomAgent} onOpenAgent={(agent) => { scrollPositions.current.agents = window.scrollY; setView({ name: "agent", agent }); }} />
         )}
         {view.name === "agent" && (
           <AgentDetail
-            agent={view.agent} tournaments={tournaments} players={players} teamLogos={teamLogos} onSetLogo={setLogo} gameDataVersion={gameDataVersion}
+            agent={view.agent} tournaments={tournaments} players={players} teamLogos={teamLogos} onSetLogo={canEdit ? setLogo : undefined} gameDataVersion={gameDataVersion}
             onBack={() => setView({ name: "agents" })}
             onOpenPlayer={(id) => setView({ name: "player", id })}
             onOpenTeam={openTeam}
@@ -3992,8 +4017,8 @@ export default function App() {
                   style={{ background: "none", border: "none", outline: "none", color: "var(--text)", fontSize: 14, width: "100%" }}
                 />
               </div>
-              <button className="vt-btn vt-cut-sm" onClick={() => setModal("import")}><Upload size={14} /> Importer</button>
-              <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("addPlayer")}><Plus size={14} /> Joueur</button>
+              {canEdit && <button className="vt-btn vt-cut-sm" onClick={() => setModal("import")}><Upload size={14} /> Importer</button>}
+              {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("addPlayer")}><Plus size={14} /> Joueur</button>}
             </div>
             <DataFiltersPanel filters={dataFilters} onChange={setDataFilters} tournaments={tournaments} />
             <Leaderboard
@@ -4017,7 +4042,7 @@ export default function App() {
             players={displayPlayers}
             eloHistory={playerElo.get(activePlayer.id)?.history || []}
             clubStatuses={activeClubStatuses}
-            onSetLogo={setLogo}
+            onSetLogo={canEdit ? setLogo : undefined}
             agentProfile={activePlayerId ? playerAgentProfile(activePlayerId, agentPlays) : null}
             iglCount={activePlayerId ? iglStats.get(activePlayerId)?.overall || null : null}
             onOpenTeam={openTeam}
@@ -4037,7 +4062,7 @@ export default function App() {
         {view.name === "tournaments" && (
           <>
             <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
-              <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("createTournament")}><Plus size={14} /> Nouveau tournoi</button>
+              {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("createTournament")}><Plus size={14} /> Nouveau tournoi</button>}
             </div>
             <TournamentsList tournaments={tournaments} onOpen={openTournament} teamLogos={teamLogos} />
           </>
@@ -4113,5 +4138,6 @@ export default function App() {
         />
       )}
     </div>
+    </CanEditContext.Provider>
   );
 }
