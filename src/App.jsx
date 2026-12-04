@@ -1381,7 +1381,7 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
 
 // ==================== tournaments ====================
 
-function TeamModal({ team, players, organizations = [], organizationsEnabled = false, suggestRoster, isCurrentTournament = false, onClose, onSave, onCreatePlayer }) {
+function TeamModal({ team, players, organizations = [], organizationsEnabled = false, teamIglEnabled = false, suggestIgl, suggestRoster, isCurrentTournament = false, onClose, onSave, onCreatePlayer }) {
   const isEdit = !!team;
   const [name, setName] = useState(team?.name || "");
   // "auto" = l'organisation qui porte ce nom (créée si elle n'existe pas encore)
@@ -1391,7 +1391,10 @@ function TeamModal({ team, players, organizations = [], organizationsEnabled = f
 
   const save = () => {
     if (!name.trim()) return;
-    const base = { id: team?.id || uid(), name: name.trim(), playerIds: selectedIds, eliminated: team?.eliminated || false };
+    const base = {
+      id: team?.id || uid(), name: name.trim(), playerIds: selectedIds, eliminated: team?.eliminated || false,
+      iglId: iglChoice && selectedIds.includes(iglChoice) ? iglChoice : null,
+    };
     const extra = { freeAgentIds: freeAgentIds.filter((id) => departed.includes(id)), clubNames };
     if (!organizationsEnabled) { onSave({ ...base, organizationId: team?.organizationId || null }, null, extra); return; }
     if (orgChoice !== "auto") { onSave({ ...base, organizationId: orgChoice }, null, extra); return; }
@@ -1416,6 +1419,10 @@ function TeamModal({ team, players, organizations = [], organizationsEnabled = f
     ? baseline.filter((id) => !selectedIds.includes(id) && clubNames.has(normalizedTeamName(currentTeam(players.find((p) => p.id === id) || {}))))
     : [];
   const [freeAgentIds, setFreeAgentIds] = useState([]);
+  // IGL pour tout le tournoi ("" = aucun) ; une nouvelle équipe reprend le dernier IGL connu du club
+  const [iglId, setIglId] = useState(team ? team.iglId || "" : null);
+  const suggestedIgl = iglId === null && suggestIgl && name.trim() ? suggestIgl(name.trim(), orgChoice !== "auto" ? orgChoice : null) : null;
+  const iglChoice = iglId === null ? (suggestedIgl && selectedIds.includes(suggestedIgl) ? suggestedIgl : "") : iglId;
   const [search, setSearch] = useState("");
   const [newPlayerName, setNewPlayerName] = useState("");
 
@@ -1494,6 +1501,28 @@ function TeamModal({ team, players, organizations = [], organizationsEnabled = f
             {currentTeam(p) ? <span style={{ fontSize: 12, color: "var(--text-dim)" }}>({currentTeam(p)})</span> : isFreeAgent(p) && <span style={{ fontSize: 12, color: "var(--gold)" }}>(agent libre)</span>}
           </label>
         ))}
+      </div>
+
+      <div style={{ marginTop: 16 }}>
+        <Field label="IGL du tournoi">
+          {teamIglEnabled ? (
+            <>
+              <select className="vt-select" style={{ width: "100%", color: iglChoice ? undefined : "var(--text-dim)" }} value={iglChoice} onChange={(e) => setIglId(e.target.value)}>
+                <option value="">— Aucun (à cocher match par match) —</option>
+                {selectedIds.map((id) => <option key={id} value={id}>{players.find((p) => p.id === id)?.name || "?"}</option>)}
+              </select>
+              <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
+                Compte comme IGL dans chaque match de ce tournoi où l'IGL de l'équipe n'est pas coché
+                (et seulement s'il a joué le match). Un IGL choisi dans un match reste prioritaire.
+                {iglId === null && suggestedIgl && iglChoice === suggestedIgl && <> Repris du dernier IGL connu du club.</>}
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: 12, color: "var(--text-dim)" }}>
+              Disponible après le script SQL <span className="vt-mono">supabase/etape-igl-tournoi.sql</span> (à exécuter une fois dans Supabase, puis recharger la page).
+            </div>
+          )}
+        </Field>
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
@@ -1745,6 +1774,12 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.6, cursor: "pointer" }} onClick={() => canEdit && onEditTeam(team)}>
                   {team.playerIds.map((id) => players.find((p) => p.id === id)?.name).filter(Boolean).join(", ") || "Aucun joueur"}
+                  {team.iglId && team.playerIds.includes(team.iglId) && (
+                    <div style={{ marginTop: 4, display: "flex", alignItems: "center" }}>
+                      <IglBadge title="IGL pour tout le tournoi (sauf si un autre IGL est coché dans un match)" />
+                      <span style={{ marginLeft: 6, color: "var(--text)" }}>{players.find((p) => p.id === team.iglId)?.name || "?"}</span>
+                    </div>
+                  )}
                 </div>
                 {canEdit && <button
                   className="vt-btn vt-cut-sm"
@@ -3606,6 +3641,7 @@ export default function App() {
   const [hiddenTeams, setHiddenTeams] = useState([]);
   const [organizations, setOrganizations] = useState([]);
   const [organizationsEnabled, setOrganizationsEnabled] = useState(false);
+  const [teamIglEnabled, setTeamIglEnabled] = useState(false);
   // agents / maps ajoutés depuis l'appli ; la version force le recalcul des stats qui en dépendent
   const [gameSettings, setGameSettings] = useState({ agents: [], maps: [] });
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
@@ -3713,6 +3749,7 @@ export default function App() {
         setGameDataVersion((v) => v + 1);
         setOrganizations(data.organizations || []);
         setOrganizationsEnabled(Boolean(data.organizationsEnabled));
+        setTeamIglEnabled(Boolean(data.teamIglEnabled));
         setSaveError("");
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
@@ -4409,6 +4446,9 @@ export default function App() {
           players={players}
           organizations={organizations}
           organizationsEnabled={organizationsEnabled}
+          teamIglEnabled={teamIglEnabled}
+          suggestIgl={(name, organizationId) => lastIglOfOrg(tournaments,
+            organizationId || organizations.find((o) => normalizedTeamName(o.name) === normalizedTeamName(name))?.id || "name:" + normalizedTeamName(name))}
           suggestRoster={suggestRoster}
           isCurrentTournament={isCurrentTournament(activeTournament.id)}
           onCreatePlayer={quickCreatePlayer}
@@ -4424,7 +4464,9 @@ export default function App() {
           usualAgents={usualAgents}
           teamLogos={teamLogos}
           defaultIgl={(team) => {
-            const id = team ? lastIglOfOrg(tournaments, orgKeyOf(team)) : null;
+            // l'IGL du tournoi s'applique déjà tout seul : rien à pré-remplir dans le match
+            if (!team || team.iglId) return null;
+            const id = lastIglOfOrg(tournaments, orgKeyOf(team));
             return id && team.playerIds.includes(id) ? id : null;
           }}
           onClose={() => { setModal(null); setEditingMatch(null); }}

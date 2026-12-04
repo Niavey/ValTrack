@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { collectIglStats, isIgl, iglShare, lastIglOfOrg } from "./igl.js";
+import { collectIglStats, isIgl, iglShare, lastIglOfOrg, effectiveMatchIgl } from "./igl.js";
 import { orgKeyOf } from "./elo.js";
 
 const teams = [
@@ -38,5 +38,30 @@ describe("IGL de métier", () => {
   it("dernier IGL connu d'une équipe pour pré-remplir un match", () => {
     expect(lastIglOfOrg([t], drx)).toBe("p1");
     expect(lastIglOfOrg([t], orgKeyOf({ name: "T1" }))).toBe("q2");
+  });
+});
+
+describe("IGL de tournoi", () => {
+  const withIgl = [{ ...teams[0], iglId: "p2" }, { ...teams[1] }];
+  const t = { id: "tt", name: "Masters", date: "2026-02-01", teams: withIgl, matches: [match("m1", null, "q1"), match("m2", "p1", null)] };
+
+  it("s'applique aux matchs où l'IGL de l'équipe n'est pas coché", () => {
+    expect(effectiveMatchIgl(t.matches[0], withIgl[0], withIgl[1])).toEqual({ A: "p2", B: "q1", source: { A: "tournament", B: "match" } });
+  });
+
+  it("le choix fait dans un match reste prioritaire", () => {
+    expect(effectiveMatchIgl(t.matches[1], withIgl[0], withIgl[1])).toMatchObject({ A: "p1", source: { A: "match" } });
+  });
+
+  it("ne compte pas si l'IGL du tournoi n'a joué aucune map du match", () => {
+    const sub = { ...match("m3", null, null), mapScores: [{ a: 13, b: 7, lineupA: ["p1", "x"], lineupB: ["q1", "q2"] }] };
+    expect(effectiveMatchIgl(sub, withIgl[0], withIgl[1]).A).toBe(null);
+  });
+
+  it("alimente l'IGL de métier et le pré-remplissage", () => {
+    const stats = collectIglStats([t]);
+    expect(stats.get("p2").overall).toEqual({ iglMaps: 2, maps: 4 });
+    expect(stats.get("p1").overall).toEqual({ iglMaps: 2, maps: 4 });
+    expect(lastIglOfOrg([t], orgKeyOf({ name: "DRX" }))).toBe("p1");
   });
 });
