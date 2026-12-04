@@ -1071,8 +1071,10 @@ function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, t
               return (
                 <tr key={player.id} className="vt-row" style={{ cursor: "pointer", contentVisibility: "auto", containIntrinsicSize: "48px" }} onClick={() => onOpenPlayer(player.id)}>
                   <td className={"vt-display vt-mono vt-stick vt-stick-0 " + medal} style={{ padding: "12px 14px", fontSize: 18, fontWeight: 700 }}>{rank}</td>
-                  <td className="vt-stick vt-stick-1" style={{ padding: "12px 14px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <td className="vt-stick vt-stick-1" style={{ padding: "12px 14px", overflow: "hidden" }}>
+                    {/* grand drapeau estompé derrière le nom (la colonne Pays sert au tri) */}
+                    {player.nationality && <span className="vt-flag-row"><CountryFlag code={player.nationality} style={{ width: 46, height: 32 }} /></span>}
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, position: "relative" }}>
                       {rank === 1 && statSort && <span className="vt-ping" title="Meilleur sur cette colonne" />}
                       {logo ? <img src={logo} className="vt-logo" alt="" /> : isFreeAgent(player) && <FreeAgentIcon />}
                       <div style={{ minWidth: 0 }}>
