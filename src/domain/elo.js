@@ -224,9 +224,11 @@ function computeEloStateUncached(tournaments, config) {
         });
 
         teamEntry(sides[side]).history.push({
-          type: "match", tournamentName: t.name, matchLabel: m.label, opponentName: opponent.name,
+          type: "match", tournamentId: t.id, tournamentName: t.name, matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
           result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
           strengthBefore: side === "A" ? strengthA : strengthB,
+          opponentStrengthBefore: side === "A" ? strengthB : strengthA,
+          expected: side === "A" ? expectedA : 1 - expectedA,
         });
       }
     });
