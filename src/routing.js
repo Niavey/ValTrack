@@ -1,13 +1,13 @@
 // Adresses des pages (dans le « # » de l'URL, pour fonctionner sur n'importe quel hébergement) :
 //   #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
-//   #/match/<id> · #/donnees (qualité des données)
+//   #/match/<id> · #/donnees (qualité des données) · #/classement-historique
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
 // mettre une page en favori.
 
 const LISTS = {
   leaderboard: "classement", tournaments: "tournois", records: "records",
-  teams: "equipes", agents: "agents", maps: "maps", quality: "donnees",
+  teams: "equipes", agents: "agents", maps: "maps", quality: "donnees", eloHistory: "classement-historique",
 };
 const DETAILS = {
   player: ["joueur", "id"], tournament: ["tournoi", "id"], team: ["equipe", "key"],
