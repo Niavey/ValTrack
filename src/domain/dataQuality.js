@@ -2,16 +2,11 @@ import { computeParticipation, isPlayedMap, unknownSidePlayers } from "./partici
 import { effectiveMatchIgl, getMatchIgl, IGL_UNKNOWN } from "./igl.js";
 import { chronologicalTournaments, matchWinnerTeamId } from "./elo.js";
 import { getVeto } from "./maps.js";
-import { num } from "./stats.js";
-import { canonicalAgent } from "./valorant.js";
+import { coherenceIssues } from "./matchRules.js";
 
 const filled = (v) => v !== "" && v !== undefined && v !== null;
 
-// Score de map possible au Valorant : 13 contre 11 ou moins, ou prolongation gagnée de 2 rounds
-export function isValidValorantScore(a, b) {
-  const hi = Math.max(num(a), num(b)), lo = Math.min(num(a), num(b));
-  return (hi === 13 && lo <= 11) || (hi > 13 && lo >= 12 && hi - lo === 2);
-}
+export { isValidValorantScore } from "./matchRules.js";
 
 // Qualité des données, en deux parties :
 //  - couverture : ce qui manque (plus il manque d'infos, moins l'Elo, les rôles, les agents,
@@ -70,29 +65,10 @@ export function computeDataQuality(tournaments) {
     });
     if (rows.length && missingStats) add(t, m, "missingPlayerStats", `${missingStats} joueur${missingStats > 1 ? "s" : ""} aligné${missingStats > 1 ? "s" : ""} sans stats`);
 
-    // ---------- cohérence ----------
-    const veto = getVeto(m);
-    const playedNames = played.map((map) => map.map).filter(Boolean);
-    const bannedPlayed = veto.bans.map((b) => b.map).filter((name) => playedNames.includes(name));
-    if (bannedPlayed.length) add(t, m, "bannedPlayed", `${[...new Set(bannedPlayed)].join(", ")} bannie puis jouée`);
-    const repeated = playedNames.filter((name, i) => playedNames.indexOf(name) !== i);
-    if (repeated.length) add(t, m, "duplicateMap", `${[...new Set(repeated)].join(", ")} jouée deux fois`);
-    const badScores = played.filter((map) => !isValidValorantScore(map.a, map.b));
-    if (badScores.length) add(t, m, "impossibleScore", badScores.map((map) => `${map.map || "map"} ${map.a}-${map.b}`).join(", "));
+    // ---------- cohérence (règles partagées avec l'enregistrement d'un match) ----------
+    coherenceIssues({ played, bans: getVeto(m).bans, stats: m.stats }).forEach((i) => add(t, m, i.kind, i.detail));
     const winnerByMaps = matchWinnerTeamId({ ...m, winnerTeamId: null });
     if (m.winnerTeamId && winnerByMaps && m.winnerTeamId !== winnerByMaps) add(t, m, "winnerMismatch", "vainqueur contraire au score des maps");
-    const bothSides = new Set();
-    const dupAgents = new Set();
-    played.forEach((map) => {
-      if (!Array.isArray(map.lineupA) || !Array.isArray(map.lineupB)) return;
-      map.lineupA.filter((id) => map.lineupB.includes(id)).forEach((id) => bothSides.add(id));
-      [map.lineupA, map.lineupB].forEach((lineup) => {
-        const agents = lineup.map((id) => canonicalAgent(map.agents?.[id])).filter(Boolean);
-        agents.filter((a, i) => agents.indexOf(a) !== i).forEach((a) => dupAgents.add(`${a}${map.map ? ` (${map.map})` : ""}`));
-      });
-    });
-    if (bothSides.size) add(t, m, "playerBothSides", `${bothSides.size} joueur${bothSides.size > 1 ? "s" : ""} dans les deux équipes`);
-    if (dupAgents.size) add(t, m, "duplicateAgent", `agent en double dans une équipe : ${[...dupAgents].join(", ")}`);
     const own = getMatchIgl(m);
     [["A", teamA], ["B", teamB]].forEach(([side, team]) => {
       const id = own[side];
@@ -100,12 +76,6 @@ export function computeDataQuality(tournaments) {
       const withLineup = played.filter((map) => Array.isArray(map[`lineup${side}`]));
       if (withLineup.length && !withLineup.some((map) => map[`lineup${side}`].includes(id))) add(t, m, "iglNotPlayed", `IGL de ${team?.name || side} absent de toutes les maps`);
     });
-    const outOfRange = [];
-    Object.values(m.stats || {}).forEach((r) => {
-      if (filled(r?.rating) && (num(r.rating) < 0 || num(r.rating) > 3.5)) outOfRange.push(`Rating ${r.rating}`);
-      if (filled(r?.kast) && (num(r.kast) < 0 || num(r.kast) > 100)) outOfRange.push(`KAST ${r.kast}`);
-    });
-    if (outOfRange.length) add(t, m, "statOutOfRange", outOfRange.join(", "));
 
     const unknown = unknownSidePlayers(m, teamA, teamB);
     if (unknown.length) add(t, m, "unknownPlayers", `${unknown.length} joueur${unknown.length > 1 ? "s" : ""} hors des deux équipes`);

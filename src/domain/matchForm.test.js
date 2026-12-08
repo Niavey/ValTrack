@@ -95,3 +95,20 @@ describe("agents préremplis et IGL inconnu", () => {
     expect(match.date).toBe("2025-05-02");
   });
 });
+
+describe("règles de cohérence à l'enregistrement", () => {
+  it("score impossible, map bannie puis jouée et agent en double demandent confirmation", () => {
+    const out = buildMatchPayload(baseForm({
+      mapScores: [{ a: "13", b: "12", map: "Bind", agents: { d1: "Jett", d2: "Jett" } }],
+      bans: [{ side: "A", map: "Bind" }],
+    }));
+    expect(out.errors).toEqual([]);
+    expect(out.warnings.join(" ")).toMatch(/Score de map impossible.*Bind 13-12/);
+    expect(out.warnings.join(" ")).toMatch(/Bind bannie puis jouée/);
+    expect(out.warnings.join(" ")).toMatch(/même agent deux fois dans une équipe : Jett \(Bind\)/);
+  });
+  it("un joueur dans les deux équipes bloque l'enregistrement", () => {
+    const out = buildMatchPayload(baseForm({ startersB: [...five("t").slice(0, 4), "d1"], mapScores: [{ a: "13", b: "5", map: "Bind" }] }));
+    expect(out.errors.join(" ")).toMatch(/dans les deux équipes/);
+  });
+});

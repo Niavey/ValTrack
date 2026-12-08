@@ -23,15 +23,15 @@ import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
 import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
-import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
+import { saveKey, fullMatchKeys, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
-import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { filterOptions, FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
+import { hasStatValue, uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 // Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
 // (securite-rls.sql). Sans connexion, tous les boutons de modification sont masqués.
@@ -862,18 +862,10 @@ function ImportModal({ onClose, onImport }) {
   );
 }
 
-function DataFiltersPanel({ filters, onChange, tournaments }) {
-  const years = useMemo(() => [...new Set((tournaments || []).map(tournamentYear).filter(Boolean))].sort((a, b) => b.localeCompare(a)), [tournaments]);
-  // même ordre que l'Elo (un tournoi sans date est le plus récent), du plus récent au plus ancien
-  const tournamentOptions = useMemo(() => [...chronologicalTournaments(tournaments)].reverse(), [tournaments]);
-  const teams = useMemo(() => {
-    const names = new Map();
-    (tournaments || []).forEach((t) => (t.teams || []).forEach((team) => {
-      const key = normalizedTeamName(team.name);
-      if (key && !names.has(key)) names.set(key, team.name);
-    }));
-    return [...names.values()].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
-  }, [tournaments]);
+function DataFiltersPanel({ filters, onChange, tournaments, organizations = [] }) {
+  const { years, tournamentOptions, teams } = useMemo(() => filterOptions(tournaments, filters, organizations), [tournaments, filters, organizations]);
+  const selectedTournament = filters.tournamentId !== "all" && !tournamentOptions.some((t) => t.id === filters.tournamentId)
+    ? (tournaments || []).find((t) => t.id === filters.tournamentId) : null;
 
   const update = (patch) => onChange({ ...filters, ...patch });
   const toggleType = (type) => update({ types: { ...filters.types, [type]: !filters.types?.[type] } });
@@ -923,13 +915,15 @@ function DataFiltersPanel({ filters, onChange, tournaments }) {
           <select className="vt-select" style={{ width: "100%" }} value={filters.tournamentId} onChange={(e) => update({ tournamentId: e.target.value })}>
             <option value="all">Tous les tournois</option>
             {tournamentOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {selectedTournament && <option value={selectedTournament.id}>{selectedTournament.name} (hors filtres)</option>}
           </select>
         </Field>
 
         <Field label="Équipe">
           <select className="vt-select" style={{ width: "100%" }} value={filters.team} onChange={(e) => update({ team: e.target.value })}>
             <option value="all">Toutes les équipes</option>
-            {teams.map((team) => <option key={team} value={team}>{team}</option>)}
+            {teams.map((team) => <option key={team.key} value={team.key}>{team.name}</option>)}
+            {filters.team !== "all" && !teams.some((t) => t.key === filters.team) && <option value={filters.team}>Équipe hors filtres</option>}
           </select>
         </Field>
       </div>
@@ -2108,7 +2102,7 @@ function RankedCountList({ title, rows, countKey, unit }) {
   );
 }
 
-function RecordsView({ tournaments, players, filters, onFiltersChange }) {
+function RecordsView({ tournaments, players, organizations = [], filters, onFiltersChange }) {
   const scopedTournaments = useMemo(() => filterTournamentScope(tournaments, filters, false), [tournaments, filters]);
   const eligibleIds = useMemo(() => eligiblePlayerIdsForFilters(scopedTournaments, filters), [scopedTournaments, filters]);
   const recordTournaments = useMemo(() => trimTournamentStatsForFilters(scopedTournaments, filters, eligibleIds), [scopedTournaments, filters, eligibleIds]);
@@ -2125,7 +2119,7 @@ function RecordsView({ tournaments, players, filters, onFiltersChange }) {
 
   return (
     <div>
-      <DataFiltersPanel filters={filters} onChange={onFiltersChange} tournaments={tournaments} />
+      <DataFiltersPanel filters={filters} onChange={onFiltersChange} tournaments={tournaments} organizations={organizations} />
       <InfoTip label="Comment sont choisis les records ?" style={{ marginBottom: 20 }}>
         Meilleure et plus faible performance d'un joueur sur un seul match, tous tournois confondus.
         Le format (BO3/BO5) est déterminé par le nombre de maps gagnées par l'équipe qui l'emporte.
@@ -2247,6 +2241,9 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
 }
 
 // ---------- page Match ----------
+// stat d'un match : « — » si elle n'a pas été saisie (jamais un faux 0)
+const sv = (v, format = (x) => x) => (hasStatValue(v) ? format(num(v)) : "—");
+
 function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, onOpenPlayer, onOpenTeam }) {
   const canEdit = useCanEdit();
   const data = useMemo(() => buildMatchPage(matchId, tournaments), [matchId, tournaments]);
@@ -2307,12 +2304,12 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
                   </td>
                   <td style={{ padding: "6px 10px" }}><div style={{ display: "flex", gap: 3 }}>{r.agents.map((a) => <AgentFace key={a} agent={a} teamLogos={teamLogos} size={26} />)}</div></td>
                   <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{r.maps}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700 }}>{st.rating !== undefined && st.rating !== "" ? num(st.rating).toFixed(2) : "—"}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{st.acs !== undefined && st.acs !== "" ? Math.round(num(st.acs)) : "—"}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>{num(st.kill)} / {num(st.death)} / {num(st.assist)}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{st.kast !== undefined && st.kast !== "" ? `${Math.round(normPct(st.kast))}%` : "—"}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{num(st.fk)} / {num(st.fd)}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{num(st.clutch)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700 }}>{sv(st.rating, (v) => v.toFixed(2))}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{sv(st.acs, Math.round)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>{sv(st.kill)} / {sv(st.death)} / {sv(st.assist)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{hasStatValue(st.kast) ? `${Math.round(normPct(st.kast))}%` : "—"}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{sv(st.fk)} / {sv(st.fd)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{sv(st.clutch)}</td>
                   <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
                     {r.elo ? (
                       <span title={r.elo.participation < 1 ? `participation ×${r.elo.participation.toFixed(2)}` : undefined}>
@@ -3761,7 +3758,13 @@ export default function App() {
         if (team) persist(() => upsertTeamDb(t.id, team), context, [key]);
       } else if (kind === "match") {
         const match = t?.matches.find((x) => x.id === parts[1]);
-        if (match) persist(() => upsertMatchDb(t.id, match), context, [key]);
+        if (match) persist(() => upsertMatchDb(t.id, match), context, fullMatchKeys(t.id, match.id));
+      } else if (kind === "matchOrder" || kind === "matchApplied") {
+        // déjà couvert si la sauvegarde complète du même match est rejouée
+        if (failures.has(saveKey.match(parts[0], parts[1]))) return;
+        const match = t?.matches.find((x) => x.id === parts[1]);
+        if (match && kind === "matchOrder") persist(() => setMatchOrderDb(match.id, match.order), context, [key]);
+        if (match && kind === "matchApplied") persist(() => setMatchAppliedDb(match.id, Boolean(match.appliedToStats)), context, [key]);
       } else if (kind === "setting") {
         persist(() => saveGameSettingDb(parts[0], gs[parts[0]]), context, [key]);
       } else if (kind === "hidden") {
@@ -4127,7 +4130,7 @@ export default function App() {
       const matches = exists ? t.matches.map((m) => (m.id === match.id ? match : m)) : [...t.matches, match];
       return { ...t, matches: sortTournamentMatches(matches, t.date) };
     }));
-    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, [saveKey.match(tournamentId, match.id)]);
+    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, fullMatchKeys(tournamentId, match.id));
 
     // Nouveau match appliqué : on ajoute ses stats une seule fois.
     // Match déjà appliqué puis modifié : on retire l'ancienne version, puis on ajoute la nouvelle.
@@ -4182,7 +4185,7 @@ export default function App() {
     setTournaments((prev) => prev.map((t) => (
       t.id === tournamentId ? { ...t, matches: t.matches.map((m) => (m.id === matchId ? { ...m, appliedToStats: true } : m)) } : t
     )));
-    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.match(tournamentId, matchId)]);
+    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.matchApplied(tournamentId, matchId)]);
   };
 
   // flèches de la liste des matchs : un cran plus tôt (-1) ou plus tard (+1) dans la journée
@@ -4193,7 +4196,7 @@ export default function App() {
     const before = new Map(tournament.matches.map((m) => [m.id, m]));
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? { ...t, matches: next } : t)));
     next.filter((m) => before.get(m.id) !== m).forEach((m) => {
-      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.match(tournamentId, m.id)]);
+      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.matchOrder(tournamentId, m.id)]);
     });
   };
 
@@ -4378,7 +4381,7 @@ export default function App() {
           })}
         </nav>
 
-        {view.name === "records" && <RecordsView tournaments={tournaments} players={players} filters={dataFilters} onFiltersChange={setDataFilters} />}
+        {view.name === "records" && <RecordsView tournaments={tournaments} players={players} organizations={organizations} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
         {view.name === "agents" && (
           <AgentsView tournaments={tournaments} players={players} teamLogos={teamLogos} onSetLogo={canEdit ? setLogo : undefined}
@@ -4445,7 +4448,7 @@ export default function App() {
               {canEdit && <button className="vt-btn vt-cut-sm" onClick={() => setModal("import")}><Upload size={14} /> Importer</button>}
               {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("addPlayer")}><Plus size={14} /> Joueur</button>}
             </div>
-            <DataFiltersPanel filters={dataFilters} onChange={setDataFilters} tournaments={tournaments} />
+            <DataFiltersPanel filters={dataFilters} onChange={setDataFilters} tournaments={tournaments} organizations={organizations} />
             <Leaderboard
               players={filteredLeaderboardPlayers}
               query={query}

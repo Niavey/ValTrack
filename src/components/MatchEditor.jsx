@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Plus, Trash2, X, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { ModalShell, Field, AgentFace } from "./ui.jsx";
 import { focusNextInput, useConfirm } from "./uiHelpers.js";
@@ -6,6 +6,7 @@ import { uid, num, STAT_LABELS, MATCH_INPUT_FIELDS } from "../domain/stats.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps } from "../domain/valorant.js";
 import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } from "../domain/participation.js";
 import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
+import { draftKey, readDraft, writeDraft, clearDraft } from "../domain/matchDraft.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
@@ -177,6 +178,39 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     return out;
   });
 
+  // ---------- brouillon local ----------
+  const snapshot = { label, date, teamAId, teamBId, winnerTeamId, applyToStats, startersA, startersB, mapScores, bans, unplayedDecider, igl, rows };
+  const serialized = JSON.stringify(snapshot);
+  const [initialSerialized] = useState(serialized);
+  const dirty = serialized !== initialSerialized;
+  const storageKey = draftKey(tournament.id, existingMatch?.id);
+  // brouillon d'une saisie précédente, proposé à la reprise s'il diffère du match enregistré
+  const [pendingDraft, setPendingDraft] = useState(() => {
+    const d = readDraft(storageKey);
+    return d && JSON.stringify(d.data) !== serialized ? d : null;
+  });
+  useEffect(() => { if (dirty) writeDraft(storageKey, JSON.parse(serialized)); }, [dirty, serialized, storageKey]);
+  const restoreDraft = () => {
+    const d = pendingDraft.data;
+    setLabel(d.label ?? ""); setDate(d.date ?? ""); setTeamAId(d.teamAId ?? ""); setTeamBId(d.teamBId ?? "");
+    setWinnerTeamId(d.winnerTeamId ?? ""); setApplyToStats(d.applyToStats ?? true);
+    setStartersA(d.startersA || []); setStartersB(d.startersB || []); setMapScores(d.mapScores?.length ? d.mapScores : [{ a: "", b: "" }]);
+    setBans(d.bans || []); setUnplayedDecider(d.unplayedDecider || ""); setIgl(d.igl || { A: null, B: null }); setRows(d.rows || {});
+    setPendingDraft(null);
+  };
+  const discardDraft = () => { clearDraft(storageKey); setPendingDraft(null); };
+  // fermeture : confirmation s'il y a une saisie non enregistrée (le brouillon reste gardé)
+  const requestClose = async () => {
+    if (!dirty) { onClose(); return; }
+    const ok = await confirm({
+      title: "Fermer sans enregistrer ?",
+      message: "Tes modifications ne sont pas enregistrées. Elles restent gardées en brouillon sur cet appareil et te seront proposées à la prochaine ouverture de ce match.",
+      confirmLabel: "Fermer",
+      cancelLabel: "Continuer la saisie",
+    });
+    if (ok) onClose();
+  };
+
   const form = {
     id: existingMatch?.id || "", label, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, startersA, startersB, mapScores,
     bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied,
@@ -281,6 +315,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
       setSaving(false);
       if (!ok) return;
     }
+    clearDraft(storageKey);
     onSave(result.match, wasApplied);
   };
 
@@ -639,7 +674,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const footer = (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
       <span role="status" style={{ color: "var(--red)", fontSize: 12, flex: saveError ? "1 1 100%" : "1 1 0", minWidth: 0 }}>{saveError}</span>
-      <button className="vt-btn vt-cut-sm vt-hide-sm" onClick={onClose}>Annuler</button>
+      <button className="vt-btn vt-cut-sm vt-hide-sm" onClick={requestClose}>Annuler</button>
       {stepIndex > 0 && <button className="vt-btn vt-cut-sm" title="Étape précédente" onClick={() => goTo(STEPS[stepIndex - 1].id)}><ChevronLeft size={14} /><span className="vt-hide-sm"> Précédent</span></button>}
       {stepIndex < STEPS.length - 1 && <button className="vt-btn vt-cut-sm" title="Étape suivante" onClick={() => goTo(STEPS[stepIndex + 1].id)}><span className="vt-hide-sm">Suivant </span><ChevronRight size={14} /></button>}
       <button className="vt-btn vt-btn-primary vt-cut-sm" disabled={saving} onClick={save}>
@@ -651,10 +686,19 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   return (
     <ModalShell
       title={`${isEdit ? "Modifier le match" : "Ajouter un match"} — ${tournament.name}`}
-      onClose={onClose} wide maxWidth={920}
+      onClose={requestClose} wide maxWidth={920}
       subheader={<Stepper step={step} onStep={goTo} progress={progress} />}
       footer={footer}
     >
+      {pendingDraft && (
+        <div className="vt-panel vt-cut-sm" role="status" style={{ padding: "10px 14px", marginBottom: 14, border: "1px solid var(--gold)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 13 }}>
+          <span style={{ color: "var(--gold)", flex: "1 1 240px" }}>
+            Brouillon non enregistré du {new Date(pendingDraft.savedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}{pendingDraft.data.label ? ` (« ${pendingDraft.data.label} »)` : ""}.
+          </span>
+          <button type="button" className="vt-btn vt-btn-primary vt-cut-sm" style={{ padding: "5px 10px", fontSize: 12 }} onClick={restoreDraft}>Reprendre le brouillon</button>
+          <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 12 }} onClick={discardDraft}>Supprimer</button>
+        </div>
+      )}
       {content}
     </ModalShell>
   );

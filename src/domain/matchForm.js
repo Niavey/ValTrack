@@ -58,7 +58,7 @@ export function buildMatchPayload(form, derived = deriveMatchForm(form)) {
   if (!label.trim()) errors.push("Ajoute une étiquette (étape Match).");
   // validation centrale : erreurs bloquantes, avertissements à confirmer
   const check = validateMatch(
-    { teamAId: teamA?.id || "", teamBId: teamB?.id || "", winnerTeamId: winnerTeamId || null, mapScores: resolvedMaps, igl },
+    { teamAId: teamA?.id || "", teamBId: teamB?.id || "", winnerTeamId: winnerTeamId || null, mapScores: resolvedMaps, igl, bans: bans.filter((b) => b.map), stats: rows },
     { teamA, teamB },
   );
   errors.push(...check.errors);
