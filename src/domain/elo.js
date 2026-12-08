@@ -98,6 +98,28 @@ export function chronologicalTournaments(tournaments) {
   });
 }
 
+// Ce qui s'est passé AVANT un match (ou avant la fin d'un tournoi si matchId est vide) :
+// renvoie isBefore(tournamentId, matchId?) pour limiter une suggestion aux données
+// antérieures. Sans matchId, un élément du tournoi lui-même (IGL d'équipe) ne compte pas.
+export function beforeFilter(tournaments, { tournamentId, matchId } = {}) {
+  if (!tournamentId) return () => true;
+  const order = chronologicalTournaments(tournaments);
+  const index = new Map(order.map((t, i) => [t.id, i]));
+  const ti = index.get(tournamentId);
+  if (ti === undefined) return () => true;
+  const target = order[ti];
+  const mi = matchId ? (target.matches || []).findIndex((m) => m.id === matchId) : -1;
+  const matchIndex = new Map((target.matches || []).map((m, i) => [m.id, i]));
+  return (tId, mId) => {
+    const i = index.get(tId);
+    if (i === undefined || i > ti) return false;
+    if (i < ti) return true;
+    if (!mId) return false;
+    if (mi === -1) return true; // nouveau match : tous ceux déjà saisis dans le tournoi
+    return (matchIndex.get(mId) ?? Infinity) < mi;
+  };
+}
+
 // Part des maps du tournoi jouées par chaque joueur avec une équipe donnée (0 à 1).
 // Sert à pondérer le bonus de victoire : un remplaçant qui n'a rien joué ne prend rien.
 export function tournamentParticipation(t, team) {

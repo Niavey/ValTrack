@@ -5,7 +5,7 @@ import { focusNextInput, useConfirm } from "./uiHelpers.js";
 import { uid, num, STAT_LABELS, MATCH_INPUT_FIELDS } from "../domain/stats.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps } from "../domain/valorant.js";
 import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } from "../domain/participation.js";
-import { getMatchIgl, effectiveMatchIgl } from "../domain/igl.js";
+import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
@@ -299,15 +299,19 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginTop: 12 }}>
             {[["A", teamA], ["B", teamB]].map(([side, team]) => (
               <Field key={side} label={`IGL de ${team.name}`}>
-                <select className="vt-select" style={{ width: "100%", color: igl[side] ? undefined : "var(--text-dim)" }} value={igl[side] || ""}
+                <select className="vt-select" style={{ width: "100%", color: igl[side] && igl[side] !== IGL_UNKNOWN ? undefined : "var(--text-dim)" }} value={igl[side] || ""}
                   onChange={(e) => setIgl((v) => ({ ...v, [side]: e.target.value || null }))}>
                   <option value="">{tournamentIgl(team) ? `IGL du tournoi : ${nameOf(tournamentIgl(team))}` : "— Non renseigné —"}</option>
                   {team.playerIds.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+                  <option value={IGL_UNKNOWN}>IGL inconnu pour ce match</option>
                 </select>
                 {tournamentIgl(team) && !igl[side] && effIgl.source[side] !== "tournament" && progress.maps.count > 0 && (
                   <Note color="var(--gold)">{nameOf(tournamentIgl(team))} n'a joué aucune map de ce match : choisis l'IGL de ce match.</Note>
                 )}
-                {tournamentIgl(team) && igl[side] && igl[side] !== tournamentIgl(team) && (
+                {igl[side] === IGL_UNKNOWN && (
+                  <Note>{tournamentIgl(team) ? `L'IGL du tournoi (${nameOf(tournamentIgl(team))}) ne compte pas pour ce match.` : "Ce match ne comptera pas dans les % d'IGL de cette équipe."}</Note>
+                )}
+                {tournamentIgl(team) && igl[side] && igl[side] !== IGL_UNKNOWN && igl[side] !== tournamentIgl(team) && (
                   <Note>Remplace l'IGL du tournoi ({nameOf(tournamentIgl(team))}) pour ce match seulement.</Note>
                 )}
               </Field>
@@ -562,7 +566,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
             <span key={side}>
               {k > 0 && " · "}{team?.name} : {effIgl[side]
                 ? <>{nameOf(effIgl[side])}{effIgl.source[side] === "tournament" && <span style={{ color: "var(--text-dim)" }}> (IGL du tournoi)</span>}</>
-                : <span style={{ color: "var(--text-dim)" }}>non renseigné</span>}
+                : <span style={{ color: "var(--text-dim)" }}>{effIgl.source[side] === "unknown" ? "inconnu" : "non renseigné"}</span>}
             </span>
           ))}
         </RecapRow>

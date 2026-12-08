@@ -1,6 +1,6 @@
 import { num } from "./stats.js";
 import { isPlayedMap, sideOnMap } from "./participation.js";
-import { chronologicalTournaments, orgKeyOf } from "./elo.js";
+import { chronologicalTournaments, orgKeyOf, beforeFilter } from "./elo.js";
 import { agentRole, canonicalAgent, ROLES } from "./valorant.js";
 
 // Réglages du calcul de rôle
@@ -13,6 +13,21 @@ export const ROLE_CONFIG = {
 
 // Une ligne par joueur et par map où son agent est connu, dans l'ordre chronologique.
 // Format d'une map : { a, b, map: "Ascent", lineupA, lineupB, agents: { playerId: "Jett" } }
+// Agent le plus joué de chaque joueur (playerId → agent), en ne gardant que les maps jouées
+// avant le match saisi (before = { tournamentId, matchId }) : une suggestion ne doit pas
+// s'appuyer sur des matchs postérieurs.
+export function usualAgents(plays, tournaments, before = {}) {
+  const isBefore = beforeFilter(tournaments, before);
+  const counts = new Map();
+  plays.forEach((p) => {
+    if (!isBefore(p.tournamentId, p.matchId)) return;
+    if (!counts.has(p.playerId)) counts.set(p.playerId, new Map());
+    const c = counts.get(p.playerId);
+    c.set(p.agent, (c.get(p.agent) || 0) + 1);
+  });
+  return new Map([...counts].map(([id, c]) => [id, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
+}
+
 export function collectAgentPlays(tournaments) {
   const plays = [];
   chronologicalTournaments(tournaments).forEach((t) => {

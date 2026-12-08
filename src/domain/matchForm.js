@@ -2,6 +2,7 @@ import { num, computeMatchDerived } from "./stats.js";
 import { isPlayedMap, resolveLineups, computeParticipation } from "./participation.js";
 import { canonicalAgent } from "./valorant.js";
 import { validateMatch } from "./matchValidation.js";
+import { IGL_UNKNOWN } from "./igl.js";
 
 // Formulaire de match : tout ce qui se calcule à partir de l'état du formulaire, sans React.
 //   form = { id, label, date, order, teamA, teamB, winnerTeamId, startersA, startersB, mapScores (compos
@@ -73,7 +74,9 @@ export function buildMatchPayload(form, derived = deriveMatchForm(form)) {
   const cleanBans = bans.filter((b) => b.map).map((b) => ({ side: b.side === "B" ? "B" : "A", map: b.map }));
   // la decider non jouée n'a de sens que si aucune map jouée n'est marquée decider
   const decider = unplayedDecider && !mapScores.some((mm) => isPlayedMap(mm) && mm.pick === "decider") ? unplayedDecider : "";
-  const iglOut = { ...(igl.A && teamA?.playerIds.includes(igl.A) ? { A: igl.A } : {}), ...(igl.B && teamB?.playerIds.includes(igl.B) ? { B: igl.B } : {}) };
+  // « IGL inconnu » est gardé tel quel : il empêche l'IGL du tournoi de s'appliquer
+  const keepIgl = (v, team) => v && (v === IGL_UNKNOWN || team?.playerIds.includes(v));
+  const iglOut = { ...(keepIgl(igl.A, teamA) ? { A: igl.A } : {}), ...(keepIgl(igl.B, teamB) ? { B: igl.B } : {}) };
 
   // chaque map jouée enregistre sa compo exacte ; une map sans score n'en a pas
   const savedMapScores = resolvedMaps.map((m) => {

@@ -18,7 +18,7 @@ import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
 import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
 import { collectIglStats, isIgl, iglShare, lastIglOfOrg, IGL_CONFIG } from "./domain/igl.js";
-import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
+import { usualAgents as usualAgentsOf, collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
@@ -4290,15 +4290,6 @@ export default function App() {
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
-  const usualAgents = useMemo(() => {
-    const counts = new Map();
-    agentPlays.forEach((p) => {
-      if (!counts.has(p.playerId)) counts.set(p.playerId, new Map());
-      const c = counts.get(p.playerId);
-      c.set(p.agent, (c.get(p.agent) || 0) + 1);
-    });
-    return new Map([...counts].map(([id, c]) => [id, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
-  }, [agentPlays]);
   const activeClubStatuses = useMemo(
     () => (activePlayerId ? clubStatusesForPlayer(activePlayerId, tournaments, players, { organizations, playerElo }) : []),
     [activePlayerId, tournaments, players, organizations, playerElo],
@@ -4537,7 +4528,8 @@ export default function App() {
           organizationsEnabled={organizationsEnabled}
           teamIglEnabled={teamIglEnabled}
           suggestIgl={(name, organizationId) => lastIglOfOrg(tournaments,
-            organizationId || organizations.find((o) => normalizedTeamName(o.name) === normalizedTeamName(name))?.id || "name:" + normalizedTeamName(name))}
+            organizationId || organizations.find((o) => normalizedTeamName(o.name) === normalizedTeamName(name))?.id || "name:" + normalizedTeamName(name),
+            { tournamentId: activeTournament.id })}
           suggestRoster={suggestRoster}
           isCurrentTournament={isCurrentTournament(activeTournament.id)}
           onCreatePlayer={quickCreatePlayer}
@@ -4550,13 +4542,13 @@ export default function App() {
           tournament={editTournament}
           players={players}
           existingMatch={editingMatch}
-          usualAgents={usualAgents}
+          usualAgents={usualAgentsOf(agentPlays, tournaments, { tournamentId: editTournament.id, matchId: editingMatch?.id })}
           teamLogos={teamLogos}
           matchOrderEnabled={matchOrderEnabled}
           defaultIgl={(team) => {
             // l'IGL du tournoi s'applique déjà tout seul : rien à pré-remplir dans le match
             if (!team || team.iglId) return null;
-            const id = lastIglOfOrg(tournaments, orgKeyOf(team));
+            const id = lastIglOfOrg(tournaments, orgKeyOf(team), { tournamentId: editTournament.id, matchId: editingMatch?.id });
             return id && team.playerIds.includes(id) ? id : null;
           }}
           onClose={() => { setModal(null); setEditingMatch(null); }}
