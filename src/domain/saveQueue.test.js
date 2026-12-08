@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./saveQueue.js";
+import { saveKey, fullMatchKeys, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./saveQueue.js";
 
 describe("file de sauvegarde par élément", () => {
   const p1 = saveKey.player("p1");
@@ -27,5 +27,19 @@ describe("file de sauvegarde par élément", () => {
     f = recordFailure(f, [saveKey.org("o1")], { seq: 4 });
     expect(retryPlan(f).map((k) => parseSaveKey(k).kind)).toEqual(["org", "tournament", "team", "match"]);
     expect(parseSaveKey(m1).parts).toEqual(["t1", "m1"]);
+  });
+});
+
+describe("écritures partielles d'un match", () => {
+  it("changer l'ordre n'efface pas l'échec de la sauvegarde complète", () => {
+    let f = recordFailure(new Map(), fullMatchKeys("t1", "m1"), { seq: 1 });
+    f = recordSuccess(f, [saveKey.matchOrder("t1", "m1")], 2);
+    expect(f.has(saveKey.match("t1", "m1"))).toBe(true);
+    expect(f.has(saveKey.matchOrder("t1", "m1"))).toBe(false);
+  });
+  it("une sauvegarde complète réussie efface aussi l'échec d'un changement d'ordre", () => {
+    let f = recordFailure(new Map(), [saveKey.matchOrder("t1", "m1")], { seq: 1 });
+    f = recordSuccess(f, fullMatchKeys("t1", "m1"), 2);
+    expect(f.size).toBe(0);
   });
 });

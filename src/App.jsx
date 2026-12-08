@@ -23,7 +23,7 @@ import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
 import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
-import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
+import { saveKey, fullMatchKeys, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
@@ -3761,7 +3761,13 @@ export default function App() {
         if (team) persist(() => upsertTeamDb(t.id, team), context, [key]);
       } else if (kind === "match") {
         const match = t?.matches.find((x) => x.id === parts[1]);
-        if (match) persist(() => upsertMatchDb(t.id, match), context, [key]);
+        if (match) persist(() => upsertMatchDb(t.id, match), context, fullMatchKeys(t.id, match.id));
+      } else if (kind === "matchOrder" || kind === "matchApplied") {
+        // déjà couvert si la sauvegarde complète du même match est rejouée
+        if (failures.has(saveKey.match(parts[0], parts[1]))) return;
+        const match = t?.matches.find((x) => x.id === parts[1]);
+        if (match && kind === "matchOrder") persist(() => setMatchOrderDb(match.id, match.order), context, [key]);
+        if (match && kind === "matchApplied") persist(() => setMatchAppliedDb(match.id, Boolean(match.appliedToStats)), context, [key]);
       } else if (kind === "setting") {
         persist(() => saveGameSettingDb(parts[0], gs[parts[0]]), context, [key]);
       } else if (kind === "hidden") {
@@ -4127,7 +4133,7 @@ export default function App() {
       const matches = exists ? t.matches.map((m) => (m.id === match.id ? match : m)) : [...t.matches, match];
       return { ...t, matches: sortTournamentMatches(matches, t.date) };
     }));
-    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, [saveKey.match(tournamentId, match.id)]);
+    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, fullMatchKeys(tournamentId, match.id));
 
     // Nouveau match appliqué : on ajoute ses stats une seule fois.
     // Match déjà appliqué puis modifié : on retire l'ancienne version, puis on ajoute la nouvelle.
@@ -4182,7 +4188,7 @@ export default function App() {
     setTournaments((prev) => prev.map((t) => (
       t.id === tournamentId ? { ...t, matches: t.matches.map((m) => (m.id === matchId ? { ...m, appliedToStats: true } : m)) } : t
     )));
-    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.match(tournamentId, matchId)]);
+    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.matchApplied(tournamentId, matchId)]);
   };
 
   // flèches de la liste des matchs : un cran plus tôt (-1) ou plus tard (+1) dans la journée
@@ -4193,7 +4199,7 @@ export default function App() {
     const before = new Map(tournament.matches.map((m) => [m.id, m]));
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? { ...t, matches: next } : t)));
     next.filter((m) => before.get(m.id) !== m).forEach((m) => {
-      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.match(tournamentId, m.id)]);
+      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.matchOrder(tournamentId, m.id)]);
     });
   };
 

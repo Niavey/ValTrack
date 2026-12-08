@@ -12,6 +12,10 @@ export const saveKey = {
   tournament: (id) => `tournament:${id}`,
   team: (tournamentId, teamId) => `team:${tournamentId}:${teamId}`,
   match: (tournamentId, matchId) => `match:${tournamentId}:${matchId}`,
+  // écritures partielles d'un match : clés à part, pour qu'une réussite partielle n'efface
+  // jamais l'échec d'une sauvegarde complète. Une sauvegarde complète couvre aussi ces clés.
+  matchOrder: (tournamentId, matchId) => `matchOrder:${tournamentId}:${matchId}`,
+  matchApplied: (tournamentId, matchId) => `matchApplied:${tournamentId}:${matchId}`,
   setting: (key) => `setting:${key}`,
   hidden: (key) => `hidden:${key}`,
   logo: (key) => `logo:${key}`,
@@ -46,7 +50,12 @@ export function recordSuccess(failures, keys, seq) {
 
 // Ordre de réécriture : une organisation avant les équipes qui la référencent, un tournoi
 // avant ses équipes et ses matchs, les équipes avant les matchs.
-const KIND_ORDER = ["org", "player", "tournament", "team", "match", "setting", "hidden", "logo"];
+const KIND_ORDER = ["org", "player", "tournament", "team", "match", "matchOrder", "matchApplied", "setting", "hidden", "logo"];
+
+// Clés d'une sauvegarde complète d'un match
+export const fullMatchKeys = (tournamentId, matchId) => [
+  saveKey.match(tournamentId, matchId), saveKey.matchOrder(tournamentId, matchId), saveKey.matchApplied(tournamentId, matchId),
+];
 export function retryPlan(failures) {
   return [...failures.keys()].sort((a, b) => {
     const ka = KIND_ORDER.indexOf(parseSaveKey(a).kind);
