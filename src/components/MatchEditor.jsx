@@ -5,7 +5,7 @@ import { focusNextInput, useConfirm } from "./uiHelpers.js";
 import { uid, num, STAT_LABELS, MATCH_INPUT_FIELDS } from "../domain/stats.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps } from "../domain/valorant.js";
 import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } from "../domain/participation.js";
-import { getMatchIgl, effectiveMatchIgl } from "../domain/igl.js";
+import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
@@ -125,7 +125,7 @@ function RecapRow({ label: rowLabel, children, onEdit }) {
 
 // Saisie d'un match de tournoi, en 5 étapes : Match → Maps → Compos & agents → Stats → Récap.
 // On peut passer d'une étape à l'autre librement et enregistrer depuis n'importe laquelle.
-export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, onClose, onSave }) {
+export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, onClose, onSave }) {
   const confirm = useConfirm();
   const isEdit = !!existingMatch;
   const wasApplied = existingMatch?.appliedToStats || false;
@@ -133,6 +133,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const [step, setStep] = useState("match");
 
   const [label, setLabel] = useState(existingMatch?.label || "");
+  const [date, setDate] = useState(existingMatch?.date || "");
   const [teamAId, setTeamAId] = useState(existingMatch?.teamAId || tournament.teams[0]?.id || "");
   const [teamBId, setTeamBId] = useState(existingMatch?.teamBId || tournament.teams[1]?.id || "");
   const [winnerTeamId, setWinnerTeamId] = useState(existingMatch?.winnerTeamId || "");
@@ -177,7 +178,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   });
 
   const form = {
-    id: existingMatch?.id || "", label, teamA, teamB, winnerTeamId, startersA, startersB, mapScores,
+    id: existingMatch?.id || "", label, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, startersA, startersB, mapScores,
     bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied,
   };
   const derived = deriveMatchForm(form);
@@ -210,15 +211,26 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     const { lineupA: _a, lineupB: _b, ...rest } = r;
     return rest;
   }));
-  const setMapAgent = (idx, playerId, value) => setMapScores((list) => list.map((r, i) => (
-    i === idx ? { ...r, agents: { ...(r.agents || {}), [playerId]: value } } : r
-  )));
+  // Agents préremplis (copie de la map précédente ou agents habituels) : marqués « à vérifier »
+  // dans map._prefilled jusqu'à ce qu'ils soient modifiés ou validés. Jamais enregistré.
+  const withoutPrefilled = (r, ids) => {
+    if (!r._prefilled) return r;
+    const rest = Object.fromEntries(Object.entries(r._prefilled).filter(([pid]) => !ids.includes(pid)));
+    return { ...r, _prefilled: Object.keys(rest).length ? rest : undefined };
+  };
+  const setMapAgent = (idx, playerId, value, edited = true) => setMapScores((list) => list.map((r, i) => {
+    if (i !== idx) return r;
+    const next = { ...r, agents: { ...(r.agents || {}), [playerId]: value } };
+    return edited ? withoutPrefilled(next, [playerId]) : next;
+  }));
+  const validatePrefilled = (idx) => setMapScores((list) => list.map((r, i) => (i === idx ? withoutPrefilled(r, Object.keys(r._prefilled || {})) : r)));
   const fillMapAgents = (idx, pick) => setMapScores((list) => list.map((r, i) => {
     if (i !== idx) return r;
     const ids = [...resolvedMaps[idx].lineupA, ...resolvedMaps[idx].lineupB];
     const agents = { ...(r.agents || {}) };
-    ids.forEach((id) => { if (!agents[id]) { const a = pick(id); if (a) agents[id] = a; } });
-    return { ...r, agents };
+    const prefilled = { ...(r._prefilled || {}) };
+    ids.forEach((id) => { if (!agents[id]) { const a = pick(id); if (a) { agents[id] = a; prefilled[id] = true; } } });
+    return { ...r, agents, _prefilled: Object.keys(prefilled).length ? prefilled : undefined };
   }));
   const copyPreviousAgents = (idx) => fillMapAgents(idx, (id) => mapScores[idx - 1]?.agents?.[id] || "");
   const addMapRow = () => setMapScores((list) => [...list, { a: "", b: "" }]);
@@ -240,7 +252,11 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           if (!Object.values(prev).some(Boolean)) return;
           const ids = [...resolvedMaps[i].lineupA, ...resolvedMaps[i].lineupB];
           const agents = Object.fromEntries(ids.filter((pid) => prev[pid]).map((pid) => [pid, prev[pid]]));
-          if (Object.keys(agents).length) { r.agents = agents; changed = true; }
+          if (Object.keys(agents).length) {
+            r.agents = agents;
+            r._prefilled = Object.fromEntries(Object.keys(agents).map((pid) => [pid, true]));
+            changed = true;
+          }
         });
         return changed ? next : list;
       });
@@ -282,6 +298,12 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         <Field label="Étiquette *">
           <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => setLabel(e.target.value)} autoFocus={!isEdit} />
         </Field>
+        {matchOrderEnabled && (
+          <Field label="Date du match">
+            <input type="date" className="vt-input" style={{ width: "100%", color: date ? undefined : "var(--text-dim)" }} value={date} onChange={(e) => setDate(e.target.value)} />
+            {!date && <Note style={{ marginTop: 4 }}>{tournament.date ? `Vide = date du tournoi (${tournament.date})` : "Facultative"}</Note>}
+          </Field>
+        )}
         <Field label="Équipe A">{teamSelect("A", teamAId)}</Field>
         <Field label="Équipe B">{teamSelect("B", teamBId)}</Field>
       </div>
@@ -292,15 +314,19 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginTop: 12 }}>
             {[["A", teamA], ["B", teamB]].map(([side, team]) => (
               <Field key={side} label={`IGL de ${team.name}`}>
-                <select className="vt-select" style={{ width: "100%", color: igl[side] ? undefined : "var(--text-dim)" }} value={igl[side] || ""}
+                <select className="vt-select" style={{ width: "100%", color: igl[side] && igl[side] !== IGL_UNKNOWN ? undefined : "var(--text-dim)" }} value={igl[side] || ""}
                   onChange={(e) => setIgl((v) => ({ ...v, [side]: e.target.value || null }))}>
                   <option value="">{tournamentIgl(team) ? `IGL du tournoi : ${nameOf(tournamentIgl(team))}` : "— Non renseigné —"}</option>
                   {team.playerIds.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+                  <option value={IGL_UNKNOWN}>IGL inconnu pour ce match</option>
                 </select>
                 {tournamentIgl(team) && !igl[side] && effIgl.source[side] !== "tournament" && progress.maps.count > 0 && (
                   <Note color="var(--gold)">{nameOf(tournamentIgl(team))} n'a joué aucune map de ce match : choisis l'IGL de ce match.</Note>
                 )}
-                {tournamentIgl(team) && igl[side] && igl[side] !== tournamentIgl(team) && (
+                {igl[side] === IGL_UNKNOWN && (
+                  <Note>{tournamentIgl(team) ? `L'IGL du tournoi (${nameOf(tournamentIgl(team))}) ne compte pas pour ce match.` : "Ce match ne comptera pas dans les % d'IGL de cette équipe."}</Note>
+                )}
+                {tournamentIgl(team) && igl[side] && igl[side] !== IGL_UNKNOWN && igl[side] !== tournamentIgl(team) && (
                   <Note>Remplace l'IGL du tournoi ({nameOf(tournamentIgl(team))}) pour ce match seulement.</Note>
                 )}
               </Field>
@@ -403,6 +429,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           const hasOverride = Array.isArray(m.lineupA) || Array.isArray(m.lineupB);
           const ids = [...resolved.lineupA, ...resolved.lineupB];
           const filled = ids.filter((id) => canonicalAgent(m.agents?.[id])).length;
+          const toCheck = ids.filter((id) => m._prefilled?.[id] && m.agents?.[id]).length;
           return (
             <div key={i} className="vt-panel vt-cut-sm" style={{ padding: "12px 14px", opacity: played ? 1 : 0.6 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -411,6 +438,12 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
                 {played && <span style={{ fontSize: 11, color: filled === ids.length && ids.length ? "var(--green)" : "var(--text-dim)" }}>agents {filled}/{ids.length}</span>}
                 {changes && <span style={{ fontSize: 11, color: "var(--gold)" }}>↺ {changes}</span>}
                 {sizeWarning && <span style={{ fontSize: 11, color: "var(--red)" }}>{sizeWarning}</span>}
+                {toCheck > 0 && (
+                  <span style={{ fontSize: 11, color: "var(--gold)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    {toCheck} prérempli{toCheck > 1 ? "s" : ""} — à vérifier
+                    <button type="button" className="vt-link" style={{ fontSize: 11 }} onClick={() => validatePrefilled(i)} title="Les agents préremplis de cette map sont corrects">Valider</button>
+                  </span>
+                )}
                 <span style={{ flex: 1 }} />
                 {i > 0 && <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => copyPreviousAgents(i)}>Copier la map {i}</button>}
                 <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => fillMapAgents(i, (id) => usualAgents.get(id) || "")} title="Remplit les cases vides avec l'agent le plus joué de chaque joueur">Agents habituels</button>
@@ -424,15 +457,18 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
                       {lineup.map((id) => {
                         const value = m.agents?.[id] || "";
                         const role = agentRole(value);
+                        const isPrefilled = Boolean(m._prefilled?.[id] && value);
                         return (
                           <label key={id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, minWidth: 0 }}>
                             <span title={nameOf(id)} style={{ width: 84, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nameOf(id)}</span>
                             <input
                               className="vt-input" list="vt-agent-list" placeholder={usualAgents.get(id) || "Agent"} aria-label={`Agent de ${nameOf(id)} sur la map ${i + 1}`}
-                              style={{ flex: "1 1 0", width: 0, minWidth: 0, padding: "4px 8px", fontSize: 12 }}
+                              title={isPrefilled ? "Prérempli — à vérifier" : undefined}
+                              data-prefilled={isPrefilled || undefined}
+                              style={{ flex: "1 1 0", width: 0, minWidth: 0, padding: "4px 8px", fontSize: 12, ...(isPrefilled ? { borderStyle: "dashed", borderColor: "var(--gold)", color: "var(--gold)" } : {}) }}
                               value={value}
                               onChange={(e) => setMapAgent(i, id, e.target.value)}
-                              onBlur={(e) => setMapAgent(i, id, canonicalAgent(e.target.value))}
+                              onBlur={(e) => setMapAgent(i, id, canonicalAgent(e.target.value), false)}
                               onKeyDown={focusNextInput}
                             />
                             <span style={{ width: 26, height: 26, flexShrink: 0, display: "inline-flex" }}>
@@ -548,13 +584,14 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         <RecapRow label="Match" onEdit={() => goTo("match")}>
           <strong>{label.trim() || "Sans étiquette"}</strong> — {teamA?.name || "?"} <span className="vt-mono">{winsA}-{winsB}</span> {teamB?.name || "?"}
           {winnerTeamId && <span style={{ color: "var(--text-dim)" }}> · vainqueur : {winnerTeamId === teamA?.id ? teamA.name : teamB?.name}</span>}
+          {(date || tournament.date) && <span style={{ color: "var(--text-dim)" }}> · {date || `${tournament.date} (date du tournoi)`}</span>}
         </RecapRow>
         <RecapRow label="IGL" onEdit={() => goTo("match")}>
           {[["A", teamA], ["B", teamB]].map(([side, team], k) => (
             <span key={side}>
               {k > 0 && " · "}{team?.name} : {effIgl[side]
                 ? <>{nameOf(effIgl[side])}{effIgl.source[side] === "tournament" && <span style={{ color: "var(--text-dim)" }}> (IGL du tournoi)</span>}</>
-                : <span style={{ color: "var(--text-dim)" }}>non renseigné</span>}
+                : <span style={{ color: "var(--text-dim)" }}>{effIgl.source[side] === "unknown" ? "inconnu" : "non renseigné"}</span>}
             </span>
           ))}
         </RecapRow>
@@ -576,6 +613,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         </RecapRow>
         <RecapRow label="Compos & agents" onEdit={() => goTo("lineups")}>
           <span style={{ color: progress.lineups.done ? "var(--green)" : "var(--text)" }}>{progress.lineups.filled}/{progress.lineups.total} agents renseignés</span>
+          {progress.lineups.prefilled > 0 && <span style={{ color: "var(--gold)" }}> · {progress.lineups.prefilled} prérempli{progress.lineups.prefilled > 1 ? "s" : ""} à vérifier</span>}
         </RecapRow>
         <RecapRow label="Stats" onEdit={() => goTo("stats")}>
           <span style={{ color: progress.stats.done ? "var(--green)" : "var(--text)" }}>{progress.stats.filled}/{progress.stats.total} joueurs avec des stats</span>

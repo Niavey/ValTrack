@@ -98,6 +98,28 @@ export function chronologicalTournaments(tournaments) {
   });
 }
 
+// Ce qui s'est passé AVANT un match (ou avant la fin d'un tournoi si matchId est vide) :
+// renvoie isBefore(tournamentId, matchId?) pour limiter une suggestion aux données
+// antérieures. Sans matchId, un élément du tournoi lui-même (IGL d'équipe) ne compte pas.
+export function beforeFilter(tournaments, { tournamentId, matchId } = {}) {
+  if (!tournamentId) return () => true;
+  const order = chronologicalTournaments(tournaments);
+  const index = new Map(order.map((t, i) => [t.id, i]));
+  const ti = index.get(tournamentId);
+  if (ti === undefined) return () => true;
+  const target = order[ti];
+  const mi = matchId ? (target.matches || []).findIndex((m) => m.id === matchId) : -1;
+  const matchIndex = new Map((target.matches || []).map((m, i) => [m.id, i]));
+  return (tId, mId) => {
+    const i = index.get(tId);
+    if (i === undefined || i > ti) return false;
+    if (i < ti) return true;
+    if (!mId) return false;
+    if (mi === -1) return true; // nouveau match : tous ceux déjà saisis dans le tournoi
+    return (matchIndex.get(mId) ?? Infinity) < mi;
+  };
+}
+
 // Part des maps du tournoi jouées par chaque joueur avec une équipe donnée (0 à 1).
 // Sert à pondérer le bonus de victoire : un remplaçant qui n'a rien joué ne prend rien.
 export function tournamentParticipation(t, team) {
@@ -214,7 +236,7 @@ function computeEloStateUncached(tournaments, config) {
           const before = entry.elo;
           entry.elo = clamp(before + delta);
           entry.history.push({
-            type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", matchId: m.id, matchLabel: m.label,
+            type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label,
             teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
             delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
           });
@@ -224,7 +246,7 @@ function computeEloStateUncached(tournaments, config) {
         });
 
         teamEntry(sides[side]).history.push({
-          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
+          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
           result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
           strengthBefore: side === "A" ? strengthA : strengthB,
           opponentStrengthBefore: side === "A" ? strengthB : strengthA,

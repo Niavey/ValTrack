@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { collectIglStats, isIgl, iglShare, lastIglOfOrg, effectiveMatchIgl } from "./igl.js";
+import { collectIglStats, isIgl, iglShare, lastIglOfOrg, effectiveMatchIgl, IGL_UNKNOWN } from "./igl.js";
 import { orgKeyOf } from "./elo.js";
 
 const teams = [
@@ -63,5 +63,26 @@ describe("IGL de tournoi", () => {
     expect(stats.get("p2").overall).toEqual({ iglMaps: 2, maps: 4 });
     expect(stats.get("p1").overall).toEqual({ iglMaps: 2, maps: 4 });
     expect(lastIglOfOrg([t], orgKeyOf({ name: "DRX" }))).toBe("p1");
+  });
+});
+
+describe("IGL inconnu et suggestions antérieures", () => {
+  const withIgl = [{ ...teams[0], iglId: "p2" }, teams[1]];
+  it("« IGL inconnu » bloque l'IGL du tournoi et ne compte pas", () => {
+    const m = match("m1", IGL_UNKNOWN, "q1");
+    const eff = effectiveMatchIgl(m, withIgl[0], withIgl[1]);
+    expect(eff).toMatchObject({ A: null, B: "q1", source: { A: "unknown", B: "match" } });
+    const stats = collectIglStats([{ id: "t", date: "2026-01-01", teams: withIgl, matches: [m] }]);
+    expect(stats.get("p2")).toBeUndefined();
+  });
+  it("le dernier IGL suggéré ne vient que des matchs précédents", () => {
+    const early = tournament([match("m1", "p1", null)], "2026-01-01");
+    const late = tournament([match("m2", "p2", null), match("m3", "p2", null)], "2026-03-01");
+    const drx = orgKeyOf({ name: "DRX" });
+    expect(lastIglOfOrg([early, late], drx)).toBe("p2");
+    expect(lastIglOfOrg([early, late], drx, { tournamentId: early.id })).toBe("p1");
+    // modification du 1er match du tournoi tardif : seuls les matchs d'avant comptent
+    expect(lastIglOfOrg([early, late], drx, { tournamentId: late.id, matchId: "m2" })).toBe("p1");
+    expect(lastIglOfOrg([early, late], drx, { tournamentId: late.id, matchId: "m3" })).toBe("p2");
   });
 });

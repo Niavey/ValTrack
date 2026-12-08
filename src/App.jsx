@@ -9,7 +9,7 @@ import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import {
   loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb,
   upsertTournamentDb, upsertTeamDb, upsertMatchDb, setMatchAppliedDb,
-  setTeamLogoDb, setHiddenTeamDb, upsertOrganizationDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
+  setTeamLogoDb, setMatchOrderDb, setHiddenTeamDb, upsertOrganizationDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
 } from "./valtrackDb";
 import { computeMvpMjCounts, collectMatchRecords, collectMatchDurationRecords, validRecordEntries, pickBest, pickWorst } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments } from "./domain/elo.js";
@@ -18,15 +18,17 @@ import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
 import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
 import { collectIglStats, isIgl, iglShare, lastIglOfOrg, IGL_CONFIG } from "./domain/igl.js";
-import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
+import { usualAgents as usualAgentsOf, collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
+import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
+import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
-import { computeDataQuality, ISSUE_LABELS } from "./domain/dataQuality.js";
+import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
@@ -1715,7 +1717,7 @@ function TournamentsList({ tournaments, onOpen, teamLogos }) {
   );
 }
 
-function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated }) {
+function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated, onMoveMatch }) {
   const canEdit = useCanEdit();
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   return (
@@ -1811,7 +1813,10 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
             return (
               <div key={m.id} style={{ padding: "12px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                 <div>
-                  <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}><MatchLink id={m.id}>{m.label}</MatchLink></div>
+                  <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}>
+                    <MatchLink id={m.id}>{m.label}</MatchLink>
+                    {m.date && m.date !== tournament.date && <span className="vt-mono" style={{ marginLeft: 8, fontSize: 11 }}>{m.date}</span>}
+                  </div>
                   <div style={{ fontSize: 14 }}>
                     {teamA?.name || "?"} <span style={{ color: "var(--text-dim)" }}>vs</span> {teamB?.name || "?"}
                     {winner && <span style={{ marginLeft: 10, color: "var(--gold)", fontSize: 12 }}><Crown size={11} style={{ display: "inline", marginRight: 3 }} />{winner.name}</span>}
@@ -1845,6 +1850,15 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                  {canEdit && onMoveMatch && arr.length > 1 && (
+                    <span style={{ display: "inline-flex", gap: 2 }}>
+                      {/* liste affichée du plus récent au plus ancien : monter = plus tard */}
+                      <button className="vt-btn vt-cut-sm" style={{ padding: "5px 6px" }} title="Plus tard (monter)" aria-label={`Placer ${m.label} plus tard`}
+                        disabled={!canMoveMatch(tournament, m.id, 1)} onClick={() => onMoveMatch(m.id, 1)}><ArrowUp size={12} /></button>
+                      <button className="vt-btn vt-cut-sm" style={{ padding: "5px 6px" }} title="Plus tôt (descendre)" aria-label={`Placer ${m.label} plus tôt`}
+                        disabled={!canMoveMatch(tournament, m.id, -1)} onClick={() => onMoveMatch(m.id, -1)}><ArrowDown size={12} /></button>
+                    </span>
+                  )}
                   {canEdit && !m.appliedToStats && (
                     <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onApplyMatch(m.id)}>
                       Ajouter aux stats carrière
@@ -2406,17 +2420,38 @@ function MapNameLink({ name }) {
 function DataQualityView({ tournaments, onBack }) {
   const q = useMemo(() => computeDataQuality(tournaments), [tournaments]);
   const [openKind, setOpenKind] = useState(null);
-  const groups = Object.entries(ISSUE_LABELS)
+  const groupsOf = (labels) => Object.entries(labels)
     .map(([kind, label]) => ({ kind, label, items: q.issues.filter((i) => i.kind === kind) }))
     .filter((g) => g.items.length);
+  const coherence = groupsOf(COHERENCE_LABELS);
+  const groups = groupsOf(ISSUE_LABELS);
   const colorOf = (v) => (v === null ? "var(--text-dim)" : v >= 0.9 ? "var(--green)" : v >= 0.6 ? "var(--gold)" : "var(--red)");
+  const issueGroup = (g, color) => (
+    <div key={g.kind} className="vt-panel vt-cut-sm" style={{ marginBottom: 8 }}>
+      <button type="button" onClick={() => setOpenKind(openKind === g.kind ? null : g.kind)} aria-expanded={openKind === g.kind}
+        style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", background: "none", border: "none", color: "var(--text)", cursor: "pointer", fontSize: 14 }}>
+        <span>{g.label}</span>
+        <span className="vt-mono" style={{ fontWeight: 700, color }}>{g.items.length}{openKind === g.kind ? " ▴" : " ▾"}</span>
+      </button>
+      {openKind === g.kind && (
+        <div style={{ borderTop: "1px solid var(--line)", padding: "4px 14px 10px" }}>
+          {g.items.map((i) => (
+            <div key={i.kind + i.matchId} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", fontSize: 13, flexWrap: "wrap" }}>
+              <span><MatchLink id={i.matchId}>{i.teams} · {i.label}</MatchLink> <span style={{ color: "var(--text-dim)" }}>— {i.tournamentName}{i.date ? ` (${i.date})` : ""}</span></span>
+              <span style={{ color: "var(--text-dim)" }}>{i.detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   return (
     <div>
       <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Tournois</button>
       <h1 className="vt-display" style={{ fontSize: 28, fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>Qualité des données</h1>
       <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 18 }}>
-        {q.totals.matches} matchs · {q.totals.maps} maps jouées. Plus les matchs sont complets, plus l'Elo, les rôles, les agents,
-        l'IGL et les records sont fiables.
+        {q.totals.matches} matchs · {q.totals.maps} maps jouées · {q.totals.aligned} joueurs alignés. Plus les matchs sont complets
+        et cohérents, plus l'Elo, les rôles, les agents, l'IGL et les records sont fiables.
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10, marginBottom: 24 }}>
         {q.coverage.map((c) => (
@@ -2428,28 +2463,14 @@ function DataQualityView({ tournaments, onBack }) {
           </div>
         ))}
       </div>
+      <div className="vt-label" style={{ marginBottom: 8 }}>Incohérences</div>
+      {coherence.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14, marginBottom: 20 }}>Aucune incohérence détectée.</div>
+      ) : <div style={{ marginBottom: 20 }}>{coherence.map((g) => issueGroup(g, "var(--red)"))}</div>}
       <div className="vt-label" style={{ marginBottom: 8 }}>À compléter</div>
       {groups.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14 }}>Rien à compléter : toutes les données sont renseignées.</div>
-      ) : groups.map((g) => (
-        <div key={g.kind} className="vt-panel vt-cut-sm" style={{ marginBottom: 8 }}>
-          <button type="button" onClick={() => setOpenKind(openKind === g.kind ? null : g.kind)}
-            style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", background: "none", border: "none", color: "var(--text)", cursor: "pointer", fontSize: 14 }}>
-            <span>{g.label}</span>
-            <span className="vt-mono" style={{ fontWeight: 700, color: "var(--gold)" }}>{g.items.length}{openKind === g.kind ? " ▴" : " ▾"}</span>
-          </button>
-          {openKind === g.kind && (
-            <div style={{ borderTop: "1px solid var(--line)", padding: "4px 14px 10px" }}>
-              {g.items.map((i) => (
-                <div key={i.kind + i.matchId} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", fontSize: 13, flexWrap: "wrap" }}>
-                  <span><MatchLink id={i.matchId}>{i.teams} · {i.label}</MatchLink> <span style={{ color: "var(--text-dim)" }}>— {i.tournamentName}{i.date ? ` (${i.date})` : ""}</span></span>
-                  <span style={{ color: "var(--text-dim)" }}>{i.detail}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
+      ) : groups.map((g) => issueGroup(g, "var(--gold)"))}
     </div>
   );
 }
@@ -3628,6 +3649,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
 const LIST_VIEWS = new Set(["leaderboard", "tournaments", "records", "teams", "agents", "maps"]);
 
 // players whose object changed between two versions of the list — only those need saving
+const playerKeys = (list) => list.map((p) => saveKey.player(p.id));
 function changedPlayers(before, after) {
   const previous = new Map(before.map((p) => [p.id, p]));
   return after.filter((p) => previous.get(p.id) !== p);
@@ -3642,6 +3664,7 @@ export default function App() {
   const [organizations, setOrganizations] = useState([]);
   const [organizationsEnabled, setOrganizationsEnabled] = useState(false);
   const [teamIglEnabled, setTeamIglEnabled] = useState(false);
+  const [matchOrderEnabled, setMatchOrderEnabled] = useState(false);
   // agents / maps ajoutés depuis l'appli ; la version force le recalcul des stats qui en dépendent
   const [gameSettings, setGameSettings] = useState({ agents: [], maps: [] });
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
@@ -3663,37 +3686,91 @@ export default function App() {
 
   // All writes are optimistic: the UI updates immediately, then Supabase is updated in the
   // background. Writes run one after another (never in parallel) so an older save can't land
-  // after a newer one and overwrite it. A failure stays on screen until it is dismissed — a
-  // later successful save does not hide it, because the failed change is still missing.
+  // after a newer one and overwrite it. Each write names the elements it saves (saveKey) :
+  // a later successful save of the same element clears its failure, and a retry rewrites the
+  // current version of each failed element — never an outdated copy.
   const writeQueue = useRef(Promise.resolve());
   // état de sauvegarde affiché en haut de l'écran : en cours / enregistré / non enregistré
   const [pendingWrites, setPendingWrites] = useState(0);
   const [hasSaved, setHasSaved] = useState(false);
-  const failedWrites = useRef([]);
+  const failedWrites = useRef(new Map());
+  const writeSeq = useRef(0);
+  const saveErrorFromWrite = useRef(false);
   const [failedCount, setFailedCount] = useState(0);
-  const persist = (write, context = "sauvegarde") => {
+  // état courant, lu au moment d'une nouvelle tentative
+  const latest = useRef({});
+  useEffect(() => { latest.current = { players, tournaments, organizations, hiddenTeams, gameSettings }; });
+  const persist = (write, context = "sauvegarde", keys = []) => {
+    const seq = ++writeSeq.current;
     setPendingWrites((n) => n + 1);
     writeQueue.current = writeQueue.current
       .then(write)
-      .then(() => setHasSaved(true))
+      .then(() => {
+        setHasSaved(true);
+        const before = failedWrites.current;
+        failedWrites.current = recordSuccess(before, keys, seq);
+        if (failedWrites.current !== before) {
+          setFailedCount(failedWrites.current.size);
+          if (failedWrites.current.size === 0 && saveErrorFromWrite.current) { saveErrorFromWrite.current = false; setSaveError(""); }
+        }
+      })
       .catch((error) => {
-        failedWrites.current.push({ write, context });
-        setFailedCount(failedWrites.current.length);
+        // une écriture sans clé reste rejouable telle quelle
+        const failureKeys = keys.length ? keys : [`write:${seq}`];
+        failedWrites.current = recordFailure(failedWrites.current, failureKeys, { seq, context, write });
+        setFailedCount(failedWrites.current.size);
         console.error(`[ValTrack] Échec ${context}:`, error);
         const denied = error?.code === "42501" || /row-level security/i.test(error?.message || "");
+        saveErrorFromWrite.current = true;
         setSaveError(denied
           ? `Modification refusée (${context}) : connecte-toi pour modifier les données. Recharge la page pour retrouver l'état enregistré.`
           : `Échec de ${context} dans Supabase : ${error?.message || String(error)}. Recharge la page pour vérifier ce qui a été enregistré.`);
       })
       .finally(() => setPendingWrites((n) => Math.max(0, n - 1)));
   };
-  // relance les écritures qui ont échoué, dans le même ordre
+  // relance les écritures en échec avec la version actuelle de chaque élément
   const retryFailedWrites = () => {
-    const toRetry = failedWrites.current;
-    failedWrites.current = [];
+    const failures = failedWrites.current;
+    failedWrites.current = new Map();
     setFailedCount(0);
     setSaveError("");
-    toRetry.forEach(({ write, context }) => persist(write, context));
+    saveErrorFromWrite.current = false;
+    const { players: ps, tournaments: ts, organizations: os, hiddenTeams: hs, gameSettings: gs } = latest.current;
+    const playerUpserts = [];
+    retryPlan(failures).forEach((key) => {
+      const { kind, parts } = parseSaveKey(key);
+      const { write, context } = failures.get(key);
+      if (kind === "player") {
+        const p = ps.find((x) => x.id === parts[0]);
+        if (p) playerUpserts.push(p);
+        else persist(() => deletePlayerDb(parts[0]), "la suppression du joueur", [key]);
+        return;
+      }
+      if (playerUpserts.length) {
+        const batch = playerUpserts.splice(0);
+        persist(() => upsertPlayersDb(batch), "la sauvegarde des joueurs", batch.map((p) => saveKey.player(p.id)));
+      }
+      const t = ts.find((x) => x.id === parts[0]);
+      if (kind === "org") {
+        const org = os.find((o) => o.id === parts[0]);
+        if (org) persist(() => upsertOrganizationDb(org), context, [key]);
+      } else if (kind === "tournament") {
+        if (t) persist(() => upsertTournamentDb(t), context, [key]);
+      } else if (kind === "team") {
+        const team = t?.teams.find((x) => x.id === parts[1]);
+        if (team) persist(() => upsertTeamDb(t.id, team), context, [key]);
+      } else if (kind === "match") {
+        const match = t?.matches.find((x) => x.id === parts[1]);
+        if (match) persist(() => upsertMatchDb(t.id, match), context, [key]);
+      } else if (kind === "setting") {
+        persist(() => saveGameSettingDb(parts[0], gs[parts[0]]), context, [key]);
+      } else if (kind === "hidden") {
+        persist(() => setHiddenTeamDb(parts[0], hs.includes(parts[0])), context, [key]);
+      } else {
+        persist(write, context, kind === "write" ? [] : [key]);
+      }
+    });
+    if (playerUpserts.length) persist(() => upsertPlayersDb(playerUpserts), "la sauvegarde des joueurs", playerUpserts.map((p) => saveKey.player(p.id)));
   };
 
   // session Supabase : sans connexion, l'appli est en lecture seule (règles RLS de la base)
@@ -3750,6 +3827,7 @@ export default function App() {
         setOrganizations(data.organizations || []);
         setOrganizationsEnabled(Boolean(data.organizationsEnabled));
         setTeamIglEnabled(Boolean(data.teamIglEnabled));
+        setMatchOrderEnabled(Boolean(data.matchOrderEnabled));
         setSaveError("");
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
@@ -3842,7 +3920,8 @@ export default function App() {
           URL.revokeObjectURL(previewUrl);
         }
       }),
-      "la sauvegarde du logo"
+      "la sauvegarde du logo",
+      [saveKey.logo(key)]
     );
   };
 
@@ -3851,7 +3930,7 @@ export default function App() {
     setCustomGameData(next);
     setGameSettings(next);
     setGameDataVersion((v) => v + 1);
-    persist(() => saveGameSettingDb(key, value), key === "agents" ? "l'ajout d'agent" : "l'ajout de map");
+    persist(() => saveGameSettingDb(key, value), key === "agents" ? "l'ajout d'agent" : "l'ajout de map", [saveKey.setting(key)]);
   };
   const addCustomAgent = (name, role) => {
     if (agentRole(name)) { setSaveError(`${canonicalAgent(name)} existe déjà dans la liste des agents.`); return; }
@@ -3876,12 +3955,12 @@ export default function App() {
     const moved = changedPlayers(players, nextPlayers);
     if (!moved.length) return;
     setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(moved), "la mise à jour des profils (arrivées / départs)");
+    persist(() => upsertPlayersDb(moved), "la mise à jour des profils (arrivées / départs)", playerKeys(moved));
   };
 
   const saveOrganization = (org, changes = null, teamNames = null) => {
     setOrganizations((prev) => (prev.some((o) => o.id === org.id) ? prev.map((o) => (o.id === org.id ? org : o)) : [...prev, org]));
-    persist(() => upsertOrganizationDb(org), `la sauvegarde de l'organisation ${org.name}`);
+    persist(() => upsertOrganizationDb(org), `la sauvegarde de l'organisation ${org.name}`, [saveKey.org(org.id)]);
     if (changes && teamNames) {
       const names = new Set([...teamNames, normalizedTeamName(org.name)]);
       applyRosterChanges(changes, org.name, names, new Date().toISOString().slice(0, 10));
@@ -3892,7 +3971,7 @@ export default function App() {
     const key = teamName.trim().toLowerCase();
     const willBeHidden = !hiddenTeams.includes(key);
     setHiddenTeams((prev) => willBeHidden ? [...prev, key] : prev.filter((x) => x !== key));
-    persist(() => setHiddenTeamDb(key, willBeHidden), "la visibilité de l'équipe");
+    persist(() => setHiddenTeamDb(key, willBeHidden), "la visibilité de l'équipe", [saveKey.hidden(key)]);
   };
 
   const upsertPlayer = (p) => {
@@ -3903,7 +3982,7 @@ export default function App() {
       copy[idx] = p;
       return copy;
     });
-    persist(() => upsertPlayerDb(p), `la sauvegarde de ${p.name}`);
+    persist(() => upsertPlayerDb(p), `la sauvegarde de ${p.name}`, [saveKey.player(p.id)]);
     setModal(null);
   };
 
@@ -3914,20 +3993,20 @@ export default function App() {
     const raw = players.find((x) => x.id === p.id);
     const next = raw ? { ...p, stats: raw.stats } : p;
     setPlayers((prev) => prev.map((x) => (x.id === p.id ? next : x)));
-    persist(() => upsertPlayerDb(next), `la sauvegarde de ${p.name}`);
+    persist(() => upsertPlayerDb(next), `la sauvegarde de ${p.name}`, [saveKey.player(p.id)]);
   };
 
   // Must stay synchronous because TeamModal immediately needs the returned player's id.
   const quickCreatePlayer = (name) => {
     const p = { id: uid(), name, nationality: "", teamHistory: [], trophies: [], stats: emptyStats() };
     setPlayers((prev) => [...prev, p]);
-    persist(() => upsertPlayerDb(p), `la création de ${name}`);
+    persist(() => upsertPlayerDb(p), `la création de ${name}`, [saveKey.player(p.id)]);
     return p;
   };
 
   const deletePlayer = (playerId) => {
     setPlayers((prev) => prev.filter((p) => p.id !== playerId));
-    persist(() => deletePlayerDb(playerId), "la suppression du joueur");
+    persist(() => deletePlayerDb(playerId), "la suppression du joueur", [saveKey.player(playerId)]);
     setView({ name: "leaderboard" });
   };
 
@@ -3959,7 +4038,7 @@ export default function App() {
 
     const nextPlayers = Array.from(byName.values());
     setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "l'import des joueurs");
+    { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "l'import des joueurs", playerKeys(changed)); }
     setModal(null);
   };
 
@@ -3972,7 +4051,7 @@ export default function App() {
       copy[idx] = t;
       return copy;
     });
-    persist(() => upsertTournamentDb(t), `la sauvegarde du tournoi ${t.name}`);
+    persist(() => upsertTournamentDb(t), `la sauvegarde du tournoi ${t.name}`, [saveKey.tournament(t.id)]);
   };
 
   // le tournoi le plus récent (ou sans date) reflète les effectifs actuels
@@ -4020,7 +4099,7 @@ export default function App() {
       const moved = changedPlayers(players, nextPlayers);
       if (moved.length) {
         setPlayers(nextPlayers);
-        persist(() => upsertPlayersDb(moved), "le transfert des joueurs");
+        persist(() => upsertPlayersDb(moved), "le transfert des joueurs", playerKeys(moved));
       }
     }
     setTournaments((prev) => prev.map((t) => {
@@ -4029,22 +4108,26 @@ export default function App() {
       const teams = idx === -1 ? [...t.teams, team] : t.teams.map((x) => (x.id === team.id ? team : x));
       return { ...t, teams };
     }));
-    persist(() => upsertTeamDb(tournamentId, team), `la sauvegarde de l'équipe ${team.name}`);
+    persist(() => upsertTeamDb(tournamentId, team), `la sauvegarde de l'équipe ${team.name}`, [saveKey.team(tournamentId, team.id)]);
     setModal(null);
     setEditingTeam(null);
   };
 
-  const saveTournamentMatch = (tournamentId, match, wasApplied) => {
+  const saveTournamentMatch = (tournamentId, savedMatch, wasApplied) => {
     const tournamentBefore = tournaments.find((t) => t.id === tournamentId);
-    const previousMatch = tournamentBefore?.matches.find((m) => m.id === match.id) || null;
+    const previousMatch = tournamentBefore?.matches.find((m) => m.id === savedMatch.id) || null;
+    // un nouveau match se place après les autres (ordre réglable ensuite avec les flèches)
+    const match = !previousMatch && matchOrderEnabled && !Number.isFinite(savedMatch.order)
+      ? { ...savedMatch, order: nextMatchOrder(tournamentBefore?.matches) }
+      : savedMatch;
 
     setTournaments((prev) => prev.map((t) => {
       if (t.id !== tournamentId) return t;
       const exists = t.matches.some((m) => m.id === match.id);
       const matches = exists ? t.matches.map((m) => (m.id === match.id ? match : m)) : [...t.matches, match];
-      return { ...t, matches };
+      return { ...t, matches: sortTournamentMatches(matches, t.date) };
     }));
-    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`);
+    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, [saveKey.match(tournamentId, match.id)]);
 
     // Nouveau match appliqué : on ajoute ses stats une seule fois.
     // Match déjà appliqué puis modifié : on retire l'ancienne version, puis on ajoute la nouvelle.
@@ -4057,7 +4140,7 @@ export default function App() {
         return { ...p, prevStats: p.stats, stats: applyMatchToStats(p.stats, rowStats) };
       });
       setPlayers(nextPlayers);
-      persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la mise à jour des statistiques joueurs");
+      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des statistiques joueurs", playerKeys(changed)); }
     } else if (wasApplied && previousMatch) {
       const nextPlayers = players.map((p) => {
         const oldRow = previousMatch.stats?.[p.id];
@@ -4074,7 +4157,7 @@ export default function App() {
         return { ...p, stats: corrected };
       });
       setPlayers(nextPlayers);
-      persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la correction des statistiques joueurs après modification du match");
+      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la correction des statistiques joueurs après modification du match", playerKeys(changed)); }
     }
 
     setModal(null);
@@ -4094,12 +4177,24 @@ export default function App() {
       return { ...p, prevStats: p.stats, stats: applyMatchToStats(p.stats, rowStats) };
     });
     setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la mise à jour des statistiques joueurs");
+    { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des statistiques joueurs", playerKeys(changed)); }
 
     setTournaments((prev) => prev.map((t) => (
       t.id === tournamentId ? { ...t, matches: t.matches.map((m) => (m.id === matchId ? { ...m, appliedToStats: true } : m)) } : t
     )));
-    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement");
+    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.match(tournamentId, matchId)]);
+  };
+
+  // flèches de la liste des matchs : un cran plus tôt (-1) ou plus tard (+1) dans la journée
+  const moveTournamentMatch = (tournamentId, matchId, dir) => {
+    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const next = tournament && moveMatch(tournament, matchId, dir);
+    if (!next) return;
+    const before = new Map(tournament.matches.map((m) => [m.id, m]));
+    setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? { ...t, matches: next } : t)));
+    next.filter((m) => before.get(m.id) !== m).forEach((m) => {
+      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.match(tournamentId, m.id)]);
+    });
   };
 
   const finishTournament = (tournamentId, winnerTeamId) => {
@@ -4109,7 +4204,7 @@ export default function App() {
     const updatedTournament = { ...tournament, winnerTeamId, finished: true };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-    persist(() => upsertTournamentDb(updatedTournament), `la clôture du tournoi ${tournament.name}`);
+    persist(() => upsertTournamentDb(updatedTournament), `la clôture du tournoi ${tournament.name}`, [saveKey.tournament(tournamentId)]);
 
     if (winnerTeam) {
       const trophy = { id: uid(), type: tournament.type, detail: tournament.name, tournamentId };
@@ -4117,7 +4212,7 @@ export default function App() {
         winnerTeam.playerIds.includes(p.id) ? { ...p, trophies: [...(p.trophies || []), trophy] } : p
       ));
       setPlayers(nextPlayers);
-      persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "l'attribution des trophées");
+      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "l'attribution des trophées", playerKeys(changed)); }
     }
     setModal(null);
   };
@@ -4132,7 +4227,7 @@ export default function App() {
     const updatedTournament = { ...tournament, ...updates };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-    persist(() => upsertTournamentDb(updatedTournament), `la modification du tournoi ${tournament.name}`);
+    persist(() => upsertTournamentDb(updatedTournament), `la modification du tournoi ${tournament.name}`, [saveKey.tournament(tournamentId)]);
 
     if (tournament.finished) {
       let nextPlayers = players;
@@ -4154,7 +4249,7 @@ export default function App() {
 
       if (nextPlayers !== players) {
         setPlayers(nextPlayers);
-        persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la mise à jour des trophées");
+        { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des trophées", playerKeys(changed)); }
       }
     }
     setModal(null);
@@ -4169,7 +4264,7 @@ export default function App() {
     setTournaments((prev) => prev.map((t) => (
       t.id !== tournamentId ? t : { ...t, teams: t.teams.map((x) => (x.id === teamId ? updatedTeam : x)) }
     )));
-    persist(() => upsertTeamDb(tournamentId, updatedTeam), `la mise à jour de l'équipe ${team.name}`);
+    persist(() => upsertTeamDb(tournamentId, updatedTeam), `la mise à jour de l'équipe ${team.name}`, [saveKey.team(tournamentId, teamId)]);
   };
 
   // MVP/MJ are fully derived from every recorded match (applied or not) — never stored,
@@ -4202,15 +4297,6 @@ export default function App() {
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
-  const usualAgents = useMemo(() => {
-    const counts = new Map();
-    agentPlays.forEach((p) => {
-      if (!counts.has(p.playerId)) counts.set(p.playerId, new Map());
-      const c = counts.get(p.playerId);
-      c.set(p.agent, (c.get(p.agent) || 0) + 1);
-    });
-    return new Map([...counts].map(([id, c]) => [id, [...c].sort((a, b) => b[1] - a[1])[0][0]]));
-  }, [agentPlays]);
   const activeClubStatuses = useMemo(
     () => (activePlayerId ? clubStatusesForPlayer(activePlayerId, tournaments, players, { organizations, playerElo }) : []),
     [activePlayerId, tournaments, players, organizations, playerElo],
@@ -4420,6 +4506,7 @@ export default function App() {
             onFinish={() => setModal("finishTournament")}
             onEditInfo={() => setModal("editTournament")}
             onToggleEliminated={(teamId) => toggleTeamEliminated(activeTournament.id, teamId)}
+            onMoveMatch={matchOrderEnabled ? (matchId, dir) => moveTournamentMatch(activeTournament.id, matchId, dir) : undefined}
           />
         )}
       </div>
@@ -4448,7 +4535,8 @@ export default function App() {
           organizationsEnabled={organizationsEnabled}
           teamIglEnabled={teamIglEnabled}
           suggestIgl={(name, organizationId) => lastIglOfOrg(tournaments,
-            organizationId || organizations.find((o) => normalizedTeamName(o.name) === normalizedTeamName(name))?.id || "name:" + normalizedTeamName(name))}
+            organizationId || organizations.find((o) => normalizedTeamName(o.name) === normalizedTeamName(name))?.id || "name:" + normalizedTeamName(name),
+            { tournamentId: activeTournament.id })}
           suggestRoster={suggestRoster}
           isCurrentTournament={isCurrentTournament(activeTournament.id)}
           onCreatePlayer={quickCreatePlayer}
@@ -4461,12 +4549,13 @@ export default function App() {
           tournament={editTournament}
           players={players}
           existingMatch={editingMatch}
-          usualAgents={usualAgents}
+          usualAgents={usualAgentsOf(agentPlays, tournaments, { tournamentId: editTournament.id, matchId: editingMatch?.id })}
           teamLogos={teamLogos}
+          matchOrderEnabled={matchOrderEnabled}
           defaultIgl={(team) => {
             // l'IGL du tournoi s'applique déjà tout seul : rien à pré-remplir dans le match
             if (!team || team.iglId) return null;
-            const id = lastIglOfOrg(tournaments, orgKeyOf(team));
+            const id = lastIglOfOrg(tournaments, orgKeyOf(team), { tournamentId: editTournament.id, matchId: editingMatch?.id });
             return id && team.playerIds.includes(id) ? id : null;
           }}
           onClose={() => { setModal(null); setEditingMatch(null); }}

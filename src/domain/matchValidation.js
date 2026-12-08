@@ -47,7 +47,7 @@ export function validateMatch(match, { teamA = null, teamB = null } = {}) {
   // l'IGL doit avoir joué au moins une map du match
   [["A", "lineupA", nameA], ["B", "lineupB", nameB]].forEach(([side, key, name]) => {
     const igl = match.igl?.[side];
-    if (!igl || !played.length) return;
+    if (!igl || igl === "unknown" || !played.length) return;
     if (!played.some((m) => (m[key] || []).includes(igl))) errors.push(`L'IGL choisi pour ${name} n'a joué aucune map de ce match.`);
   });
 

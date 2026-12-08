@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeRole, collectAgentPlays, topAgents } from "./agents.js";
+import { computeRole, collectAgentPlays, topAgents, usualAgents } from "./agents.js";
 import { canonicalAgent, agentRole } from "./valorant.js";
 
 const plays = (...agents) => agents.map((agent) => ({ agent, role: agentRole(agent) }));
@@ -60,5 +60,22 @@ describe("collectAgentPlays / topAgents", () => {
     expect(top[0]).toMatchObject({ agent: "Jett", maps: 2, wins: 2 });
     expect(top[0].share).toBeCloseTo(2 / 3);
     expect(top[1]).toMatchObject({ agent: "Raze", maps: 1, winRate: 0 });
+  });
+});
+
+describe("agents habituels avant un match", () => {
+  it("ignore les matchs postérieurs", () => {
+    const plays = [
+      { playerId: "p", agent: "Jett", tournamentId: "t1", matchId: "m1" },
+      { playerId: "p", agent: "Raze", tournamentId: "t2", matchId: "m2" },
+      { playerId: "p", agent: "Raze", tournamentId: "t2", matchId: "m3" },
+    ];
+    const ts = [
+      { id: "t1", date: "2025-01-01", teams: [], matches: [{ id: "m1" }] },
+      { id: "t2", date: "2025-02-01", teams: [], matches: [{ id: "m2" }, { id: "m3" }] },
+    ];
+    expect(usualAgents(plays, ts).get("p")).toBe("Raze");
+    expect(usualAgents(plays, ts, { tournamentId: "t1" }).get("p")).toBe("Jett");
+    expect(usualAgents(plays, ts, { tournamentId: "t2", matchId: "m2" }).get("p")).toBe("Jett");
   });
 });

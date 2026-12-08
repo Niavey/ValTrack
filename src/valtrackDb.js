@@ -1,3 +1,4 @@
+import { sortTournamentMatches } from "./domain/matchOrder.js";
 import { supabase, isSupabaseConfigured } from "./supabaseClient";
 
 const PAGE_SIZE = 250;
@@ -217,6 +218,17 @@ async function detectTeamIgl() {
   if (error) console.info("[ValTrack] IGL de tournoi désactivé (script etape-igl-tournoi.sql non exécuté) :", error.message);
 }
 
+// Ordre réel des matchs : colonnes matches.match_date et matches.sort_order
+// (script etape-ordre-matchs.sql). Tant qu'elles n'existent pas, on ne les envoie jamais.
+let matchOrderEnabled = false;
+export const hasMatchOrder = () => matchOrderEnabled;
+
+async function detectMatchOrder() {
+  const { error } = await supabase.from("matches").select("match_date, sort_order").limit(1);
+  matchOrderEnabled = !error;
+  if (error) console.info("[ValTrack] Date et ordre des matchs désactivés (script etape-ordre-matchs.sql non exécuté) :", error.message);
+}
+
 const teamToRow = (tournamentId, team) => ({
   id: team.id,
   tournament_id: tournamentId,
@@ -288,6 +300,7 @@ const matchToRow = (tournamentId, match) => ({
   winner_team_id: match.winnerTeamId || null,
   map_scores: match.mapScores || [],
   applied_to_stats: Boolean(match.appliedToStats),
+  ...(matchOrderEnabled ? { match_date: match.date || null, sort_order: Number.isFinite(match.order) ? match.order : null } : {}),
   updated_at: new Date().toISOString(),
 });
 
@@ -312,6 +325,7 @@ export async function loadValtrackData() {
   const hiddenRows = await fetchAll("hidden_teams");
   const organizations = await loadOrganizations();
   await detectTeamIgl();
+  await detectMatchOrder();
   const gameSettings = await loadGameSettings();
 
   // Les logos ne sont plus chargés ici : ils sont récupérés en arrière-plan
@@ -362,6 +376,8 @@ export async function loadValtrackData() {
       mapScores: row.map_scores || [],
       stats: statsByMatch.get(row.id) || {},
       appliedToStats: Boolean(row.applied_to_stats),
+      date: row.match_date || "",
+      order: Number.isFinite(row.sort_order) ? row.sort_order : null,
     });
   }
 
@@ -372,14 +388,14 @@ export async function loadValtrackData() {
     date: r.tournament_date || "",
     format: r.format || { groups: false, doubleElim: false },
     teams: teamsByTournament.get(r.id) || [],
-    matches: matchesByTournament.get(r.id) || [],
+    matches: sortTournamentMatches(matchesByTournament.get(r.id) || [], r.tournament_date || ""),
     winnerTeamId: r.winner_team_id || null,
     finished: Boolean(r.finished),
   }));
 
   const hiddenTeams = hiddenRows.map((r) => r.team_key);
 
-  return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, organizationsEnabled, teamIglEnabled, gameSettings, gameSettingsEnabled };
+  return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, organizationsEnabled, teamIglEnabled, matchOrderEnabled, gameSettings, gameSettingsEnabled };
 }
 
 export async function loadTeamLogosDb(onLogo, onBatch) {
@@ -485,6 +501,16 @@ export async function setMatchAppliedDb(matchId, applied) {
   const { error } = await supabase
     .from("matches")
     .update({ applied_to_stats: Boolean(applied), updated_at: new Date().toISOString() })
+    .eq("id", matchId);
+  throwIfError(error);
+}
+
+export async function setMatchOrderDb(matchId, order) {
+  ensureConfigured();
+  if (!matchOrderEnabled) throw new Error("Ordre des matchs non activé : exécute d'abord supabase/etape-ordre-matchs.sql dans Supabase.");
+  const { error } = await supabase
+    .from("matches")
+    .update({ sort_order: order, updated_at: new Date().toISOString() })
     .eq("id", matchId);
   throwIfError(error);
 }

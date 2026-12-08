@@ -1,5 +1,5 @@
 import { computeParticipation, playedMaps } from "./participation.js";
-import { chronologicalTournaments, orgKeyOf } from "./elo.js";
+import { chronologicalTournaments, orgKeyOf, beforeFilter } from "./elo.js";
 
 // IGL (in-game leader)
 // ------------------------------------------------------------------
@@ -15,6 +15,10 @@ export const IGL_CONFIG = {
   minMaps: 5,   // …et sur au moins 5 maps
 };
 
+// Valeur enregistrée quand l'IGL d'une équipe est inconnu pour un match : l'IGL du tournoi
+// ne s'applique alors pas et le match ne compte pas dans les % d'IGL.
+export const IGL_UNKNOWN = "unknown";
+
 export function getMatchIgl(match) {
   const igl = match?.mapScores?.[0]?.igl || {};
   return { A: igl.A || null, B: igl.B || null };
@@ -23,14 +27,17 @@ export function getMatchIgl(match) {
 // IGL réellement retenu pour un match : celui coché dans le match, sinon l'IGL du tournoi de
 // l'équipe, à condition qu'il fasse partie de l'effectif et, si les compos sont connues, qu'il
 // ait joué au moins une map du match.
-//   → { A, B, source: { A: "match" | "tournament" | null, B: … } }
+// « IGL inconnu » coché dans le match : aucun IGL retenu, source "unknown".
+//   → { A, B, source: { A: "match" | "tournament" | "unknown" | null, B: … } }
 export function effectiveMatchIgl(match, teamA, teamB) {
   const own = getMatchIgl(match);
-  const out = { A: own.A, B: own.B, source: { A: own.A ? "match" : null, B: own.B ? "match" : null } };
+  const known = (v) => (v && v !== IGL_UNKNOWN ? v : null);
+  const src = (v) => (v === IGL_UNKNOWN ? "unknown" : v ? "match" : null);
+  const out = { A: known(own.A), B: known(own.B), source: { A: src(own.A), B: src(own.B) } };
   const played = playedMaps(match?.mapScores || []);
   [["A", teamA], ["B", teamB]].forEach(([side, team]) => {
     const id = team?.iglId;
-    if (out[side] || !id || !team.playerIds?.includes(id)) return;
+    if (out.source[side] || !id || !team.playerIds?.includes(id)) return;
     const withLineup = played.filter((m) => Array.isArray(m[`lineup${side}`]));
     if (withLineup.length && !withLineup.some((m) => m[`lineup${side}`].includes(id))) return;
     out[side] = id;
@@ -94,12 +101,15 @@ export function isIgl(count, config = IGL_CONFIG) {
 }
 
 // Dernier IGL connu pour une organisation (coché dans un match ou IGL d'un tournoi) :
-// sert à pré-remplir un nouveau match ou une nouvelle équipe de tournoi
-export function lastIglOfOrg(tournaments, orgKey) {
+// sert à pré-remplir un nouveau match ou une nouvelle équipe de tournoi.
+// before = { tournamentId, matchId } : seules les données antérieures comptent.
+export function lastIglOfOrg(tournaments, orgKey, before = {}) {
   let last = null;
+  const isBefore = beforeFilter(tournaments, before);
   chronologicalTournaments(tournaments).forEach((t) => {
-    t.teams.forEach((team) => { if (team.iglId && orgKeyOf(team) === orgKey) last = team.iglId; });
+    t.teams.forEach((team) => { if (team.iglId && orgKeyOf(team) === orgKey && isBefore(t.id)) last = team.iglId; });
     (t.matches || []).forEach((m) => {
+      if (!isBefore(t.id, m.id)) return;
       const teamA = t.teams.find((x) => x.id === m.teamAId);
       const teamB = t.teams.find((x) => x.id === m.teamBId);
       const igl = effectiveMatchIgl(m, teamA, teamB);
