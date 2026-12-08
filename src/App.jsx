@@ -22,6 +22,7 @@ import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgent
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
+import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
@@ -3628,6 +3629,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
 const LIST_VIEWS = new Set(["leaderboard", "tournaments", "records", "teams", "agents", "maps"]);
 
 // players whose object changed between two versions of the list — only those need saving
+const playerKeys = (list) => list.map((p) => saveKey.player(p.id));
 function changedPlayers(before, after) {
   const previous = new Map(before.map((p) => [p.id, p]));
   return after.filter((p) => previous.get(p.id) !== p);
@@ -3663,37 +3665,91 @@ export default function App() {
 
   // All writes are optimistic: the UI updates immediately, then Supabase is updated in the
   // background. Writes run one after another (never in parallel) so an older save can't land
-  // after a newer one and overwrite it. A failure stays on screen until it is dismissed — a
-  // later successful save does not hide it, because the failed change is still missing.
+  // after a newer one and overwrite it. Each write names the elements it saves (saveKey) :
+  // a later successful save of the same element clears its failure, and a retry rewrites the
+  // current version of each failed element — never an outdated copy.
   const writeQueue = useRef(Promise.resolve());
   // état de sauvegarde affiché en haut de l'écran : en cours / enregistré / non enregistré
   const [pendingWrites, setPendingWrites] = useState(0);
   const [hasSaved, setHasSaved] = useState(false);
-  const failedWrites = useRef([]);
+  const failedWrites = useRef(new Map());
+  const writeSeq = useRef(0);
+  const saveErrorFromWrite = useRef(false);
   const [failedCount, setFailedCount] = useState(0);
-  const persist = (write, context = "sauvegarde") => {
+  // état courant, lu au moment d'une nouvelle tentative
+  const latest = useRef({});
+  useEffect(() => { latest.current = { players, tournaments, organizations, hiddenTeams, gameSettings }; });
+  const persist = (write, context = "sauvegarde", keys = []) => {
+    const seq = ++writeSeq.current;
     setPendingWrites((n) => n + 1);
     writeQueue.current = writeQueue.current
       .then(write)
-      .then(() => setHasSaved(true))
+      .then(() => {
+        setHasSaved(true);
+        const before = failedWrites.current;
+        failedWrites.current = recordSuccess(before, keys, seq);
+        if (failedWrites.current !== before) {
+          setFailedCount(failedWrites.current.size);
+          if (failedWrites.current.size === 0 && saveErrorFromWrite.current) { saveErrorFromWrite.current = false; setSaveError(""); }
+        }
+      })
       .catch((error) => {
-        failedWrites.current.push({ write, context });
-        setFailedCount(failedWrites.current.length);
+        // une écriture sans clé reste rejouable telle quelle
+        const failureKeys = keys.length ? keys : [`write:${seq}`];
+        failedWrites.current = recordFailure(failedWrites.current, failureKeys, { seq, context, write });
+        setFailedCount(failedWrites.current.size);
         console.error(`[ValTrack] Échec ${context}:`, error);
         const denied = error?.code === "42501" || /row-level security/i.test(error?.message || "");
+        saveErrorFromWrite.current = true;
         setSaveError(denied
           ? `Modification refusée (${context}) : connecte-toi pour modifier les données. Recharge la page pour retrouver l'état enregistré.`
           : `Échec de ${context} dans Supabase : ${error?.message || String(error)}. Recharge la page pour vérifier ce qui a été enregistré.`);
       })
       .finally(() => setPendingWrites((n) => Math.max(0, n - 1)));
   };
-  // relance les écritures qui ont échoué, dans le même ordre
+  // relance les écritures en échec avec la version actuelle de chaque élément
   const retryFailedWrites = () => {
-    const toRetry = failedWrites.current;
-    failedWrites.current = [];
+    const failures = failedWrites.current;
+    failedWrites.current = new Map();
     setFailedCount(0);
     setSaveError("");
-    toRetry.forEach(({ write, context }) => persist(write, context));
+    saveErrorFromWrite.current = false;
+    const { players: ps, tournaments: ts, organizations: os, hiddenTeams: hs, gameSettings: gs } = latest.current;
+    const playerUpserts = [];
+    retryPlan(failures).forEach((key) => {
+      const { kind, parts } = parseSaveKey(key);
+      const { write, context } = failures.get(key);
+      if (kind === "player") {
+        const p = ps.find((x) => x.id === parts[0]);
+        if (p) playerUpserts.push(p);
+        else persist(() => deletePlayerDb(parts[0]), "la suppression du joueur", [key]);
+        return;
+      }
+      if (playerUpserts.length) {
+        const batch = playerUpserts.splice(0);
+        persist(() => upsertPlayersDb(batch), "la sauvegarde des joueurs", batch.map((p) => saveKey.player(p.id)));
+      }
+      const t = ts.find((x) => x.id === parts[0]);
+      if (kind === "org") {
+        const org = os.find((o) => o.id === parts[0]);
+        if (org) persist(() => upsertOrganizationDb(org), context, [key]);
+      } else if (kind === "tournament") {
+        if (t) persist(() => upsertTournamentDb(t), context, [key]);
+      } else if (kind === "team") {
+        const team = t?.teams.find((x) => x.id === parts[1]);
+        if (team) persist(() => upsertTeamDb(t.id, team), context, [key]);
+      } else if (kind === "match") {
+        const match = t?.matches.find((x) => x.id === parts[1]);
+        if (match) persist(() => upsertMatchDb(t.id, match), context, [key]);
+      } else if (kind === "setting") {
+        persist(() => saveGameSettingDb(parts[0], gs[parts[0]]), context, [key]);
+      } else if (kind === "hidden") {
+        persist(() => setHiddenTeamDb(parts[0], hs.includes(parts[0])), context, [key]);
+      } else {
+        persist(write, context, kind === "write" ? [] : [key]);
+      }
+    });
+    if (playerUpserts.length) persist(() => upsertPlayersDb(playerUpserts), "la sauvegarde des joueurs", playerUpserts.map((p) => saveKey.player(p.id)));
   };
 
   // session Supabase : sans connexion, l'appli est en lecture seule (règles RLS de la base)
@@ -3842,7 +3898,8 @@ export default function App() {
           URL.revokeObjectURL(previewUrl);
         }
       }),
-      "la sauvegarde du logo"
+      "la sauvegarde du logo",
+      [saveKey.logo(key)]
     );
   };
 
@@ -3851,7 +3908,7 @@ export default function App() {
     setCustomGameData(next);
     setGameSettings(next);
     setGameDataVersion((v) => v + 1);
-    persist(() => saveGameSettingDb(key, value), key === "agents" ? "l'ajout d'agent" : "l'ajout de map");
+    persist(() => saveGameSettingDb(key, value), key === "agents" ? "l'ajout d'agent" : "l'ajout de map", [saveKey.setting(key)]);
   };
   const addCustomAgent = (name, role) => {
     if (agentRole(name)) { setSaveError(`${canonicalAgent(name)} existe déjà dans la liste des agents.`); return; }
@@ -3876,12 +3933,12 @@ export default function App() {
     const moved = changedPlayers(players, nextPlayers);
     if (!moved.length) return;
     setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(moved), "la mise à jour des profils (arrivées / départs)");
+    persist(() => upsertPlayersDb(moved), "la mise à jour des profils (arrivées / départs)", playerKeys(moved));
   };
 
   const saveOrganization = (org, changes = null, teamNames = null) => {
     setOrganizations((prev) => (prev.some((o) => o.id === org.id) ? prev.map((o) => (o.id === org.id ? org : o)) : [...prev, org]));
-    persist(() => upsertOrganizationDb(org), `la sauvegarde de l'organisation ${org.name}`);
+    persist(() => upsertOrganizationDb(org), `la sauvegarde de l'organisation ${org.name}`, [saveKey.org(org.id)]);
     if (changes && teamNames) {
       const names = new Set([...teamNames, normalizedTeamName(org.name)]);
       applyRosterChanges(changes, org.name, names, new Date().toISOString().slice(0, 10));
@@ -3892,7 +3949,7 @@ export default function App() {
     const key = teamName.trim().toLowerCase();
     const willBeHidden = !hiddenTeams.includes(key);
     setHiddenTeams((prev) => willBeHidden ? [...prev, key] : prev.filter((x) => x !== key));
-    persist(() => setHiddenTeamDb(key, willBeHidden), "la visibilité de l'équipe");
+    persist(() => setHiddenTeamDb(key, willBeHidden), "la visibilité de l'équipe", [saveKey.hidden(key)]);
   };
 
   const upsertPlayer = (p) => {
@@ -3903,7 +3960,7 @@ export default function App() {
       copy[idx] = p;
       return copy;
     });
-    persist(() => upsertPlayerDb(p), `la sauvegarde de ${p.name}`);
+    persist(() => upsertPlayerDb(p), `la sauvegarde de ${p.name}`, [saveKey.player(p.id)]);
     setModal(null);
   };
 
@@ -3914,20 +3971,20 @@ export default function App() {
     const raw = players.find((x) => x.id === p.id);
     const next = raw ? { ...p, stats: raw.stats } : p;
     setPlayers((prev) => prev.map((x) => (x.id === p.id ? next : x)));
-    persist(() => upsertPlayerDb(next), `la sauvegarde de ${p.name}`);
+    persist(() => upsertPlayerDb(next), `la sauvegarde de ${p.name}`, [saveKey.player(p.id)]);
   };
 
   // Must stay synchronous because TeamModal immediately needs the returned player's id.
   const quickCreatePlayer = (name) => {
     const p = { id: uid(), name, nationality: "", teamHistory: [], trophies: [], stats: emptyStats() };
     setPlayers((prev) => [...prev, p]);
-    persist(() => upsertPlayerDb(p), `la création de ${name}`);
+    persist(() => upsertPlayerDb(p), `la création de ${name}`, [saveKey.player(p.id)]);
     return p;
   };
 
   const deletePlayer = (playerId) => {
     setPlayers((prev) => prev.filter((p) => p.id !== playerId));
-    persist(() => deletePlayerDb(playerId), "la suppression du joueur");
+    persist(() => deletePlayerDb(playerId), "la suppression du joueur", [saveKey.player(playerId)]);
     setView({ name: "leaderboard" });
   };
 
@@ -3959,7 +4016,7 @@ export default function App() {
 
     const nextPlayers = Array.from(byName.values());
     setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "l'import des joueurs");
+    { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "l'import des joueurs", playerKeys(changed)); }
     setModal(null);
   };
 
@@ -3972,7 +4029,7 @@ export default function App() {
       copy[idx] = t;
       return copy;
     });
-    persist(() => upsertTournamentDb(t), `la sauvegarde du tournoi ${t.name}`);
+    persist(() => upsertTournamentDb(t), `la sauvegarde du tournoi ${t.name}`, [saveKey.tournament(t.id)]);
   };
 
   // le tournoi le plus récent (ou sans date) reflète les effectifs actuels
@@ -4020,7 +4077,7 @@ export default function App() {
       const moved = changedPlayers(players, nextPlayers);
       if (moved.length) {
         setPlayers(nextPlayers);
-        persist(() => upsertPlayersDb(moved), "le transfert des joueurs");
+        persist(() => upsertPlayersDb(moved), "le transfert des joueurs", playerKeys(moved));
       }
     }
     setTournaments((prev) => prev.map((t) => {
@@ -4029,7 +4086,7 @@ export default function App() {
       const teams = idx === -1 ? [...t.teams, team] : t.teams.map((x) => (x.id === team.id ? team : x));
       return { ...t, teams };
     }));
-    persist(() => upsertTeamDb(tournamentId, team), `la sauvegarde de l'équipe ${team.name}`);
+    persist(() => upsertTeamDb(tournamentId, team), `la sauvegarde de l'équipe ${team.name}`, [saveKey.team(tournamentId, team.id)]);
     setModal(null);
     setEditingTeam(null);
   };
@@ -4044,7 +4101,7 @@ export default function App() {
       const matches = exists ? t.matches.map((m) => (m.id === match.id ? match : m)) : [...t.matches, match];
       return { ...t, matches };
     }));
-    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`);
+    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, [saveKey.match(tournamentId, match.id)]);
 
     // Nouveau match appliqué : on ajoute ses stats une seule fois.
     // Match déjà appliqué puis modifié : on retire l'ancienne version, puis on ajoute la nouvelle.
@@ -4057,7 +4114,7 @@ export default function App() {
         return { ...p, prevStats: p.stats, stats: applyMatchToStats(p.stats, rowStats) };
       });
       setPlayers(nextPlayers);
-      persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la mise à jour des statistiques joueurs");
+      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des statistiques joueurs", playerKeys(changed)); }
     } else if (wasApplied && previousMatch) {
       const nextPlayers = players.map((p) => {
         const oldRow = previousMatch.stats?.[p.id];
@@ -4074,7 +4131,7 @@ export default function App() {
         return { ...p, stats: corrected };
       });
       setPlayers(nextPlayers);
-      persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la correction des statistiques joueurs après modification du match");
+      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la correction des statistiques joueurs après modification du match", playerKeys(changed)); }
     }
 
     setModal(null);
@@ -4094,12 +4151,12 @@ export default function App() {
       return { ...p, prevStats: p.stats, stats: applyMatchToStats(p.stats, rowStats) };
     });
     setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la mise à jour des statistiques joueurs");
+    { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des statistiques joueurs", playerKeys(changed)); }
 
     setTournaments((prev) => prev.map((t) => (
       t.id === tournamentId ? { ...t, matches: t.matches.map((m) => (m.id === matchId ? { ...m, appliedToStats: true } : m)) } : t
     )));
-    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement");
+    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.match(tournamentId, matchId)]);
   };
 
   const finishTournament = (tournamentId, winnerTeamId) => {
@@ -4109,7 +4166,7 @@ export default function App() {
     const updatedTournament = { ...tournament, winnerTeamId, finished: true };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-    persist(() => upsertTournamentDb(updatedTournament), `la clôture du tournoi ${tournament.name}`);
+    persist(() => upsertTournamentDb(updatedTournament), `la clôture du tournoi ${tournament.name}`, [saveKey.tournament(tournamentId)]);
 
     if (winnerTeam) {
       const trophy = { id: uid(), type: tournament.type, detail: tournament.name, tournamentId };
@@ -4117,7 +4174,7 @@ export default function App() {
         winnerTeam.playerIds.includes(p.id) ? { ...p, trophies: [...(p.trophies || []), trophy] } : p
       ));
       setPlayers(nextPlayers);
-      persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "l'attribution des trophées");
+      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "l'attribution des trophées", playerKeys(changed)); }
     }
     setModal(null);
   };
@@ -4132,7 +4189,7 @@ export default function App() {
     const updatedTournament = { ...tournament, ...updates };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-    persist(() => upsertTournamentDb(updatedTournament), `la modification du tournoi ${tournament.name}`);
+    persist(() => upsertTournamentDb(updatedTournament), `la modification du tournoi ${tournament.name}`, [saveKey.tournament(tournamentId)]);
 
     if (tournament.finished) {
       let nextPlayers = players;
@@ -4154,7 +4211,7 @@ export default function App() {
 
       if (nextPlayers !== players) {
         setPlayers(nextPlayers);
-        persist(() => upsertPlayersDb(changedPlayers(players, nextPlayers)), "la mise à jour des trophées");
+        { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des trophées", playerKeys(changed)); }
       }
     }
     setModal(null);
@@ -4169,7 +4226,7 @@ export default function App() {
     setTournaments((prev) => prev.map((t) => (
       t.id !== tournamentId ? t : { ...t, teams: t.teams.map((x) => (x.id === teamId ? updatedTeam : x)) }
     )));
-    persist(() => upsertTeamDb(tournamentId, updatedTeam), `la mise à jour de l'équipe ${team.name}`);
+    persist(() => upsertTeamDb(tournamentId, updatedTeam), `la mise à jour de l'équipe ${team.name}`, [saveKey.team(tournamentId, teamId)]);
   };
 
   // MVP/MJ are fully derived from every recorded match (applied or not) — never stored,
