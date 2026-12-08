@@ -1,7 +1,7 @@
 // Adresses des pages (dans le « # » de l'URL, pour fonctionner sur n'importe quel hébergement) :
 //   #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
-//   #/match/<id> · #/donnees (qualité des données) · #/classement-historique
+//   #/match/<id> · #/donnees[/<tournoi>] (qualité des données) · #/classement-historique
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
 // mettre une page en favori.
 
@@ -15,6 +15,7 @@ const DETAILS = {
 };
 
 export function viewToHash(view) {
+  if (view?.name === "quality" && view.id) return `#/${LISTS.quality}/${encodeURIComponent(view.id)}`;
   if (LISTS[view?.name]) return `#/${LISTS[view.name]}`;
   const detail = DETAILS[view?.name];
   if (detail) return `#/${detail[0]}/${encodeURIComponent(view[detail[1]] ?? "")}`;
@@ -27,6 +28,12 @@ export function hashToView(hash) {
   const [segment, rawValue] = parts;
   const list = Object.entries(LISTS).find(([, s]) => s === segment);
   if (list && parts.length === 1) return { name: list[0] };
+  // #/donnees/<id> : qualité des données d'un seul tournoi
+  if (list && list[0] === "quality" && rawValue) {
+    let id = rawValue;
+    try { id = decodeURIComponent(rawValue); } catch { /* prise telle quelle */ }
+    return { name: "quality", id };
+  }
   const detail = Object.entries(DETAILS).find(([, [s]]) => s === segment);
   if (detail && rawValue) {
     let value = rawValue;

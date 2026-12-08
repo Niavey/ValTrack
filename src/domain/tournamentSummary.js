@@ -1,0 +1,88 @@
+import { num, emptyStats, applyMatchToStats } from "./stats.js";
+import { computeParticipation, isPlayedMap } from "./participation.js";
+import { computeEloState, matchWinnerTeamId, orgKeyOf } from "./elo.js";
+import { computeRole } from "./agents.js";
+import { computeBestFive } from "./bestFive.js";
+
+// Résumé d'un tournoi : stats des joueurs sur le tournoi, bilan des équipes, MVP du tournoi
+// et équipe-type. Tout est calculé à partir des matchs : rien n'est enregistré.
+
+export const TOURNAMENT_AWARDS_CONFIG = {
+  minShare: 0.5, // il faut avoir joué au moins la moitié des matchs de son équipe
+};
+
+const filled = (v) => v !== "" && v !== undefined && v !== null;
+const hasAnyValue = (row) => Object.values(row || {}).some(filled);
+
+// Une ligne par joueur aligné : équipe, matchs, maps, rounds, victoires et stats cumulées
+export function computeTournamentPlayers(t) {
+  const rows = new Map();
+  const teamMatches = new Map();
+  (t.matches || []).forEach((m) => {
+    const teamA = t.teams.find((x) => x.id === m.teamAId);
+    const teamB = t.teams.find((x) => x.id === m.teamBId);
+    const winnerId = matchWinnerTeamId(m);
+    [teamA, teamB].forEach((team) => team && teamMatches.set(team.id, (teamMatches.get(team.id) || 0) + 1));
+    computeParticipation(m, teamA, teamB).forEach((p, id) => {
+      if (!p.side) return;
+      const team = p.side === "A" ? teamA : teamB;
+      if (!rows.has(id)) rows.set(id, { id, teamId: team?.id || null, teamName: team?.name || "", matches: 0, maps: 0, rounds: 0, wins: 0, stats: emptyStats(), statMatches: 0 });
+      const r = rows.get(id);
+      r.matches += 1;
+      r.maps += p.maps;
+      r.rounds += p.rounds;
+      if (winnerId && winnerId === team?.id) r.wins += 1;
+      const row = m.stats?.[id];
+      if (hasAnyValue(row)) { r.stats = applyMatchToStats(r.stats, row); r.statMatches += 1; }
+    });
+  });
+  return [...rows.values()].map((r) => ({ ...r, teamMatches: teamMatches.get(r.teamId) || 0 }));
+}
+
+const eligible = (r, config) => r.matches >= Math.ceil(config.minShare * r.teamMatches) && filled(r.stats.rating);
+const byRating = (a, b) => num(b.stats.rating) - num(a.stats.rating) || num(b.stats.acs) - num(a.stats.acs) || b.matches - a.matches;
+
+// MVP du tournoi : le meilleur Rating de l'équipe qui a gagné le tournoi
+// (parmi ceux qui ont joué au moins la moitié de ses matchs). null tant qu'il n'y a pas de vainqueur.
+export function tournamentMvp(t, players = computeTournamentPlayers(t), config = TOURNAMENT_AWARDS_CONFIG) {
+  if (!t.winnerTeamId) return null;
+  const candidates = players.filter((r) => r.teamId === t.winnerTeamId && eligible(r, config)).sort(byRating);
+  return candidates[0] || null;
+}
+
+// Équipe-type du tournoi : un Smoker, un Duelliste, un Initiateur, une Sentinelle et un Flex,
+// les meilleurs Ratings du tournoi à chaque poste (au moins la moitié des matchs de son équipe).
+// Poste = rôle joué pendant le tournoi ; s'il n'y a pas assez de maps renseignées dans le
+// tournoi, rôle de la carrière jusqu'à la fin de ce tournoi.
+export function tournamentAllStar(t, plays, players = computeTournamentPlayers(t), config = TOURNAMENT_AWARDS_CONFIG) {
+  const end = (t.matches || []).reduce((d, m) => ((m.date || t.date || "") > d ? m.date || t.date || "" : d), t.date || "");
+  const members = players.filter((r) => eligible(r, config)).map((r) => {
+    let role = computeRole(plays.filter((p) => p.playerId === r.id && p.tournamentId === t.id));
+    if (!role.role) role = computeRole(plays.filter((p) => p.playerId === r.id && (!end || !p.date || p.date <= end)));
+    return { ...r, stats: { ...r.stats, match: r.matches }, role: role.role, roleShares: role.shares };
+  });
+  return computeBestFive(null, members, [], { minMatches: 1, candidatesPerRole: 6 });
+}
+
+// Bilan des équipes : matchs, maps, rounds, Elo gagné ou perdu pendant le tournoi
+export function computeTournamentTeams(t, tournaments) {
+  const elo = computeEloState(tournaments);
+  return t.teams.map((team) => {
+    const r = { id: team.id, name: team.name, orgKey: orgKeyOf(team), matches: 0, wins: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0, eliminated: Boolean(team.eliminated), winner: t.winnerTeamId === team.id };
+    (t.matches || []).forEach((m) => {
+      const side = m.teamAId === team.id ? "A" : m.teamBId === team.id ? "B" : null;
+      if (!side) return;
+      r.matches += 1;
+      if (matchWinnerTeamId(m) === team.id) r.wins += 1;
+      (m.mapScores || []).filter(isPlayedMap).forEach((map) => {
+        const own = num(side === "A" ? map.a : map.b), opp = num(side === "A" ? map.b : map.a);
+        if (own > opp) r.mapsWon += 1; else r.mapsLost += 1;
+        r.roundsFor += own;
+        r.roundsAgainst += opp;
+      });
+    });
+    const history = elo.teams.get(r.orgKey)?.history || [];
+    r.eloChange = history.filter((h) => h.tournamentId === t.id && h.type === "match").reduce((s, h) => s + num(h.delta), 0);
+    return { ...r, losses: r.matches - r.wins, roundDiff: r.roundsFor - r.roundsAgainst };
+  }).sort((a, b) => Number(b.winner) - Number(a.winner) || b.wins - a.wins || (b.mapsWon - b.mapsLost) - (a.mapsWon - a.mapsLost) || b.roundDiff - a.roundDiff);
+}
