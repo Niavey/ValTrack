@@ -3373,8 +3373,9 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
     eloSeries: teamEloSeries(history || []),
     byType: teamRecordByType(history || []),
     mapPool: computeTeamMapPool(teamKey, tournaments),
-    teamAgents: computeTeamAgents(teamKey, tournaments),
-  }), [history, teamKey, tournaments]);
+    // seulement l'onglet Performances en a besoin : calculé à sa première ouverture (puis en cache)
+    teamAgents: tab === "performance" ? computeTeamAgents(teamKey, tournaments) : null,
+  }), [history, teamKey, tournaments, tab]);
 
   if (!data) {
     return (
@@ -3667,6 +3668,8 @@ export default function App() {
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
   const [gameDataVersion, setGameDataVersion] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  // l'historique (tournois, matchs) arrive après l'essentiel : en attendant, lecture seule
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!supabase);
@@ -3793,7 +3796,22 @@ export default function App() {
           throw new Error("Supabase n'est pas configuré. Ajoute VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans .env.");
         }
 
-        let data = await loadValtrackData();
+        // 1er affichage dès que les joueurs et les réglages sont là
+        const applyEssential = (essential) => {
+          if (cancelled) return;
+          setPlayers((essential.players || []).map(migratePlayer));
+          setHiddenTeams(essential.hiddenTeams || []);
+          setCustomGameData(essential.gameSettings || {});
+          setGameSettings(essential.gameSettings || { agents: [], maps: [] });
+          setGameSettingsEnabled(Boolean(essential.gameSettingsEnabled));
+          setGameDataVersion((v) => v + 1);
+          setOrganizations(essential.organizations || []);
+          setOrganizationsEnabled(Boolean(essential.organizationsEnabled));
+          setTeamIglEnabled(Boolean(essential.teamIglEnabled));
+          setMatchOrderEnabled(Boolean(essential.matchOrderEnabled));
+          setLoaded(true);
+        };
+        let data = await loadValtrackData({ onEssential: applyEssential });
 
         // Migration automatique depuis l'ancien window.storage, uniquement si la base Supabase
         // est encore vide et que l'ancien stockage existe dans l'environnement actuel.
@@ -3848,7 +3866,7 @@ export default function App() {
         console.error("[ValTrack] Chargement Supabase impossible:", error);
         if (!cancelled) setSaveError(`Chargement impossible : ${error?.message || String(error)}`);
       } finally {
-        if (!cancelled) setLoaded(true);
+        if (!cancelled) { setLoaded(true); setHistoryLoaded(true); }
       }
     })();
 
@@ -4279,11 +4297,12 @@ export default function App() {
     ...p,
     stats: {
       ...p.stats,
-      mvp: mvpMjCounts[p.id]?.mvp || 0,
-      mj: mvpMjCounts[p.id]?.mj || 0,
-      elo: playerElo.get(p.id)?.elo ?? ELO_START,
+      // historique pas encore chargé : « — » plutôt qu'un faux Elo de départ
+      mvp: historyLoaded ? mvpMjCounts[p.id]?.mvp || 0 : "",
+      mj: historyLoaded ? mvpMjCounts[p.id]?.mj || 0 : "",
+      elo: historyLoaded ? playerElo.get(p.id)?.elo ?? ELO_START : "",
     },
-  })), [players, mvpMjCounts, playerElo]);
+  })), [players, mvpMjCounts, playerElo, historyLoaded]);
 
   const filteredLeaderboardPlayers = useMemo(
     () => buildFilteredLeaderboardPlayers(displayPlayers, tournaments, dataFilters),
@@ -4296,7 +4315,9 @@ export default function App() {
   const rawActivePlayer = view.name === "player" ? players.find((p) => p.id === view.id) : null;
   const activePlayerId = view.name === "player" ? view.id : null;
   // sans Supabase configuré, rien ne s'enregistre de toute façon : on ne bloque pas l'interface
-  const canEdit = !supabase || Boolean(session);
+  // pendant le chargement de l'historique, rien n'est modifiable (les calculs seraient incomplets)
+  const historyPending = loaded && !historyLoaded;
+  const canEdit = (!supabase || Boolean(session)) && !historyPending;
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
@@ -4345,7 +4366,7 @@ export default function App() {
           </div>
         </header>
 
-        {authReady && !canEdit && (
+        {authReady && !canEdit && !historyPending && (
           <div className="vt-cut-sm" style={{ background: "var(--panel)", border: "1px solid var(--line)", color: "var(--text-dim)", padding: "10px 14px", fontSize: 13, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
             <span>Mode lecture seule — connecte-toi pour modifier les données.</span>
             <button className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11 }} onClick={() => setModal("login")}>Connexion</button>
@@ -4381,6 +4402,14 @@ export default function App() {
           })}
         </nav>
 
+        {/* le classement s'affiche dès l'arrivée des joueurs ; les autres pages ont besoin de l'historique */}
+        {historyPending && (
+          <div className="vt-panel vt-cut-sm" role="status" style={{ padding: "10px 14px", marginBottom: 14, display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--text-dim)" }}>
+            <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />
+            Chargement de l'historique (tournois, matchs, Elo)… {view.name === "leaderboard" ? "Elo, MVP et MJ s'afficheront dans un instant." : "Cette page s'affichera dans un instant."}
+          </div>
+        )}
+        {(!historyPending || view.name === "leaderboard") && (<>
         {view.name === "records" && <RecordsView tournaments={tournaments} players={players} organizations={organizations} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
         {view.name === "agents" && (
@@ -4512,6 +4541,7 @@ export default function App() {
             onMoveMatch={matchOrderEnabled ? (matchId, dir) => moveTournamentMatch(activeTournament.id, matchId, dir) : undefined}
           />
         )}
+        </>)}
       </div>
 
       {modal === "addPlayer" && <PlayerFormModal onClose={() => setModal(null)} onSave={upsertPlayer} />}

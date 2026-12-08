@@ -25,10 +25,23 @@ function teamMatches(key, tournaments) {
   return out;
 }
 
+// Cache par état des données (comme l'Elo) : rouvrir une page ou un onglet ne recalcule rien
+function cached(fn) {
+  const cache = new WeakMap();
+  return (key, tournaments) => {
+    const list = tournaments || [];
+    if (!cache.has(list)) cache.set(list, new Map());
+    const byKey = cache.get(list);
+    if (!byKey.has(key)) byKey.set(key, fn(key, list));
+    return byKey.get(key);
+  };
+}
+
 // ---------- map pool d'une équipe ----------
 // Par map : jouées, victoires, rounds pour/contre, picks de l'équipe, picks adverses,
 // deciders, bans de l'équipe, et fois où l'adversaire l'a bannie.
-export function computeTeamMapPool(key, tournaments) {
+export const computeTeamMapPool = cached(computeTeamMapPoolUncached);
+function computeTeamMapPoolUncached(key, tournaments) {
   const rows = new Map();
   const row = (name) => {
     if (!rows.has(name)) rows.set(name, { map: name, played: 0, wins: 0, roundsFor: 0, roundsAgainst: 0, picks: 0, opponentPicks: 0, deciders: 0, bans: 0, opponentBans: 0 });
@@ -76,7 +89,8 @@ export function computeTeamMapPool(key, tournaments) {
 
 // ---------- agents et compos d'une équipe ----------
 // Seules les maps où des agents ont été saisis comptent (comme pour les pick rates globaux).
-export function computeTeamAgents(key, tournaments) {
+export const computeTeamAgents = cached(computeTeamAgentsUncached);
+function computeTeamAgentsUncached(key, tournaments) {
   const agentCounts = new Map();
   const comps = new Map();
   let maps = 0;
