@@ -16,7 +16,9 @@ export function computeBestFive(teamKey, members, plays, config = BEST_FIVE_CONF
   const eligible = members
     .filter((m) => Number(m.stats?.match) >= config.minMatches && m.stats?.rating !== "" && m.stats?.rating !== undefined)
     .map((m) => {
-      const role = computeRole(plays.filter((p) => p.playerId === m.id && p.orgKey === teamKey));
+      // rôle déjà connu (ex. équipe-type d'un tournoi), sinon calculé sur les maps avec l'équipe
+      const role = m.role !== undefined ? { role: m.role, shares: m.roleShares || {} }
+        : computeRole(plays.filter((p) => p.playerId === m.id && p.orgKey === teamKey));
       return { ...m, rating: Number(m.stats.rating), role: role.role, roleShares: role.shares };
     })
     .sort((a, b) => b.rating - a.rating);
