@@ -31,7 +31,7 @@ import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { filterOptions, FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { hasStatValue, uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 // Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
 // (securite-rls.sql). Sans connexion, tous les boutons de modification sont masqués.
@@ -2241,6 +2241,9 @@ function TeamsLeaderboard({ tournaments, players = [], organizations = [], teamL
 }
 
 // ---------- page Match ----------
+// stat d'un match : « — » si elle n'a pas été saisie (jamais un faux 0)
+const sv = (v, format = (x) => x) => (hasStatValue(v) ? format(num(v)) : "—");
+
 function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, onOpenPlayer, onOpenTeam }) {
   const canEdit = useCanEdit();
   const data = useMemo(() => buildMatchPage(matchId, tournaments), [matchId, tournaments]);
@@ -2301,12 +2304,12 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
                   </td>
                   <td style={{ padding: "6px 10px" }}><div style={{ display: "flex", gap: 3 }}>{r.agents.map((a) => <AgentFace key={a} agent={a} teamLogos={teamLogos} size={26} />)}</div></td>
                   <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{r.maps}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700 }}>{st.rating !== undefined && st.rating !== "" ? num(st.rating).toFixed(2) : "—"}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{st.acs !== undefined && st.acs !== "" ? Math.round(num(st.acs)) : "—"}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>{num(st.kill)} / {num(st.death)} / {num(st.assist)}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{st.kast !== undefined && st.kast !== "" ? `${Math.round(normPct(st.kast))}%` : "—"}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{num(st.fk)} / {num(st.fd)}</td>
-                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{num(st.clutch)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700 }}>{sv(st.rating, (v) => v.toFixed(2))}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{sv(st.acs, Math.round)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>{sv(st.kill)} / {sv(st.death)} / {sv(st.assist)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{hasStatValue(st.kast) ? `${Math.round(normPct(st.kast))}%` : "—"}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{sv(st.fk)} / {sv(st.fd)}</td>
+                  <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{sv(st.clutch)}</td>
                   <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
                     {r.elo ? (
                       <span title={r.elo.participation < 1 ? `participation ×${r.elo.participation.toFixed(2)}` : undefined}>
