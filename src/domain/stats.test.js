@@ -151,3 +151,12 @@ describe("transferPlayer / isFreeAgent", () => {
     expect(isFreeAgent({ teamHistory: [] })).toBe(false);
   });
 });
+
+describe("pays", () => {
+  it("Pays de Galles : code WL, drapeau gb-wls", async () => {
+    const { countryLabel, flagClass } = await import("./stats.js");
+    expect(countryLabel("WL")).toBe("Pays de Galles");
+    expect(flagClass("WL")).toBe("gb-wls");
+    expect(flagClass("fr")).toBe("fr");
+  });
+});
