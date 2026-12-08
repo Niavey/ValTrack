@@ -15,7 +15,7 @@ import {
 import { makeBatch, isEmptyBatch, batchKeys, retryBatch } from "./domain/saveBatch.js";
 import { computeMvpMjCounts, collectMatchRecords, collectMatchDurationRecords, validRecordEntries, pickBest, pickWorst } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments } from "./domain/elo.js";
-import { buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
+import { teamMemberStatsInPeriod, buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
 import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
 import { computeMapOverview, computeMapDetail } from "./domain/maps.js";
@@ -31,6 +31,8 @@ import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
 import DataTable from "./components/DataTable.jsx";
+import PeriodBar from "./components/PeriodBar.jsx";
+import { ALL_PERIOD, periodMatchIds, periodOptions, restrictTournaments, historyInPeriod, rosterSinceDate } from "./domain/period.js";
 import { signColor } from "./domain/tableSort.js";
 import { playerMatchHistory, teamMatchHistory, filterMatchHistory, matchHistoryOptions } from "./domain/matchHistory.js";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
@@ -1221,6 +1223,7 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
   const canEdit = useCanEdit();
   const confirm = useConfirm();
   const [tab, setTab] = useState("profile");
+  const period = usePeriod(tournaments, { playerId: player.id, allowLast: true });
   const [compareOpen, setCompareOpen] = useState(false);
   const history = [...(player.teamHistory || [])].reverse();
   const logo = getLogo(teamLogos, currentTeam(player));
@@ -1305,10 +1308,11 @@ function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agen
         </button>
       </div>
 
+      {(tab === "matches" || tab === "performance") && period.bar("L'Elo reste celui calculé sur tout l'historique.")}
       {tab === "matches" ? (
-        <PlayerMatchesTab playerId={player.id} tournaments={tournaments} teamLogos={teamLogos} />
+        <PlayerMatchesTab playerId={player.id} tournaments={tournaments} teamLogos={teamLogos} matchIds={period.ids} />
       ) : tab === "performance" ? (
-        <PlayerPerformance player={player} tournaments={tournaments} eloHistory={eloHistory} onOpenTeam={onOpenTeam} />
+        <PlayerPerformance player={player} tournaments={tournaments} eloHistory={eloHistory} matchIds={period.ids} onOpenTeam={onOpenTeam} />
       ) : tab === "records" ? (
         <PlayerRecordsSection player={player} tournaments={tournaments} players={players} />
       ) : (
@@ -2144,12 +2148,26 @@ function TournamentRecordsTab({ tournament, players }) {
 }
 
 // ---------- historique des matchs (profil joueur et page équipe) ----------
-function PlayerMatchesTab({ playerId, tournaments, teamLogos }) {
-  const rows = useMemo(() => playerMatchHistory(playerId, tournaments), [playerId, tournaments]);
+// Période d'analyse d'une page (chaque page garde la sienne). ids = null : tout l'historique.
+// scope : { teamKey?, playerId?, allowLast?, allowRoster?, rosterSince? }
+function usePeriod(tournaments, scope = {}) {
+  const [period, setPeriod] = useState(ALL_PERIOD);
+  const { teamKey = null, playerId = null, allowLast = false, allowRoster = false, rosterSince = "" } = scope;
+  const options = useMemo(() => periodOptions(tournaments, { teamKey, playerId, allowLast, allowRoster }), [tournaments, teamKey, playerId, allowLast, allowRoster]);
+  // une période qui n'existe plus (tournoi supprimé…) revient à tout l'historique
+  const value = options.some((o) => o.value === period) ? period : ALL_PERIOD;
+  const ids = useMemo(() => periodMatchIds(tournaments, value, { teamKey, playerId, rosterSince }), [tournaments, value, teamKey, playerId, rosterSince]);
+  const scoped = useMemo(() => restrictTournaments(tournaments, ids), [tournaments, ids]);
+  const bar = (note) => <PeriodBar value={value} onChange={setPeriod} options={options} count={ids ? ids.size : 0} note={note} />;
+  return { period: value, ids, scoped, bar };
+}
+
+function PlayerMatchesTab({ playerId, tournaments, teamLogos, matchIds = null }) {
+  const rows = useMemo(() => playerMatchHistory(playerId, tournaments).filter((r) => !matchIds || matchIds.has(r.matchId)), [playerId, tournaments, matchIds]);
   return <MatchHistoryTab rows={rows} mode="player" teamLogos={teamLogos} />;
 }
-function TeamMatchesTab({ teamKey, tournaments, teamLogos }) {
-  const rows = useMemo(() => teamMatchHistory(teamKey, tournaments), [teamKey, tournaments]);
+function TeamMatchesTab({ teamKey, tournaments, teamLogos, matchIds = null }) {
+  const rows = useMemo(() => teamMatchHistory(teamKey, tournaments).filter((r) => !matchIds || matchIds.has(r.matchId)), [teamKey, tournaments, matchIds]);
   return <MatchHistoryTab rows={rows} mode="team" teamLogos={teamLogos} />;
 }
 function MatchHistoryTab({ rows, mode, teamLogos }) {
@@ -2983,7 +3001,8 @@ const fixed = (v, d = 2) => (v === null || v === undefined ? "—" : v.toFixed(d
 function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, gameDataVersion, settingsEnabled, onAddAgent, onRemoveAgent }) {
   const canEdit = useCanEdit();
   const confirm = useConfirm();
-  const overview = useMemo(() => computeAgentOverview(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { scoped, bar } = usePeriod(tournaments);
+  const overview = useMemo(() => computeAgentOverview(scoped), [scoped, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const byName = new Map(overview.agents.map((a) => [a.agent, a]));
   // tous les agents connus apparaissent (même jamais joués) pour pouvoir leur ajouter une image
   const allAgents = getAgents();
@@ -2997,6 +3016,7 @@ function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, g
   return (
     <div>
       {canEdit && <AddGameItemForm kind="agent" enabled={settingsEnabled} onAdd={onAddAgent} />}
+      {bar()}
       <InfoTip label="Comment sont calculées ces stats ?" style={{ marginBottom: 16 }}>
         Basé sur les {overview.totalMaps} map{overview.totalMaps > 1 ? "s" : ""} où les agents ont été saisis. Pick rate = part des
         maps où au moins une des deux équipes a pris l'agent. Rating = Rating du match, attribué aux maps jouées
@@ -3144,7 +3164,8 @@ function AddGameItemForm({ kind, enabled, onAdd }) {
 function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onRemoveMap, onOpenMap }) {
   const canEdit = useCanEdit();
   const confirm = useConfirm();
-  const overview = useMemo(() => computeMapOverview(tournaments, getMaps()), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const period = usePeriod(tournaments);
+  const overview = useMemo(() => computeMapOverview(period.scoped, getMaps()), [period.scoped, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const bar = (v, color) => (
     <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
       <div style={{ width: 70, height: 5, background: "var(--panel-raised)" }}><div style={{ height: "100%", width: `${Math.round(v * 100)}%`, background: color }} /></div>
@@ -3154,6 +3175,7 @@ function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddMap, onR
   return (
     <div>
       {canEdit && <AddGameItemForm kind="map" enabled={settingsEnabled} onAdd={(name) => onAddMap(name)} />}
+      {period.bar()}
       <InfoTip label="Comment sont calculés ces % ?" style={{ marginBottom: 16 }}>
         Jouée = part des {overview.playedTotal} maps jouées (avec un nom). Pick, ban et decider = part des {overview.vetoMatches} match{overview.vetoMatches > 1 ? "s" : ""} où
         le veto a été saisi (choix « Pick » de chaque map et « Bans » dans la fenêtre d'un match).
@@ -3553,11 +3575,13 @@ function SplitsTable({ rows, firstLabel, onOpen, showPeriod }) {
 }
 
 // Onglet « Performances » du profil joueur : courbes Elo et Rating, forme, splits
-function PlayerPerformance({ player, tournaments, eloHistory, onOpenTeam }) {
-  const splits = useMemo(() => computePlayerSplits(player.id, tournaments), [player.id, tournaments]);
-  const ratingSeries = useMemo(() => playerRatingSeries(player.id, tournaments), [player.id, tournaments]);
-  const eloSeries = useMemo(() => playerEloSeries(eloHistory), [eloHistory]);
-  const form = useMemo(() => recentForm(eloHistory, 10), [eloHistory]);
+function PlayerPerformance({ player, tournaments, eloHistory, matchIds = null, onOpenTeam }) {
+  // période : stats sur ses matchs ; l'Elo reste celui de tout l'historique, seule la courbe est réduite
+  const splits = useMemo(() => computePlayerSplits(player.id, tournaments, { matchIds }), [player.id, tournaments, matchIds]);
+  const ratingSeries = useMemo(() => playerRatingSeries(player.id, tournaments).filter((p) => !matchIds || matchIds.has(p.matchId)), [player.id, tournaments, matchIds]);
+  const history = useMemo(() => historyInPeriod(eloHistory, matchIds), [eloHistory, matchIds]);
+  const eloSeries = useMemo(() => playerEloSeries(history), [history]);
+  const form = useMemo(() => recentForm(history, 10), [history]);
   return (
     <div>
       <div className="vt-label" style={{ marginBottom: 8 }}>Forme récente</div>
@@ -3819,14 +3843,29 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
   const [editingRoster, setEditingRoster] = useState(false);
   const [tab, setTab] = useState("overview");
   const history = data?.entry.history;
+  // période des onglets Joueurs, Performances et Matchs (Aperçu, Histoire et Meilleurs 5 : tout l'historique)
+  const rosterSince = useMemo(() => rosterSinceDate(data?.active || []), [data]);
+  const period = usePeriod(tournaments, { teamKey, allowLast: true, allowRoster: true, rosterSince });
+  const { ids, scoped } = period;
   const insights = useMemo(() => ({
     form: recentForm(history || [], 10),
     eloSeries: teamEloSeries(history || []),
-    byType: teamRecordByType(history || []),
     mapPool: computeTeamMapPool(teamKey, tournaments),
-    // seulement l'onglet Performances en a besoin : calculé à sa première ouverture (puis en cache)
-    teamAgents: tab === "performance" ? computeTeamAgents(teamKey, tournaments) : null,
-  }), [history, teamKey, tournaments, tab]);
+  }), [history, teamKey, tournaments]);
+  const periodInsights = useMemo(() => tab !== "performance" ? null : ({
+    byType: teamRecordByType(historyInPeriod(history || [], ids)),
+    mapPool: ids ? computeTeamMapPool(teamKey, scoped) : insights.mapPool,
+    // seulement l'onglet Performances en a besoin : calculé à son ouverture
+    teamAgents: computeTeamAgents(teamKey, scoped),
+  }), [tab, history, ids, teamKey, scoped, insights.mapPool]);
+  // onglet Joueurs sur une période : stats de la période, anciens joueurs sans match de la période masqués
+  const periodMembers = useMemo(() => {
+    if (!data || !ids || tab !== "players") return null;
+    const stats = teamMemberStatsInPeriod(teamKey, tournaments, ids);
+    const none = { ...emptyStats(), mvp: 0, mj: 0, played: 0 };
+    const withStats = (r) => ({ ...r, stats: stats.get(r.id) || none });
+    return { active: data.active.map(withStats), former: data.former.filter((r) => stats.get(r.id)?.played).map(withStats) };
+  }, [data, ids, tab, teamKey, tournaments]);
 
   if (!data) {
     return (
@@ -3837,8 +3876,9 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
     );
   }
 
-  const { entry, rank, wins, losses, bestGain, worstLoss, recent, active, former, palmares, legends, historic } = data;
-  const { form, eloSeries, byType, mapPool, teamAgents } = insights;
+  const { entry, rank, wins, losses, bestGain, worstLoss, recent, palmares, legends, historic } = data;
+  const { active, former } = periodMembers || data;
+  const { form, eloSeries, mapPool } = insights;
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
   const logo = getLogo(teamLogos, entry.name);
   const isHidden = hiddenTeams.includes(entry.name.trim().toLowerCase());
@@ -3882,6 +3922,10 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
           </button>
         ))}
       </div>
+
+      {["players", "performance", "matches"].includes(tab) && period.bar(period.period === "roster"
+        ? `Matchs depuis le ${rosterSince || "début"} (arrivée du dernier joueur du roster actuel). L'Elo reste celui de tout l'historique.`
+        : "L'Elo reste celui calculé sur tout l'historique.")}
 
       {tab === "overview" && (<>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 22 }}>
@@ -3966,7 +4010,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
 
       <div className="vt-label" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
       <InfoTip label="D'où viennent ces stats ?" style={{ marginBottom: 8 }}>
-        Stats calculées uniquement sur leurs matchs avec {entry.name} (tous les matchs enregistrés).
+        Stats calculées uniquement sur leurs matchs avec {entry.name} ({ids ? "matchs de la période choisie" : "tous les matchs enregistrés"}).
       </InfoTip>
       {former.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun ancien joueur.</div>
@@ -3979,18 +4023,18 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
       <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
         Toutes les maps nommées des matchs de l'équipe. Pick / Ban : choix de l'équipe au veto ;
         Pick adv. / Ban adv. : choix de ses adversaires. Les vetos ne comptent que pour les matchs où ils ont été saisis
-        ({mapPool.vetoMatches} match{mapPool.vetoMatches > 1 ? "s" : ""}).
+        ({periodInsights.mapPool.vetoMatches} match{periodInsights.mapPool.vetoMatches > 1 ? "s" : ""}).
       </InfoTip>
-      <TeamMapPool pool={mapPool} />
+      <TeamMapPool pool={periodInsights.mapPool} />
 
       <div className="vt-label" style={{ marginBottom: 4 }}>Agents</div>
       <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
-        Part des maps où l'équipe a joué chaque agent et taux de victoire sur ces maps. Seules les {teamAgents.maps} map{teamAgents.maps > 1 ? "s" : ""} où les agents ont été saisis comptent.
+        Part des maps où l'équipe a joué chaque agent et taux de victoire sur ces maps. Seules les {periodInsights.teamAgents.maps} map{periodInsights.teamAgents.maps > 1 ? "s" : ""} où les agents ont été saisis comptent.
       </InfoTip>
-      <TeamAgentsSection data={teamAgents} teamLogos={teamLogos} />
+      <TeamAgentsSection data={periodInsights.teamAgents} teamLogos={teamLogos} />
 
       <div className="vt-label" style={{ marginBottom: 8 }}>Bilan par type de tournoi</div>
-      <RecordByTypeTable rows={byType} />
+      <RecordByTypeTable rows={periodInsights.byType} />
       </>)}
 
       {tab === "history" && (<>
@@ -4075,7 +4119,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
 
       </>)}
 
-      {tab === "matches" && <TeamMatchesTab teamKey={teamKey} tournaments={tournaments} teamLogos={teamLogos} />}
+      {tab === "matches" && <TeamMatchesTab teamKey={teamKey} tournaments={tournaments} teamLogos={teamLogos} matchIds={ids} />}
 
       {tab === "best" && (
         <BestFiveSection teamKey={teamKey} members={data.members} agentPlays={agentPlays} teamLogos={teamLogos} onOpenPlayer={onOpenPlayer} />
