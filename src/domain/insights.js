@@ -165,7 +165,7 @@ export function playerRatingSeries(playerId, tournaments) {
     .filter(({ row }) => hasValue(row?.rating))
     .map(({ t, m, team, opponent, won }) => ({
       value: num(m.stats[playerId].rating),
-      date: t.date || "", matchId: m.id, result: won === null ? null : won ? "W" : "L",
+      date: m.date || t.date || "", matchId: m.id, result: won === null ? null : won ? "W" : "L",
       label: `${team?.name || "?"} vs ${opponent?.name || "?"}`,
       sub: `${t.name} · ${m.label || ""}`,
     }));
@@ -204,7 +204,7 @@ export function computePlayerSplits(playerId, tournaments) {
     if (item.won === false) g.losses += 1;
     g.eloDelta += eloDelta.get(item.m.id) || 0;
     if (hasAnyValue(item.row)) g.stats = applyMatchToStats(g.stats, item.row);
-    const d = item.t.date || "";
+    const d = item.m.date || item.t.date || "";
     if (d && (!g.first || d < g.first)) g.first = d;
     if (d && (!g.last || d > g.last)) g.last = d;
   };

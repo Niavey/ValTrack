@@ -4,7 +4,7 @@ import { canonicalAgent } from "./valorant.js";
 import { validateMatch } from "./matchValidation.js";
 
 // Formulaire de match : tout ce qui se calcule à partir de l'état du formulaire, sans React.
-//   form = { id, label, teamA, teamB, winnerTeamId, startersA, startersB, mapScores (compos
+//   form = { id, label, date, order, teamA, teamB, winnerTeamId, startersA, startersB, mapScores (compos
 //            compactes), bans, unplayedDecider, igl: { A, B }, rows: { playerId: { champ: valeur } },
 //            applyToStats, alreadyApplied }
 
@@ -45,7 +45,7 @@ export function matchFormProgress(form, derived = deriveMatchForm(form)) {
 // Construit le match à enregistrer.
 // Renvoie { errors: [], warnings: [], match } — match vaut null s'il y a des erreurs.
 export function buildMatchPayload(form, derived = deriveMatchForm(form)) {
-  const { id, label, teamA, teamB, winnerTeamId, mapScores, bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied } = form;
+  const { id, label, date = "", order = null, teamA, teamB, winnerTeamId, mapScores, bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied } = form;
   const { resolvedMaps, rosterIds, participation, totalMaps, totalRounds } = derived;
   const errors = [];
   if (!label.trim()) errors.push("Ajoute une étiquette (étape Match).");
@@ -104,7 +104,7 @@ export function buildMatchPayload(form, derived = deriveMatchForm(form)) {
     warnings: check.warnings,
     match: {
       id,
-      label: label.trim(), teamAId: teamA.id, teamBId: teamB.id, winnerTeamId: winnerTeamId || null,
+      label: label.trim(), date: date || "", order: Number.isFinite(order) ? order : null, teamAId: teamA.id, teamBId: teamB.id, winnerTeamId: winnerTeamId || null,
       mapScores: savedMapScores, stats,
       appliedToStats: alreadyApplied ? true : applyToStats,
     },

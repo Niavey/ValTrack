@@ -214,7 +214,7 @@ function computeEloStateUncached(tournaments, config) {
           const before = entry.elo;
           entry.elo = clamp(before + delta);
           entry.history.push({
-            type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", matchId: m.id, matchLabel: m.label,
+            type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label,
             teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
             delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
           });
@@ -224,7 +224,7 @@ function computeEloStateUncached(tournaments, config) {
         });
 
         teamEntry(sides[side]).history.push({
-          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
+          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
           result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
           strengthBefore: side === "A" ? strengthA : strengthB,
           opponentStrengthBefore: side === "A" ? strengthB : strengthA,

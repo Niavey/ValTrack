@@ -38,7 +38,7 @@ export function collectAgentPlays(tournaments) {
             rating: hasRating ? num(row.rating) : null,
             acs: hasAcs ? num(row.acs) : null,
             playerId, agent, role: agentRole(agent), mapName: map.map || "",
-            tournamentId: t.id, tournamentName: t.name, date: t.date || "", matchId: m.id, mapIndex,
+            tournamentId: t.id, tournamentName: t.name, date: m.date || t.date || "", matchId: m.id, mapIndex,
             teamName: team?.name || "", orgKey: team ? orgKeyOf(team) : null,
             won: own > other, rounds: own + other,
           });

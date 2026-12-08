@@ -125,7 +125,7 @@ function RecapRow({ label: rowLabel, children, onEdit }) {
 
 // Saisie d'un match de tournoi, en 5 étapes : Match → Maps → Compos & agents → Stats → Récap.
 // On peut passer d'une étape à l'autre librement et enregistrer depuis n'importe laquelle.
-export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, onClose, onSave }) {
+export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, onClose, onSave }) {
   const confirm = useConfirm();
   const isEdit = !!existingMatch;
   const wasApplied = existingMatch?.appliedToStats || false;
@@ -133,6 +133,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const [step, setStep] = useState("match");
 
   const [label, setLabel] = useState(existingMatch?.label || "");
+  const [date, setDate] = useState(existingMatch?.date || "");
   const [teamAId, setTeamAId] = useState(existingMatch?.teamAId || tournament.teams[0]?.id || "");
   const [teamBId, setTeamBId] = useState(existingMatch?.teamBId || tournament.teams[1]?.id || "");
   const [winnerTeamId, setWinnerTeamId] = useState(existingMatch?.winnerTeamId || "");
@@ -177,7 +178,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   });
 
   const form = {
-    id: existingMatch?.id || "", label, teamA, teamB, winnerTeamId, startersA, startersB, mapScores,
+    id: existingMatch?.id || "", label, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, startersA, startersB, mapScores,
     bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied,
   };
   const derived = deriveMatchForm(form);
@@ -282,6 +283,12 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         <Field label="Étiquette *">
           <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => setLabel(e.target.value)} autoFocus={!isEdit} />
         </Field>
+        {matchOrderEnabled && (
+          <Field label="Date du match">
+            <input type="date" className="vt-input" style={{ width: "100%", color: date ? undefined : "var(--text-dim)" }} value={date} onChange={(e) => setDate(e.target.value)} />
+            {!date && <Note style={{ marginTop: 4 }}>{tournament.date ? `Vide = date du tournoi (${tournament.date})` : "Facultative"}</Note>}
+          </Field>
+        )}
         <Field label="Équipe A">{teamSelect("A", teamAId)}</Field>
         <Field label="Équipe B">{teamSelect("B", teamBId)}</Field>
       </div>
@@ -548,6 +555,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         <RecapRow label="Match" onEdit={() => goTo("match")}>
           <strong>{label.trim() || "Sans étiquette"}</strong> — {teamA?.name || "?"} <span className="vt-mono">{winsA}-{winsB}</span> {teamB?.name || "?"}
           {winnerTeamId && <span style={{ color: "var(--text-dim)" }}> · vainqueur : {winnerTeamId === teamA?.id ? teamA.name : teamB?.name}</span>}
+          {(date || tournament.date) && <span style={{ color: "var(--text-dim)" }}> · {date || `${tournament.date} (date du tournoi)`}</span>}
         </RecapRow>
         <RecapRow label="IGL" onEdit={() => goTo("match")}>
           {[["A", teamA], ["B", teamB]].map(([side, team], k) => (

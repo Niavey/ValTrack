@@ -14,7 +14,7 @@ export function computeDataQuality(tournaments) {
   const add = (t, m, kind, detail) => {
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
-    issues.push({ kind, detail, matchId: m.id, tournamentId: t.id, tournamentName: t.name, label: m.label, teams: `${teamA?.name || "?"} vs ${teamB?.name || "?"}`, date: t.date || "" });
+    issues.push({ kind, detail, matchId: m.id, tournamentId: t.id, tournamentName: t.name, label: m.label, teams: `${teamA?.name || "?"} vs ${teamB?.name || "?"}`, date: m.date || t.date || "" });
   };
 
   [...chronologicalTournaments(tournaments)].reverse().forEach((t) => (t.matches || []).forEach((m) => {

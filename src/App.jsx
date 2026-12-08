@@ -9,7 +9,7 @@ import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import {
   loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb,
   upsertTournamentDb, upsertTeamDb, upsertMatchDb, setMatchAppliedDb,
-  setTeamLogoDb, setHiddenTeamDb, upsertOrganizationDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
+  setTeamLogoDb, setMatchOrderDb, setHiddenTeamDb, upsertOrganizationDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
 } from "./valtrackDb";
 import { computeMvpMjCounts, collectMatchRecords, collectMatchDurationRecords, validRecordEntries, pickBest, pickWorst } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments } from "./domain/elo.js";
@@ -22,6 +22,7 @@ import { collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgent
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
+import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
 import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
@@ -1716,7 +1717,7 @@ function TournamentsList({ tournaments, onOpen, teamLogos }) {
   );
 }
 
-function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated }) {
+function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated, onMoveMatch }) {
   const canEdit = useCanEdit();
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   return (
@@ -1812,7 +1813,10 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
             return (
               <div key={m.id} style={{ padding: "12px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                 <div>
-                  <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}><MatchLink id={m.id}>{m.label}</MatchLink></div>
+                  <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}>
+                    <MatchLink id={m.id}>{m.label}</MatchLink>
+                    {m.date && m.date !== tournament.date && <span className="vt-mono" style={{ marginLeft: 8, fontSize: 11 }}>{m.date}</span>}
+                  </div>
                   <div style={{ fontSize: 14 }}>
                     {teamA?.name || "?"} <span style={{ color: "var(--text-dim)" }}>vs</span> {teamB?.name || "?"}
                     {winner && <span style={{ marginLeft: 10, color: "var(--gold)", fontSize: 12 }}><Crown size={11} style={{ display: "inline", marginRight: 3 }} />{winner.name}</span>}
@@ -1846,6 +1850,15 @@ function TournamentDetail({ tournament, players, teamLogos, onBack, onAddTeam, o
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                  {canEdit && onMoveMatch && arr.length > 1 && (
+                    <span style={{ display: "inline-flex", gap: 2 }}>
+                      {/* liste affichée du plus récent au plus ancien : monter = plus tard */}
+                      <button className="vt-btn vt-cut-sm" style={{ padding: "5px 6px" }} title="Plus tard (monter)" aria-label={`Placer ${m.label} plus tard`}
+                        disabled={!canMoveMatch(tournament, m.id, 1)} onClick={() => onMoveMatch(m.id, 1)}><ArrowUp size={12} /></button>
+                      <button className="vt-btn vt-cut-sm" style={{ padding: "5px 6px" }} title="Plus tôt (descendre)" aria-label={`Placer ${m.label} plus tôt`}
+                        disabled={!canMoveMatch(tournament, m.id, -1)} onClick={() => onMoveMatch(m.id, -1)}><ArrowDown size={12} /></button>
+                    </span>
+                  )}
                   {canEdit && !m.appliedToStats && (
                     <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onApplyMatch(m.id)}>
                       Ajouter aux stats carrière
@@ -3644,6 +3657,7 @@ export default function App() {
   const [organizations, setOrganizations] = useState([]);
   const [organizationsEnabled, setOrganizationsEnabled] = useState(false);
   const [teamIglEnabled, setTeamIglEnabled] = useState(false);
+  const [matchOrderEnabled, setMatchOrderEnabled] = useState(false);
   // agents / maps ajoutés depuis l'appli ; la version force le recalcul des stats qui en dépendent
   const [gameSettings, setGameSettings] = useState({ agents: [], maps: [] });
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
@@ -3806,6 +3820,7 @@ export default function App() {
         setOrganizations(data.organizations || []);
         setOrganizationsEnabled(Boolean(data.organizationsEnabled));
         setTeamIglEnabled(Boolean(data.teamIglEnabled));
+        setMatchOrderEnabled(Boolean(data.matchOrderEnabled));
         setSaveError("");
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
@@ -4091,15 +4106,19 @@ export default function App() {
     setEditingTeam(null);
   };
 
-  const saveTournamentMatch = (tournamentId, match, wasApplied) => {
+  const saveTournamentMatch = (tournamentId, savedMatch, wasApplied) => {
     const tournamentBefore = tournaments.find((t) => t.id === tournamentId);
-    const previousMatch = tournamentBefore?.matches.find((m) => m.id === match.id) || null;
+    const previousMatch = tournamentBefore?.matches.find((m) => m.id === savedMatch.id) || null;
+    // un nouveau match se place après les autres (ordre réglable ensuite avec les flèches)
+    const match = !previousMatch && matchOrderEnabled && !Number.isFinite(savedMatch.order)
+      ? { ...savedMatch, order: nextMatchOrder(tournamentBefore?.matches) }
+      : savedMatch;
 
     setTournaments((prev) => prev.map((t) => {
       if (t.id !== tournamentId) return t;
       const exists = t.matches.some((m) => m.id === match.id);
       const matches = exists ? t.matches.map((m) => (m.id === match.id ? match : m)) : [...t.matches, match];
-      return { ...t, matches };
+      return { ...t, matches: sortTournamentMatches(matches, t.date) };
     }));
     persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, [saveKey.match(tournamentId, match.id)]);
 
@@ -4157,6 +4176,18 @@ export default function App() {
       t.id === tournamentId ? { ...t, matches: t.matches.map((m) => (m.id === matchId ? { ...m, appliedToStats: true } : m)) } : t
     )));
     persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.match(tournamentId, matchId)]);
+  };
+
+  // flèches de la liste des matchs : un cran plus tôt (-1) ou plus tard (+1) dans la journée
+  const moveTournamentMatch = (tournamentId, matchId, dir) => {
+    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const next = tournament && moveMatch(tournament, matchId, dir);
+    if (!next) return;
+    const before = new Map(tournament.matches.map((m) => [m.id, m]));
+    setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? { ...t, matches: next } : t)));
+    next.filter((m) => before.get(m.id) !== m).forEach((m) => {
+      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.match(tournamentId, m.id)]);
+    });
   };
 
   const finishTournament = (tournamentId, winnerTeamId) => {
@@ -4477,6 +4508,7 @@ export default function App() {
             onFinish={() => setModal("finishTournament")}
             onEditInfo={() => setModal("editTournament")}
             onToggleEliminated={(teamId) => toggleTeamEliminated(activeTournament.id, teamId)}
+            onMoveMatch={matchOrderEnabled ? (matchId, dir) => moveTournamentMatch(activeTournament.id, matchId, dir) : undefined}
           />
         )}
       </div>
@@ -4520,6 +4552,7 @@ export default function App() {
           existingMatch={editingMatch}
           usualAgents={usualAgents}
           teamLogos={teamLogos}
+          matchOrderEnabled={matchOrderEnabled}
           defaultIgl={(team) => {
             // l'IGL du tournoi s'applique déjà tout seul : rien à pré-remplir dans le match
             if (!team || team.iglId) return null;
