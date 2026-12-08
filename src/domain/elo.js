@@ -308,7 +308,7 @@ function computeEloStateUncached(tournaments, config) {
       teamEntry(winnerTeam).history.push({ type: "trophy", tournamentId: t.id, date: t.date || "", tournamentName: t.name, tournamentType: t.type, delta: bonus });
     }
     snapshots.push({
-      tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? "" : date,
+      tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? "" : date, finished: Boolean(t.finished),
       // par joueur déjà classé : Elo, meilleur Elo atteint jusque-là, dernière équipe, matchs joués
       players: new Map([...players].filter(([, e]) => e.history.length).map(([id, e]) => {
         const lastMatch = [...e.history].reverse().find((h) => h.type === "match");

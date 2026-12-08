@@ -2436,7 +2436,7 @@ function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onOpenTeam
     [tournaments, selected, minMatches],
   );
   const byId = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
-  const seasonLabel = new Map(options.seasons.map((s) => [s.tournamentId, s.year]));
+  const seasonLabel = new Map(options.seasons.map((s) => [s.tournamentId, s.ongoing ? `Saison ${s.year} (en cours)` : `Fin de saison ${s.year}`]));
   const delta = (v) => (Math.round(v) === 0 ? <span style={{ color: "var(--text-dim)" }}>=</span>
     : <span style={{ color: v > 0 ? "var(--green)" : "var(--red)" }}>{v > 0 ? "+" : ""}{Math.round(v)}</span>);
   return (
@@ -2454,7 +2454,7 @@ function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onOpenTeam
             <select className="vt-select" style={{ width: "100%" }} value={selected} onChange={(e) => { setTournamentId(e.target.value); setLimit(50); }}>
               {options.seasons.length > 0 && (
                 <optgroup label="Fin de saison">
-                  {options.seasons.map((s) => <option key={"y" + s.year} value={s.tournamentId}>Saison {s.year}</option>)}
+                  {options.seasons.map((s) => <option key={"y" + s.year} value={s.tournamentId}>Saison {s.year}{s.ongoing ? " (en cours)" : ""}</option>)}
                 </optgroup>
               )}
               <optgroup label="Fin d'un tournoi">
@@ -2467,7 +2467,7 @@ function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onOpenTeam
           </Field>
         </div>
         <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 10 }}>
-          {seasonLabel.has(selected) && <strong style={{ color: "var(--gold)" }}>Fin de saison {seasonLabel.get(selected)} · </strong>}
+          {seasonLabel.has(selected) && <strong style={{ color: "var(--gold)" }}>{seasonLabel.get(selected)} · </strong>}
           Après {ranking.snapshot.tournamentName}{ranking.snapshot.date ? ` (${ranking.snapshot.date})` : ""} · {ranking.rows.length} joueurs classés
           {ranking.previous && <> · variations depuis {ranking.previous.tournamentName}</>}
         </div>

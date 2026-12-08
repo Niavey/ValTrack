@@ -43,7 +43,7 @@ describe("classement historique", () => {
   it("options : tournois du plus récent au plus ancien et fins de saison", () => {
     const opts = eloSnapshotOptions(all);
     expect(opts.tournaments.map((s) => s.tournamentId)).toEqual(["s", "m"]);
-    expect(opts.seasons).toEqual([{ year: "2025", tournamentId: "s" }]);
+    expect(opts.seasons).toEqual([{ year: "2025", tournamentId: "s", ongoing: true }]);
   });
   it("filtre par nombre de matchs joués à cette date", () => {
     expect(historicalRanking(all, "m", { minMatches: 3 }).rows).toHaveLength(0);

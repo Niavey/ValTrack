@@ -8,10 +8,13 @@ import { computeEloState, ELO_CONFIG } from "./elo.js";
 export function eloSnapshotOptions(tournaments) {
   const snapshots = computeEloState(tournaments).snapshots || [];
   const seasons = new Map();
-  snapshots.forEach((s) => { const y = String(s.date || "").slice(0, 4); if (/^\d{4}$/.test(y)) seasons.set(y, s.tournamentId); });
+  snapshots.forEach((s) => { const y = String(s.date || "").slice(0, 4); if (/^\d{4}$/.test(y)) seasons.set(y, s); });
+  const last = snapshots[snapshots.length - 1];
   return {
     tournaments: [...snapshots].reverse(),
-    seasons: [...seasons].map(([year, tournamentId]) => ({ year, tournamentId })).sort((a, b) => b.year.localeCompare(a.year)),
+    // saison en cours : sa dernière photo est la plus récente et son tournoi n'est pas terminé
+    seasons: [...seasons].map(([year, s]) => ({ year, tournamentId: s.tournamentId, ongoing: s === last && !s.finished }))
+      .sort((a, b) => b.year.localeCompare(a.year)),
   };
 }
 
