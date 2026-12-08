@@ -8,9 +8,11 @@ import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import {
   loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb,
-  upsertTournamentDb, upsertTeamDb, upsertMatchDb, setMatchAppliedDb,
-  setTeamLogoDb, setMatchOrderDb, setHiddenTeamDb, upsertOrganizationDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
+  upsertTournamentDb, upsertTeamDb,
+  setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb,
+  saveBatchDb,
 } from "./valtrackDb";
+import { makeBatch, isEmptyBatch, batchKeys, retryBatch } from "./domain/saveBatch.js";
 import { computeMvpMjCounts, collectMatchRecords, collectMatchDurationRecords, validRecordEntries, pickBest, pickWorst } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments } from "./domain/elo.js";
 import { buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
@@ -24,7 +26,7 @@ import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
 import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
 import { clearSavedMatchDrafts } from "./domain/matchDraft.js";
-import { saveKey, fullMatchKeys, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
+import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
@@ -4151,6 +4153,12 @@ export default function App() {
       })
       .finally(() => setPendingWrites((n) => Math.max(0, n - 1)));
   };
+  // Une action complète = un seul lot, écrit d'un coup dans Supabase (tout ou rien)
+  const persistBatch = (parts, context) => {
+    const batch = makeBatch(parts);
+    if (isEmptyBatch(batch)) return;
+    persist(() => saveBatchDb(batch), context, batchKeys(batch));
+  };
   // relance les écritures en échec avec la version actuelle de chaque élément
   const retryFailedWrites = () => {
     const failures = failedWrites.current;
@@ -4159,47 +4167,17 @@ export default function App() {
     setSaveError("");
     saveErrorFromWrite.current = false;
     const { players: ps, tournaments: ts, organizations: os, hiddenTeams: hs, gameSettings: gs } = latest.current;
-    const playerUpserts = [];
-    retryPlan(failures).forEach((key) => {
+    // joueurs, organisations, tournois, équipes et matchs : un seul lot (une seule transaction)
+    const { batch, deletedPlayerIds, others } = retryBatch(retryPlan(failures), { players: ps, tournaments: ts, organizations: os });
+    deletedPlayerIds.forEach((id) => persist(() => deletePlayerDb(id), "la suppression du joueur", [saveKey.player(id)]));
+    if (!isEmptyBatch(batch)) persist(() => saveBatchDb(batch), "la nouvelle tentative de sauvegarde", batchKeys(batch));
+    others.forEach((key) => {
       const { kind, parts } = parseSaveKey(key);
       const { write, context } = failures.get(key);
-      if (kind === "player") {
-        const p = ps.find((x) => x.id === parts[0]);
-        if (p) playerUpserts.push(p);
-        else persist(() => deletePlayerDb(parts[0]), "la suppression du joueur", [key]);
-        return;
-      }
-      if (playerUpserts.length) {
-        const batch = playerUpserts.splice(0);
-        persist(() => upsertPlayersDb(batch), "la sauvegarde des joueurs", batch.map((p) => saveKey.player(p.id)));
-      }
-      const t = ts.find((x) => x.id === parts[0]);
-      if (kind === "org") {
-        const org = os.find((o) => o.id === parts[0]);
-        if (org) persist(() => upsertOrganizationDb(org), context, [key]);
-      } else if (kind === "tournament") {
-        if (t) persist(() => upsertTournamentDb(t), context, [key]);
-      } else if (kind === "team") {
-        const team = t?.teams.find((x) => x.id === parts[1]);
-        if (team) persist(() => upsertTeamDb(t.id, team), context, [key]);
-      } else if (kind === "match") {
-        const match = t?.matches.find((x) => x.id === parts[1]);
-        if (match) persist(() => upsertMatchDb(t.id, match), context, fullMatchKeys(t.id, match.id));
-      } else if (kind === "matchOrder" || kind === "matchApplied") {
-        // déjà couvert si la sauvegarde complète du même match est rejouée
-        if (failures.has(saveKey.match(parts[0], parts[1]))) return;
-        const match = t?.matches.find((x) => x.id === parts[1]);
-        if (match && kind === "matchOrder") persist(() => setMatchOrderDb(match.id, match.order), context, [key]);
-        if (match && kind === "matchApplied") persist(() => setMatchAppliedDb(match.id, Boolean(match.appliedToStats)), context, [key]);
-      } else if (kind === "setting") {
-        persist(() => saveGameSettingDb(parts[0], gs[parts[0]]), context, [key]);
-      } else if (kind === "hidden") {
-        persist(() => setHiddenTeamDb(parts[0], hs.includes(parts[0])), context, [key]);
-      } else {
-        persist(write, context, kind === "write" ? [] : [key]);
-      }
+      if (kind === "setting") persist(() => saveGameSettingDb(parts[0], gs[parts[0]]), context, [key]);
+      else if (kind === "hidden") persist(() => setHiddenTeamDb(parts[0], hs.includes(parts[0])), context, [key]);
+      else persist(write, context, kind === "write" ? [] : [key]);
     });
-    if (playerUpserts.length) persist(() => upsertPlayersDb(playerUpserts), "la sauvegarde des joueurs", playerUpserts.map((p) => saveKey.player(p.id)));
   };
 
   // session Supabase : sans connexion, l'appli est en lecture seule (règles RLS de la base)
@@ -4389,8 +4367,9 @@ export default function App() {
   const removeCustomMap = (name) => updateGameSettings("maps", gameSettings.maps.filter((m) => m !== name));
 
   // Met les profils à jour : arrivées transférées vers l'équipe, départs rendus agents libres
+  // (renvoie les joueurs modifiés, à enregistrer avec l'organisation)
   const applyRosterChanges = ({ joinIds = [], freeAgentIds = [] } = {}, teamName, teamNames, date) => {
-    if (!joinIds.length && !freeAgentIds.length) return;
+    if (!joinIds.length && !freeAgentIds.length) return [];
     const inThisClub = (p) => teamNames.has(normalizedTeamName(currentTeam(p)));
     const nextPlayers = players.map((p) => {
       if (joinIds.includes(p.id) && !inThisClub(p)) return transferPlayer(p, teamName, date);
@@ -4398,18 +4377,20 @@ export default function App() {
       return p;
     });
     const moved = changedPlayers(players, nextPlayers);
-    if (!moved.length) return;
-    setPlayers(nextPlayers);
-    persist(() => upsertPlayersDb(moved), "la mise à jour des profils (arrivées / départs)", playerKeys(moved));
+    if (moved.length) setPlayers(nextPlayers);
+    return moved;
   };
 
+  const setOrganizationState = (org) => setOrganizations((prev) => (prev.some((o) => o.id === org.id) ? prev.map((o) => (o.id === org.id ? org : o)) : [...prev, org]));
   const saveOrganization = (org, changes = null, teamNames = null) => {
-    setOrganizations((prev) => (prev.some((o) => o.id === org.id) ? prev.map((o) => (o.id === org.id ? org : o)) : [...prev, org]));
-    persist(() => upsertOrganizationDb(org), `la sauvegarde de l'organisation ${org.name}`, [saveKey.org(org.id)]);
+    setOrganizationState(org);
+    let moved = [];
     if (changes && teamNames) {
       const names = new Set([...teamNames, normalizedTeamName(org.name)]);
-      applyRosterChanges(changes, org.name, names, new Date().toISOString().slice(0, 10));
+      moved = applyRosterChanges(changes, org.name, names, new Date().toISOString().slice(0, 10));
     }
+    // l'organisation et les arrivées / départs de joueurs ensemble
+    persistBatch({ organizations: [org], players: moved }, `la sauvegarde de l'organisation ${org.name}`);
   };
 
   const toggleHiddenTeam = (teamName) => {
@@ -4521,8 +4502,10 @@ export default function App() {
   };
 
   const saveTeam = (tournamentId, team, newOrganization = null, extra = {}) => {
-    // l'organisation doit exister avant l'équipe qui la référence (les écritures sont en file)
-    if (newOrganization) saveOrganization(newOrganization);
+    // nouvelle organisation, transferts et équipe : un seul lot (l'organisation est écrite
+    // avant l'équipe qui la référence)
+    if (newOrganization) setOrganizationState(newOrganization);
+    let moved = [];
 
     // Tournoi actuel : chaque joueur inscrit est rattaché à cette équipe sur son profil.
     // Un joueur ne pouvant être que dans un club, son ancien club le perd automatiquement.
@@ -4541,11 +4524,8 @@ export default function App() {
         if (names.has(normalizedTeamName(currentTeam(p)))) return p;
         return transferPlayer(p, team.name, date);
       });
-      const moved = changedPlayers(players, nextPlayers);
-      if (moved.length) {
-        setPlayers(nextPlayers);
-        persist(() => upsertPlayersDb(moved), "le transfert des joueurs", playerKeys(moved));
-      }
+      moved = changedPlayers(players, nextPlayers);
+      if (moved.length) setPlayers(nextPlayers);
     }
     setTournaments((prev) => prev.map((t) => {
       if (t.id !== tournamentId) return t;
@@ -4553,7 +4533,11 @@ export default function App() {
       const teams = idx === -1 ? [...t.teams, team] : t.teams.map((x) => (x.id === team.id ? team : x));
       return { ...t, teams };
     }));
-    persist(() => upsertTeamDb(tournamentId, team), `la sauvegarde de l'équipe ${team.name}`, [saveKey.team(tournamentId, team.id)]);
+    persistBatch({
+      organizations: newOrganization ? [newOrganization] : [],
+      players: moved,
+      teams: [{ tournamentId, team }],
+    }, `la sauvegarde de l'équipe ${team.name}`);
     setModal(null);
     setEditingTeam(null);
   };
@@ -4572,7 +4556,8 @@ export default function App() {
       const matches = exists ? t.matches.map((m) => (m.id === match.id ? match : m)) : [...t.matches, match];
       return { ...t, matches: sortTournamentMatches(matches, t.date) };
     }));
-    persist(() => upsertMatchDb(tournamentId, match), `la sauvegarde du match ${match.label}`, fullMatchKeys(tournamentId, match.id));
+    // le match, ses stats et les stats carrière des joueurs : un seul lot (tout ou rien)
+    let changed = [];
 
     // Nouveau match appliqué : on ajoute ses stats une seule fois.
     // Match déjà appliqué puis modifié : on retire l'ancienne version, puis on ajoute la nouvelle.
@@ -4585,7 +4570,7 @@ export default function App() {
         return { ...p, prevStats: p.stats, stats: applyMatchToStats(p.stats, rowStats) };
       });
       setPlayers(nextPlayers);
-      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des statistiques joueurs", playerKeys(changed)); }
+      changed = changedPlayers(players, nextPlayers);
     } else if (wasApplied && previousMatch) {
       const nextPlayers = players.map((p) => {
         const oldRow = previousMatch.stats?.[p.id];
@@ -4602,8 +4587,9 @@ export default function App() {
         return { ...p, stats: corrected };
       });
       setPlayers(nextPlayers);
-      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la correction des statistiques joueurs après modification du match", playerKeys(changed)); }
+      changed = changedPlayers(players, nextPlayers);
     }
+    persistBatch({ matches: [{ tournamentId, match }], players: changed }, `la sauvegarde du match ${match.label}`);
 
     setModal(null);
     setEditingMatch(null);
@@ -4622,12 +4608,14 @@ export default function App() {
       return { ...p, prevStats: p.stats, stats: applyMatchToStats(p.stats, rowStats) };
     });
     setPlayers(nextPlayers);
-    { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des statistiques joueurs", playerKeys(changed)); }
-
     setTournaments((prev) => prev.map((t) => (
       t.id === tournamentId ? { ...t, matches: t.matches.map((m) => (m.id === matchId ? { ...m, appliedToStats: true } : m)) } : t
     )));
-    persist(() => setMatchAppliedDb(matchId, true), "l'application du match au classement", [saveKey.matchApplied(tournamentId, matchId)]);
+    // stats carrière et drapeau « appliqué » ensemble : jamais un match compté deux fois ou pas du tout
+    persistBatch({
+      players: changedPlayers(players, nextPlayers),
+      matchUpdates: [{ tournamentId, matchId, applied: true }],
+    }, "l'application du match au classement");
   };
 
   // flèches de la liste des matchs : un cran plus tôt (-1) ou plus tard (+1) dans la journée
@@ -4637,9 +4625,9 @@ export default function App() {
     if (!next) return;
     const before = new Map(tournament.matches.map((m) => [m.id, m]));
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? { ...t, matches: next } : t)));
-    next.filter((m) => before.get(m.id) !== m).forEach((m) => {
-      persist(() => setMatchOrderDb(m.id, m.order), `l'ordre du match ${m.label}`, [saveKey.matchOrder(tournamentId, m.id)]);
-    });
+    persistBatch({
+      matchUpdates: next.filter((m) => before.get(m.id) !== m).map((m) => ({ tournamentId, matchId: m.id, order: m.order })),
+    }, "l'ordre des matchs");
   };
 
   const finishTournament = (tournamentId, winnerTeamId) => {
@@ -4649,16 +4637,18 @@ export default function App() {
     const updatedTournament = { ...tournament, winnerTeamId, finished: true };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-    persist(() => upsertTournamentDb(updatedTournament), `la clôture du tournoi ${tournament.name}`, [saveKey.tournament(tournamentId)]);
 
+    // vainqueur et trophées ensemble
+    let changed = [];
     if (winnerTeam) {
       const trophy = { id: uid(), type: tournament.type, detail: tournament.name, tournamentId };
       const nextPlayers = players.map((p) => (
         winnerTeam.playerIds.includes(p.id) ? { ...p, trophies: [...(p.trophies || []), trophy] } : p
       ));
       setPlayers(nextPlayers);
-      { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "l'attribution des trophées", playerKeys(changed)); }
+      changed = changedPlayers(players, nextPlayers);
     }
+    persistBatch({ tournaments: [updatedTournament], players: changed }, `la clôture du tournoi ${tournament.name}`);
     setModal(null);
   };
 
@@ -4672,7 +4662,7 @@ export default function App() {
     const updatedTournament = { ...tournament, ...updates };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
-    persist(() => upsertTournamentDb(updatedTournament), `la modification du tournoi ${tournament.name}`, [saveKey.tournament(tournamentId)]);
+    let changed = [];
 
     if (tournament.finished) {
       let nextPlayers = players;
@@ -4694,9 +4684,11 @@ export default function App() {
 
       if (nextPlayers !== players) {
         setPlayers(nextPlayers);
-        { const changed = changedPlayers(players, nextPlayers); persist(() => upsertPlayersDb(changed), "la mise à jour des trophées", playerKeys(changed)); }
+        changed = changedPlayers(players, nextPlayers);
       }
     }
+    // le tournoi et les trophées des joueurs ensemble
+    persistBatch({ tournaments: [updatedTournament], players: changed }, `la modification du tournoi ${tournament.name}`);
     setModal(null);
   };
 
