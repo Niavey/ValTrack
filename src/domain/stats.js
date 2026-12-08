@@ -403,7 +403,8 @@ function matchClutch(m) {
   return hasEnteredDetail(m, CLUTCH_DETAIL_FIELDS.map((f) => f.key)) ? clutchFromDetails(m) : num(m.clutch);
 }
 
-// Rating et KAST ignorent complètement les matchs où la valeur n'a pas été saisie.
+// Rating, ACS et KAST ignorent complètement les matchs où la valeur n'a pas été saisie
+// (une valeur absente n'est pas un 0).
 function combineAverage(stats, m, key, sign, normalize = num) {
   const oldCount = averageCount(stats, key);
   const has = hasStatValue(m[key]);
@@ -428,8 +429,7 @@ function combineMatch(stats, m, sign) {
   const rating = combineAverage(stats, m, "rating", sign);
   const kast = combineAverage(stats, m, "kast", sign, normPct);
 
-  // ACS conserve le comportement historique (moyenne par match).
-  const acs = totMatch > 0 ? (num(stats.acs) * oldMatch + sign * num(m.acs)) / totMatch : "";
+  const acs = combineAverage(stats, m, "acs", sign);
 
   const { kill, death, assist, fk, fd, clutchAttempt } = totals;
   return {
@@ -438,7 +438,8 @@ function combineMatch(stats, m, sign) {
     match: totMatch,
     rating: rating.value,
     _ratingCount: rating.count,
-    acs,
+    acs: acs.value,
+    _acsCount: acs.count,
     kast: kast.value,
     _kastCount: kast.count,
     multiKill,
@@ -461,11 +462,11 @@ export function removeMatchFromStats(stats, m) {
 }
 
 // After a manual overwrite (import, "Corriger"), the hidden per-average counters no longer
-// match what was typed: if Match, Rating or KAST changed, drop them so the next match is
+// match what was typed: if Match, Rating, ACS or KAST changed, drop them so the next match is
 // weighted by the visible Match count again.
 export function resetAverageCounts(nextStats, prevStats) {
-  const changed = ["match", "rating", "kast"].some((key) => String(nextStats[key] ?? "") !== String(prevStats?.[key] ?? ""));
+  const changed = ["match", "rating", "acs", "kast"].some((key) => String(nextStats[key] ?? "") !== String(prevStats?.[key] ?? ""));
   if (!changed) return nextStats;
-  const { _ratingCount, _kastCount, ...rest } = nextStats;
+  const { _ratingCount, _acsCount, _kastCount, ...rest } = nextStats;
   return rest;
 }

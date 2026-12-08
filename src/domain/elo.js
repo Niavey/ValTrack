@@ -207,9 +207,16 @@ function computeEloStateUncached(tournaments, config) {
   const clamp = (v) => Math.max(config.min, Math.min(config.max, v));
   const players = new Map();
   const teams = new Map();
+  // en plus de l'historique, chaque joueur garde à jour son meilleur Elo, son nombre de matchs et
+  // sa dernière équipe : les photos de fin de tournoi n'ont plus à relire tout l'historique
   const playerEntry = (id) => {
-    if (!players.has(id)) players.set(id, { elo: config.start, history: [] });
+    if (!players.has(id)) players.set(id, { elo: config.start, history: [], peak: -Infinity, matchCount: 0, lastTeamName: "", lastOrgKey: null });
     return players.get(id);
+  };
+  const record = (entry, h) => {
+    entry.history.push(h);
+    entry.peak = Math.max(entry.peak, h.eloAfter);
+    if (h.type === "match") { entry.matchCount += 1; entry.lastTeamName = h.teamName || ""; entry.lastOrgKey = h.orgKey || null; }
   };
   const teamEntry = (team) => {
     const key = orgKeyOf(team);
@@ -269,7 +276,7 @@ function computeEloStateUncached(tournaments, config) {
         const delta = base * coef * (won ? 1 + perf : 1 - perf);
         const before = entry.elo;
         entry.elo = clamp(before + delta);
-        entry.history.push({
+        record(entry, {
           type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label,
           teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
           delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
@@ -303,22 +310,16 @@ function computeEloStateUncached(tournaments, config) {
         const entry = playerEntry(id);
         const before = entry.elo;
         entry.elo = clamp(before + bonus * share);
-        entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? t.date || "" : date, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
+        record(entry, { type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? t.date || "" : date, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
       });
       teamEntry(winnerTeam).history.push({ type: "trophy", tournamentId: t.id, date: t.date || "", tournamentName: t.name, tournamentType: t.type, delta: bonus });
     }
     snapshots.push({
       tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? "" : date, finished: Boolean(t.finished),
       // par joueur déjà classé : Elo, meilleur Elo atteint jusque-là, dernière équipe, matchs joués
-      players: new Map([...players].filter(([, e]) => e.history.length).map(([id, e]) => {
-        const lastMatch = [...e.history].reverse().find((h) => h.type === "match");
-        return [id, {
-          elo: e.elo,
-          peak: Math.max(...e.history.map((h) => h.eloAfter)),
-          teamName: lastMatch?.teamName || "", orgKey: lastMatch?.orgKey || null,
-          matches: e.history.filter((h) => h.type === "match").length,
-        }];
-      })),
+      players: new Map([...players].filter(([, e]) => e.history.length).map(([id, e]) => [id, {
+        elo: e.elo, peak: e.peak, teamName: e.lastTeamName, orgKey: e.lastOrgKey, matches: e.matchCount,
+      }])),
     });
   };
 

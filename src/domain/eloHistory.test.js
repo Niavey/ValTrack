@@ -24,6 +24,18 @@ describe("chronologie Elo globale", () => {
     const snaps = computeEloState(all).snapshots;
     expect(snaps.map((s) => [s.tournamentId, s.date])).toEqual([["m", "2025-02-01"], ["s", "2025-03-01"]]);
   });
+  it("chaque photo : meilleur Elo, matchs et dernière équipe à ce moment-là", () => {
+    const state = computeEloState(all);
+    const [afterMasters, end] = state.snapshots;
+    const t1 = state.players.get("t1").history;
+    // après le Masters : 2 matchs (s1, m1), titre compris dans le meilleur Elo
+    const upTo = t1.slice(0, 3);
+    expect(afterMasters.players.get("t1")).toEqual({
+      elo: upTo.at(-1).eloAfter, peak: Math.max(...upTo.map((h) => h.eloAfter)), teamName: "T1", orgKey: upTo[1].orgKey, matches: 2,
+    });
+    expect(end.players.get("t1").matches).toBe(3);
+    expect(end.players.get("t1").peak).toBe(Math.max(...t1.map((h) => h.eloAfter)));
+  });
 });
 
 describe("classement historique", () => {

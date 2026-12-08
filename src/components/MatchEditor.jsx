@@ -184,14 +184,20 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const [initialSerialized] = useState(serialized);
   const dirty = serialized !== initialSerialized;
   const storageKey = draftKey(tournament.id, existingMatch?.id);
+  // identifiant du match, fixé dès l'ouverture et gardé dans le brouillon : un nouveau match dont
+  // la sauvegarde a échoué, repris depuis son brouillon, garde le même identifiant (pas de doublon)
+  const [matchId, setMatchId] = useState(() => existingMatch?.id || uid());
   // brouillon d'une saisie précédente, proposé à la reprise s'il diffère du match enregistré
   const [pendingDraft, setPendingDraft] = useState(() => {
     const d = readDraft(storageKey);
-    return d && JSON.stringify(d.data) !== serialized ? d : null;
+    if (!d) return null;
+    const { matchId: _id, ...content } = d.data; // eslint-disable-line no-unused-vars
+    return JSON.stringify(content) !== serialized ? d : null;
   });
-  useEffect(() => { if (dirty) writeDraft(storageKey, JSON.parse(serialized)); }, [dirty, serialized, storageKey]);
+  useEffect(() => { if (dirty) writeDraft(storageKey, { ...JSON.parse(serialized), matchId }); }, [dirty, serialized, storageKey, matchId]);
   const restoreDraft = () => {
     const d = pendingDraft.data;
+    if (!existingMatch && d.matchId) setMatchId(d.matchId);
     setLabel(d.label ?? ""); setDate(d.date ?? ""); setTeamAId(d.teamAId ?? ""); setTeamBId(d.teamBId ?? "");
     setWinnerTeamId(d.winnerTeamId ?? ""); setApplyToStats(d.applyToStats ?? true);
     setStartersA(d.startersA || []); setStartersB(d.startersB || []); setMapScores(d.mapScores?.length ? d.mapScores : [{ a: "", b: "" }]);
@@ -301,7 +307,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const stepIndex = STEPS.findIndex((s) => s.id === step);
 
   const save = async () => {
-    const result = buildMatchPayload({ ...form, id: existingMatch?.id || uid() }, derived);
+    const result = buildMatchPayload({ ...form, id: matchId }, derived);
     if (result.errors.length) { setSaveError(result.errors.join(" ")); return; }
     if (result.warnings.length) {
       setSaving(true);
@@ -315,7 +321,8 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
       setSaving(false);
       if (!ok) return;
     }
-    clearDraft(storageKey);
+    // le brouillon est gardé jusqu'à la confirmation de Supabase (effacé par l'appli à la réussite)
+    writeDraft(storageKey, { ...snapshot, matchId });
     onSave(result.match, wasApplied);
   };
 

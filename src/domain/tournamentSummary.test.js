@@ -28,6 +28,13 @@ describe("résumé de tournoi", () => {
     expect(tournamentMvp(t, players).id).toBe("d5");
     expect(tournamentMvp({ ...t, winnerTeamId: null }, players)).toBe(null);
   });
+  it("MVP : il faut un Rating saisi sur au moins 70 % de ses matchs", () => {
+    // d5 n'a son (très bon) Rating que sur 1 match sur 3 : d4 passe devant
+    const partial = { ...t, matches: t.matches.map((m, k) => (k === 0
+      ? { ...m, stats: { ...m.stats, d5: { rating: 1.9, acs: 300 } } }
+      : { ...m, stats: { ...m.stats, d5: { acs: 200 } } })) };
+    expect(tournamentMvp(partial).id).toBe("d4");
+  });
   it("équipe-type : le meilleur joueur à chaque poste", () => {
     const best = tournamentAllStar(t, collectAgentPlays([t]), players);
     const bySlot = Object.fromEntries(best.slots.map((s) => [s.slot, s.member?.id]));

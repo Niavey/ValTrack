@@ -55,15 +55,20 @@ export function computeDataQuality(tournaments) {
     const rows = Object.values(m.stats || {});
     if (!rows.length) add(t, m, "noStats", "aucune stat de joueur");
     const participants = [...computeParticipation(m, teamA, teamB)].filter(([, p]) => p.side).map(([id]) => id);
-    let missingStats = 0;
+    let missingStats = 0, missingRating = 0, missingKast = 0;
     participants.forEach((id) => {
       aligned += 1;
       const r = m.stats?.[id];
-      if (r && Object.values(r).some(filled)) statRows += 1; else missingStats += 1;
-      if (filled(r?.rating)) ratingRows += 1;
-      if (filled(r?.kast)) kastRows += 1;
+      const hasStats = r && Object.values(r).some(filled);
+      if (hasStats) statRows += 1; else missingStats += 1;
+      if (filled(r?.rating)) ratingRows += 1; else if (hasStats) missingRating += 1;
+      if (filled(r?.kast)) kastRows += 1; else if (hasStats) missingKast += 1;
     });
-    if (rows.length && missingStats) add(t, m, "missingPlayerStats", `${missingStats} joueur${missingStats > 1 ? "s" : ""} aligné${missingStats > 1 ? "s" : ""} sans stats`);
+    const players = (n) => `${n} joueur${n > 1 ? "s" : ""}`;
+    if (rows.length && missingStats) add(t, m, "missingPlayerStats", `${players(missingStats)} aligné${missingStats > 1 ? "s" : ""} sans stats`);
+    // stats saisies mais sans Rating ou sans KAST (les joueurs sans aucune stat sont comptés au-dessus)
+    if (missingRating) add(t, m, "missingRating", `${players(missingRating)} sans Rating`);
+    if (missingKast) add(t, m, "missingKast", `${players(missingKast)} sans KAST`);
 
     // ---------- cohérence (règles partagées avec l'enregistrement d'un match) ----------
     coherenceIssues({ played, bans: getVeto(m).bans, stats: m.stats }).forEach((i) => add(t, m, i.kind, i.detail));
@@ -112,6 +117,8 @@ export const ISSUE_LABELS = {
   lineupSize: "Compos qui ne sont pas en 5 contre 5",
   noParticipation: "Joueurs introuvables",
   missingPlayerStats: "Joueurs alignés sans stats",
+  missingRating: "Rating manquant",
+  missingKast: "KAST manquant",
 };
 
 // Incohérences : données saisies mais impossibles ou contradictoires
