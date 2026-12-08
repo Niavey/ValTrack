@@ -23,7 +23,7 @@ import { collectIglStats, isIgl, iglShare, lastIglOfOrg, IGL_CONFIG } from "./do
 import { usualAgents as usualAgentsOf, collectAgentPlays, playerAgentProfile, roleLabel, topAgents as topAgentsOf, computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "./domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
-import { viewToHash, hashToView } from "./routing.js";
+import { viewToHash, hashToView, pageKey, tabLabel, defaultTab } from "./routing.js";
 import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
 import { clearSavedMatchDrafts } from "./domain/matchDraft.js";
 import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
@@ -50,6 +50,30 @@ const useCanEdit = () => useContext(CanEditContext);
 // Navigation depuis n'importe quel composant (liens vers un match, une équipe…)
 const NavigateContext = createContext(() => {});
 const useNavigate = () => useContext(NavigateContext);
+// Page affichée + modification de son onglet ou de sa période (remplace l'entrée d'historique)
+const ViewContext = createContext({ view: {}, patchView: () => {} });
+const useViewState = () => useContext(ViewContext);
+// Onglet d'une page, gardé dans l'adresse
+function usePageTab(name) {
+  const { view, patchView } = useViewState();
+  const tab = view.name === name && view.tab ? view.tab : defaultTab(name);
+  return [tab, (next) => patchView({ tab: next === defaultTab(name) ? undefined : next })];
+}
+// Page précédente dans l'appli (goBack null si on est arrivé directement par un lien)
+const BackContext = createContext({ label: "", goBack: null });
+
+// Bouton retour : revient à la page d'où l'on vient (même onglet, même période, même défilement) ;
+// sans page précédente connue, va à la page parente (fallbackLabel / onFallback).
+function BackButton({ fallbackLabel, onFallback, style }) {
+  const back = useContext(BackContext);
+  const contextual = Boolean(back.goBack && back.label);
+  return (
+    <button className="vt-btn vt-cut-sm" style={style} onClick={contextual ? back.goBack : onFallback}
+      title={contextual ? "Revenir à la page précédente" : undefined}>
+      <ChevronLeft size={15} /> {contextual ? back.label : fallbackLabel}
+    </button>
+  );
+}
 
 // Lien vers la page d'un match (texte simple si l'identifiant est inconnu)
 function MatchLink({ id, children }) {
@@ -1222,16 +1246,14 @@ function EloHistory({ history }) {
 function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agentProfile, iglCount = null, eloHistory = [], clubStatuses = [], onOpenTeam, onAddMatch, onEditProfile, onCorrectStats, onDeletePlayer, onUpdate, onBack }) {
   const canEdit = useCanEdit();
   const confirm = useConfirm();
-  const [tab, setTab] = useState("profile");
+  const [tab, setTab] = usePageTab("player");
   const period = usePeriod(tournaments, { playerId: player.id, allowLast: true });
   const [compareOpen, setCompareOpen] = useState(false);
   const history = [...(player.teamHistory || [])].reverse();
   const logo = getLogo(teamLogos, currentTeam(player));
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}>
-        <ChevronLeft size={15} /> Classement
-      </button>
+      <BackButton fallbackLabel="Classement" onFallback={onBack} style={{ marginBottom: 16 }} />
 
       <div className="vt-panel vt-cut" style={{ position: "relative", overflow: "hidden", padding: "20px 22px", marginBottom: 18 }}>
         {player.nationality && <span className="vt-flag-header"><CountryFlag code={player.nationality} style={{ width: 120, height: 80 }} /></span>}
@@ -1766,16 +1788,14 @@ const coverageColor = (v) => (v === null ? "var(--text-dim)" : v >= 0.9 ? "var(-
 
 function TournamentDetail({ tournament, tournaments, players, agentPlays = [], teamLogos, onBack, onOpenPlayer, onOpenTeam, onOpenQuality, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated, onMoveMatch }) {
   const canEdit = useCanEdit();
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = usePageTab("tournament");
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
   const completeness = averageCoverage(quality);
   const toComplete = new Set(quality.issues.map((i) => i.matchId)).size;
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}>
-        <ChevronLeft size={15} /> Tournois
-      </button>
+      <BackButton fallbackLabel="Tournois" onFallback={onBack} style={{ marginBottom: 16 }} />
 
       <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
@@ -2151,7 +2171,9 @@ function TournamentRecordsTab({ tournament, players }) {
 // Période d'analyse d'une page (chaque page garde la sienne). ids = null : tout l'historique.
 // scope : { teamKey?, playerId?, allowLast?, allowRoster?, rosterSince? }
 function usePeriod(tournaments, scope = {}) {
-  const [period, setPeriod] = useState(ALL_PERIOD);
+  const { view, patchView } = useViewState();
+  const period = view.period || ALL_PERIOD;
+  const setPeriod = (next) => patchView({ period: next === ALL_PERIOD ? undefined : next });
   const { teamKey = null, playerId = null, allowLast = false, allowRoster = false, rosterSince = "" } = scope;
   const options = useMemo(() => periodOptions(tournaments, { teamKey, playerId, allowLast, allowRoster }), [tournaments, teamKey, playerId, allowLast, allowRoster]);
   // une période qui n'existe plus (tournoi supprimé…) revient à tout l'historique
@@ -2620,7 +2642,7 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
   if (!data) {
     return (
       <div>
-        <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={() => onBack(null)}><ChevronLeft size={15} /> Tournois</button>
+        <BackButton fallbackLabel="Tournois" onFallback={() => onBack(null)} style={{ marginBottom: 16 }} />
         <div className="vt-panel vt-cut-sm" style={{ padding: 20, color: "var(--text-dim)" }}>Match introuvable.</div>
       </div>
     );
@@ -2700,7 +2722,7 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
-        <button className="vt-btn vt-cut-sm" onClick={() => onBack(tournament.id)}><ChevronLeft size={15} /> {tournament.name}</button>
+        <BackButton fallbackLabel={tournament.name} onFallback={() => onBack(tournament.id)} />
         {canEdit && <button className="vt-btn vt-cut-sm" onClick={() => onEdit(tournament, match)}><Pencil size={14} /> Modifier le match</button>}
       </div>
 
@@ -2799,7 +2821,7 @@ function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onOpenTeam
     : <span style={{ color: v > 0 ? "var(--green)" : "var(--red)" }}>{v > 0 ? "+" : ""}{Math.round(v)}</span>);
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Classement</button>
+      <BackButton fallbackLabel="Classement" onFallback={onBack} style={{ marginBottom: 16 }} />
       <h1 className="vt-display" style={{ fontSize: 28, fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>Classement historique</h1>
       <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 16 }}>
         L'Elo de chaque joueur tel qu'il était à la fin d'un tournoi ou d'une saison. Tous les matchs sont rejoués dans l'ordre de leurs dates.
@@ -2925,7 +2947,7 @@ function DataQualityView({ tournaments, tournamentId = "", onSelectTournament, o
   );
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Tournois</button>
+      <BackButton fallbackLabel="Tournois" onFallback={onBack} style={{ marginBottom: 16 }} />
       <h1 className="vt-display" style={{ fontSize: 28, fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>Qualité des données</h1>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
         <label className="vt-label" htmlFor="vt-quality-scope">Tournoi</label>
@@ -3057,7 +3079,7 @@ function AgentDetail({ agent, tournaments, players, teamLogos, onSetLogo, onBack
   );
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Agents</button>
+      <BackButton fallbackLabel="Agents" onFallback={onBack} style={{ marginBottom: 16 }} />
       <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 20, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
         <AgentIcon agent={data.agent} teamLogos={teamLogos} onSetLogo={onSetLogo} size={64} />
         <div>
@@ -3223,7 +3245,7 @@ function MapDetail({ mapName, tournaments, teamLogos, onBack, onOpenTeam, onOpen
   ));
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Maps</button>
+      <BackButton fallbackLabel="Maps" onFallback={onBack} style={{ marginBottom: 16 }} />
       <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 20 }}>
         <h1 className="vt-display" style={{ fontSize: 30, fontWeight: 700, textTransform: "uppercase" }}>{mapName}</h1>
         <div style={{ fontSize: 13, color: "var(--text-dim)" }}>{d.played} map{d.played > 1 ? "s" : ""} jouée{d.played > 1 ? "s" : ""} · veto saisi sur {d.vetoMatches} match{d.vetoMatches > 1 ? "s" : ""}</div>
@@ -3841,7 +3863,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
     [teamKey, tournaments, players, organizations, playerElo],
   );
   const [editingRoster, setEditingRoster] = useState(false);
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = usePageTab("team");
   const history = data?.entry.history;
   // période des onglets Joueurs, Performances et Matchs (Aperçu, Histoire et Meilleurs 5 : tout l'historique)
   const rosterSince = useMemo(() => rosterSinceDate(data?.active || []), [data]);
@@ -3870,7 +3892,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
   if (!data) {
     return (
       <div>
-        <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Équipes</button>
+        <BackButton fallbackLabel="Équipes" onFallback={onBack} style={{ marginBottom: 16 }} />
         <div className="vt-panel vt-cut-sm" style={{ padding: 20, color: "var(--text-dim)" }}>Équipe introuvable.</div>
       </div>
     );
@@ -3889,7 +3911,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
 
   return (
     <div>
-      <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Équipes</button>
+      <BackButton fallbackLabel="Équipes" onFallback={onBack} style={{ marginBottom: 16 }} />
 
       <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 20 }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
@@ -4150,6 +4172,108 @@ function changedPlayers(before, after) {
   return after.filter((p) => previous.get(p.id) !== p);
 }
 
+// ---------- navigation ----------
+// Page affichée (elle vient de l'adresse : actualiser la garde), historique du navigateur et
+// défilement. Une entrée d'historique par page visitée (onglet et période compris), avec sa
+// position de défilement. history.state = { vt: index, prev: page d'avant } permet de
+// retrouver la page précédente même après une actualisation.
+function useAppNavigation(scrollPositions) {
+  const [view, setViewState] = useState(() => hashToView(window.location.hash) || { name: "leaderboard" });
+  const [initialNav] = useState(() => {
+    const st = window.history.state;
+    const idx = typeof st?.vt === "number" ? st.vt : 0;
+    const entries = [];
+    if (idx > 0 && st?.prev) entries[idx - 1] = { view: st.prev, scroll: 0 };
+    entries[idx] = { view, scroll: 0 };
+    return { idx, entries, mode: "replace", restoreScroll: null };
+  });
+  const nav = useRef(initialNav);
+  // page précédente pour le bouton retour (avec son onglet) ; null si inconnue
+  const [previousView, setPreviousView] = useState(() => initialNav.entries[initialNav.idx - 1]?.view || null);
+
+  // changement de page : nouvelle entrée d'historique
+  const setView = (next) => {
+    const n = nav.current;
+    const current = n.entries[n.idx]?.view;
+    if (current && viewToHash(current) === viewToHash(next)) return;
+    if (n.entries[n.idx]) n.entries[n.idx].scroll = window.scrollY;
+    n.idx += 1;
+    n.entries.length = n.idx;
+    n.entries[n.idx] = { view: next, scroll: 0 };
+    n.mode = "push";
+    n.restoreScroll = null;
+    setPreviousView(current || null);
+    setViewState(next);
+  };
+  // changement d'onglet ou de période : même entrée d'historique
+  const patchView = (patch) => {
+    const n = nav.current;
+    const next = { ...n.entries[n.idx].view, ...patch };
+    Object.keys(patch).forEach((k) => { if (next[k] === undefined) delete next[k]; });
+    n.entries[n.idx].view = next;
+    n.mode = "replace";
+    setViewState(next);
+  };
+
+  // Défilement à chaque changement de page (pas d'onglet) : retour en arrière → position
+  // d'origine ; sinon les listes gardent leur position, les pages de détail s'ouvrent en haut
+  const currentPage = pageKey(view);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const restore = nav.current.restoreScroll;
+      nav.current.restoreScroll = null;
+      if (restore !== null) window.scrollTo(0, restore);
+      else if (LIST_VIEWS.has(view.name)) window.scrollTo(0, scrollPositions.current[view.name] || 0);
+      else window.scrollTo(0, 0);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [currentPage]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // page → adresse : une nouvelle page ajoute une entrée à l'historique du navigateur, un
+  // changement d'onglet ou de période remplace l'entrée courante
+  useEffect(() => {
+    const n = nav.current;
+    const hash = viewToHash(view);
+    const state = { vt: n.idx, prev: n.entries[n.idx - 1]?.view || null };
+    if (n.mode === "push" && window.location.hash) window.history.pushState(state, "", hash);
+    else window.history.replaceState(state, "", hash);
+    n.mode = "replace";
+  }, [view]);
+
+  // adresse → page : boutons précédent / suivant du navigateur, ou adresse tapée à la main
+  useEffect(() => {
+    if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
+    const onNavigate = () => {
+      const n = nav.current;
+      const next = hashToView(window.location.hash) || { name: "leaderboard" };
+      const st = window.history.state;
+      // popstate puis hashchange pour le même déplacement : déjà traité
+      if (st?.vt === n.idx && n.entries[n.idx] && viewToHash(n.entries[n.idx].view) === viewToHash(next)) return;
+      if (n.entries[n.idx]) n.entries[n.idx].scroll = window.scrollY;
+      if (typeof st?.vt === "number") {
+        n.idx = st.vt;
+        if (st.prev && !n.entries[n.idx - 1]) n.entries[n.idx - 1] = { view: st.prev, scroll: 0 };
+        n.restoreScroll = n.entries[n.idx]?.scroll ?? null;
+      } else {
+        // adresse modifiée à la main : nouvelle entrée
+        n.idx += 1;
+        n.entries.length = n.idx;
+        n.restoreScroll = null;
+        window.history.replaceState({ vt: n.idx, prev: n.entries[n.idx - 1]?.view || null }, "", window.location.hash);
+      }
+      n.entries[n.idx] = { scroll: 0, ...n.entries[n.idx], view: next };
+      n.mode = "replace";
+      setPreviousView(n.entries[n.idx - 1]?.view || null);
+      setViewState((current) => (viewToHash(current) === viewToHash(next) ? current : next));
+    };
+    window.addEventListener("popstate", onNavigate);
+    window.addEventListener("hashchange", onNavigate);
+    return () => { window.removeEventListener("popstate", onNavigate); window.removeEventListener("hashchange", onNavigate); };
+  }, []);
+
+  return { view, setView, patchView, previousView };
+}
+
 // ---------- app ----------
 export default function App() {
   const [players, setPlayers] = useState([]);
@@ -4174,8 +4298,9 @@ export default function App() {
   const [saveError, setSaveError] = useState("");
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!supabase);
+  const scrollPositions = useRef({ leaderboard: 0, tournaments: 0, records: 0, teams: 0, agents: 0, maps: 0 });
   // la page affichée vient de l'adresse (#/joueur/…, #/equipe/…) : actualiser la garde
-  const [view, setView] = useState(() => hashToView(window.location.hash) || { name: "leaderboard" });
+  const { view, setView, patchView, previousView } = useAppNavigation(scrollPositions);
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState(null); // 'addPlayer' | 'editProfile' | 'correctStats' | 'addMatch' | 'import' | 'createTournament' | 'addTeam' | 'editTeam' | 'addTournamentMatch' | 'finishTournament' | null
   const [editingTeam, setEditingTeam] = useState(null);
@@ -4183,7 +4308,6 @@ export default function App() {
   const [sortKey, setSortKey] = useState("rating");
   const [sortDir, setSortDir] = useState("desc");
   const [dataFilters, setDataFilters] = useState(() => ({ ...DEFAULT_DATA_FILTERS, types: { ...DEFAULT_DATA_FILTERS.types } }));
-  const scrollPositions = useRef({ leaderboard: 0, tournaments: 0, records: 0, teams: 0, agents: 0, maps: 0 });
 
   // All writes are optimistic: the UI updates immediately, then Supabase is updated in the
   // background. Writes run one after another (never in parallel) so an older save can't land
@@ -4353,33 +4477,6 @@ export default function App() {
     return () => { cancelled = true; };
   }, [loadAttempt]);
 
-  // list views ("leaderboard", "tournaments") keep their own remembered scroll position;
-  // detail views ("player", "tournament") always open at the top
-  useEffect(() => {
-    const id = requestAnimationFrame(() => {
-      if (LIST_VIEWS.has(view.name)) window.scrollTo(0, scrollPositions.current[view.name] || 0);
-      else window.scrollTo(0, 0);
-    });
-    return () => cancelAnimationFrame(id);
-  }, [view]);
-
-  // page → adresse : chaque changement de page ajoute une entrée à l'historique du navigateur
-  useEffect(() => {
-    const hash = viewToHash(view);
-    if (window.location.hash === hash) return;
-    if (!window.location.hash) window.history.replaceState(null, "", hash);
-    else window.history.pushState(null, "", hash);
-  }, [view]);
-  // adresse → page : boutons précédent / suivant, lien ou favori
-  useEffect(() => {
-    const onNavigate = () => {
-      const next = hashToView(window.location.hash) || { name: "leaderboard" };
-      setView((current) => (viewToHash(current) === viewToHash(next) ? current : next));
-    };
-    window.addEventListener("popstate", onNavigate);
-    window.addEventListener("hashchange", onNavigate);
-    return () => { window.removeEventListener("popstate", onNavigate); window.removeEventListener("hashchange", onNavigate); };
-  }, []);
 
   const openPlayer = (id) => {
     scrollPositions.current.leaderboard = window.scrollY;
@@ -4824,6 +4921,28 @@ export default function App() {
   // tournoi du match ouvert dans la page Match (pour pouvoir le modifier depuis cette page)
   const matchTournament = view.name === "match" ? findMatch(tournaments, view.id)?.tournament || null : null;
   const editTournament = activeTournament || matchTournament;
+  // Nom d'une page pour le bouton retour : « Nova Esports · Matchs », « Masters 2024 »…
+  const viewTitle = (v) => {
+    const lists = { leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique" };
+    let title = lists[v.name] || "";
+    if (v.name === "quality" && v.id) title = `Qualité · ${tournaments.find((t) => t.id === v.id)?.name || "tournoi"}`;
+    if (v.name === "player") title = players.find((p) => p.id === v.id)?.name || "Joueur";
+    if (v.name === "tournament") title = tournaments.find((t) => t.id === v.id)?.name || "Tournoi";
+    if (v.name === "agent") title = v.agent;
+    if (v.name === "map") title = v.map;
+    if (v.name === "team") {
+      let name = organizations.find((o) => o.id === v.key)?.name || "";
+      if (!name) tournaments.forEach((t) => t.teams.forEach((team) => { if (orgKeyOf(team) === v.key) name = team.name; }));
+      title = name || "Équipe";
+    }
+    if (v.name === "match") {
+      const found = findMatch(tournaments, v.id);
+      const teamName = (id) => found?.tournament.teams.find((x) => x.id === id)?.name || "?";
+      title = found ? `${teamName(found.match.teamAId)} vs ${teamName(found.match.teamBId)}` : "Match";
+    }
+    const tab = v.tab ? tabLabel(v.name, v.tab) : "";
+    return tab ? `${title} · ${tab}` : title;
+  };
   const navigateTo = (next) => {
     if (LIST_VIEWS.has(view.name)) scrollPositions.current[view.name] = window.scrollY;
     setView(next);
@@ -4832,6 +4951,8 @@ export default function App() {
   return (
     <CanEditContext.Provider value={canEdit}>
     <NavigateContext.Provider value={navigateTo}>
+    <ViewContext.Provider value={{ view, patchView }}>
+    <BackContext.Provider value={{ label: previousView ? viewTitle(previousView) : "", goBack: previousView ? () => window.history.back() : null }}>
     <div className="vt-root" style={{ paddingBottom: 60 }}>
       <Styles />
       <ConfirmHost>
@@ -5120,6 +5241,8 @@ export default function App() {
       )}
       </ConfirmHost>
     </div>
+    </BackContext.Provider>
+    </ViewContext.Provider>
     </NavigateContext.Provider>
     </CanEditContext.Provider>
   );

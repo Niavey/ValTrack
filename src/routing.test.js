@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { viewToHash, hashToView } from "./routing.js";
+import { viewToHash, hashToView, pageKey } from "./routing.js";
 
 describe("adresses des pages", () => {
   const views = [
@@ -20,5 +20,39 @@ describe("adresses des pages", () => {
     expect(hashToView("")).toBe(null);
     expect(hashToView("#/nimporte")).toBe(null);
     expect(hashToView("#/joueur")).toBe(null);
+  });
+});
+
+describe("onglets et période dans l'adresse", () => {
+  it("onglet en 3e segment, absent pour l'onglet par défaut", () => {
+    expect(viewToHash({ name: "player", id: "nova0", tab: "matches" })).toBe("#/joueur/nova0/matchs");
+    expect(viewToHash({ name: "player", id: "nova0", tab: "profile" })).toBe("#/joueur/nova0");
+    expect(viewToHash({ name: "team", key: "name:nova esports", tab: "best" })).toBe("#/equipe/name%3Anova%20esports/meilleurs-5");
+    expect(viewToHash({ name: "tournament", id: "t3", tab: "agents" })).toBe("#/tournoi/t3/agents");
+  });
+  it("période en paramètre, lisible", () => {
+    expect(viewToHash({ name: "agents", period: "type:Split T2" })).toBe("#/agents?periode=type:Split%20T2");
+    expect(viewToHash({ name: "team", key: "org_drx", tab: "players", period: "roster" })).toBe("#/equipe/org_drx/joueurs?periode=roster");
+    expect(viewToHash({ name: "maps", period: "all" })).toBe("#/maps");
+    // pas de période sur les autres pages
+    expect(viewToHash({ name: "tournament", id: "t1", period: "year:2025" })).toBe("#/tournoi/t1");
+  });
+  it("aller-retour avec onglet et période", () => {
+    [
+      { name: "player", id: "nova0", tab: "performance", period: "last:10" },
+      { name: "team", key: "name:team liquid", tab: "matches", period: "tournament:t-1" },
+      { name: "tournament", id: "t-1", tab: "records" },
+      { name: "agents", period: "year:2026" },
+      { name: "maps", period: "type:Split T2" },
+    ].forEach((v) => expect(hashToView(viewToHash(v))).toEqual(v));
+  });
+  it("anciennes adresses et onglet inconnu", () => {
+    expect(hashToView("#/joueur/nova0")).toEqual({ name: "player", id: "nova0" });
+    expect(hashToView("#/joueur/nova0/nimporte")).toEqual({ name: "player", id: "nova0" });
+    expect(hashToView("#/equipe/org_drx/apercu")).toEqual({ name: "team", key: "org_drx" });
+    expect(hashToView("#/agents?periode=year%3A2026")).toEqual({ name: "agents", period: "year:2026" });
+  });
+  it("clé de page sans onglet ni période", () => {
+    expect(pageKey({ name: "team", key: "org_drx", tab: "matches", period: "roster" })).toBe("#/equipe/org_drx");
   });
 });
