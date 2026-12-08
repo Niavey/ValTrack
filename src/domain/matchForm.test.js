@@ -73,3 +73,25 @@ describe("formulaire de match", () => {
     expect(buildMatchPayload(form).match.mapScores[0].veto).toEqual({ bans: [{ side: "A", map: "Bind" }] });
   });
 });
+
+describe("agents préremplis et IGL inconnu", () => {
+  const form = baseForm({
+    mapScores: [
+      { a: "13", b: "7", map: "Ascent", agents: { d1: "Jett", t1: "Omen" } },
+      { a: "13", b: "11", map: "Lotus", agents: { d1: "Jett", t1: "Omen" }, _prefilled: { d1: true, t1: true } },
+    ],
+    igl: { A: "unknown", B: "t1" },
+    date: "2025-05-02",
+  });
+  it("compte les agents préremplis et demande confirmation", () => {
+    expect(matchFormProgress(form).lineups.prefilled).toBe(2);
+    const out = buildMatchPayload(form);
+    expect(out.warnings.some((w) => w.includes("2 agents préremplis"))).toBe(true);
+  });
+  it("n'enregistre pas le marqueur de préremplissage, garde « IGL inconnu » et la date", () => {
+    const { match } = buildMatchPayload(form);
+    expect(match.mapScores.every((m) => !("_prefilled" in m))).toBe(true);
+    expect(match.mapScores[0].igl).toEqual({ A: "unknown", B: "t1" });
+    expect(match.date).toBe("2025-05-02");
+  });
+});

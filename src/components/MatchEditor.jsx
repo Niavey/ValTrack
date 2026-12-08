@@ -211,15 +211,26 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     const { lineupA: _a, lineupB: _b, ...rest } = r;
     return rest;
   }));
-  const setMapAgent = (idx, playerId, value) => setMapScores((list) => list.map((r, i) => (
-    i === idx ? { ...r, agents: { ...(r.agents || {}), [playerId]: value } } : r
-  )));
+  // Agents préremplis (copie de la map précédente ou agents habituels) : marqués « à vérifier »
+  // dans map._prefilled jusqu'à ce qu'ils soient modifiés ou validés. Jamais enregistré.
+  const withoutPrefilled = (r, ids) => {
+    if (!r._prefilled) return r;
+    const rest = Object.fromEntries(Object.entries(r._prefilled).filter(([pid]) => !ids.includes(pid)));
+    return { ...r, _prefilled: Object.keys(rest).length ? rest : undefined };
+  };
+  const setMapAgent = (idx, playerId, value, edited = true) => setMapScores((list) => list.map((r, i) => {
+    if (i !== idx) return r;
+    const next = { ...r, agents: { ...(r.agents || {}), [playerId]: value } };
+    return edited ? withoutPrefilled(next, [playerId]) : next;
+  }));
+  const validatePrefilled = (idx) => setMapScores((list) => list.map((r, i) => (i === idx ? withoutPrefilled(r, Object.keys(r._prefilled || {})) : r)));
   const fillMapAgents = (idx, pick) => setMapScores((list) => list.map((r, i) => {
     if (i !== idx) return r;
     const ids = [...resolvedMaps[idx].lineupA, ...resolvedMaps[idx].lineupB];
     const agents = { ...(r.agents || {}) };
-    ids.forEach((id) => { if (!agents[id]) { const a = pick(id); if (a) agents[id] = a; } });
-    return { ...r, agents };
+    const prefilled = { ...(r._prefilled || {}) };
+    ids.forEach((id) => { if (!agents[id]) { const a = pick(id); if (a) { agents[id] = a; prefilled[id] = true; } } });
+    return { ...r, agents, _prefilled: Object.keys(prefilled).length ? prefilled : undefined };
   }));
   const copyPreviousAgents = (idx) => fillMapAgents(idx, (id) => mapScores[idx - 1]?.agents?.[id] || "");
   const addMapRow = () => setMapScores((list) => [...list, { a: "", b: "" }]);
@@ -241,7 +252,11 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           if (!Object.values(prev).some(Boolean)) return;
           const ids = [...resolvedMaps[i].lineupA, ...resolvedMaps[i].lineupB];
           const agents = Object.fromEntries(ids.filter((pid) => prev[pid]).map((pid) => [pid, prev[pid]]));
-          if (Object.keys(agents).length) { r.agents = agents; changed = true; }
+          if (Object.keys(agents).length) {
+            r.agents = agents;
+            r._prefilled = Object.fromEntries(Object.keys(agents).map((pid) => [pid, true]));
+            changed = true;
+          }
         });
         return changed ? next : list;
       });
@@ -414,6 +429,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           const hasOverride = Array.isArray(m.lineupA) || Array.isArray(m.lineupB);
           const ids = [...resolved.lineupA, ...resolved.lineupB];
           const filled = ids.filter((id) => canonicalAgent(m.agents?.[id])).length;
+          const toCheck = ids.filter((id) => m._prefilled?.[id] && m.agents?.[id]).length;
           return (
             <div key={i} className="vt-panel vt-cut-sm" style={{ padding: "12px 14px", opacity: played ? 1 : 0.6 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -422,6 +438,12 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
                 {played && <span style={{ fontSize: 11, color: filled === ids.length && ids.length ? "var(--green)" : "var(--text-dim)" }}>agents {filled}/{ids.length}</span>}
                 {changes && <span style={{ fontSize: 11, color: "var(--gold)" }}>↺ {changes}</span>}
                 {sizeWarning && <span style={{ fontSize: 11, color: "var(--red)" }}>{sizeWarning}</span>}
+                {toCheck > 0 && (
+                  <span style={{ fontSize: 11, color: "var(--gold)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    {toCheck} prérempli{toCheck > 1 ? "s" : ""} — à vérifier
+                    <button type="button" className="vt-link" style={{ fontSize: 11 }} onClick={() => validatePrefilled(i)} title="Les agents préremplis de cette map sont corrects">Valider</button>
+                  </span>
+                )}
                 <span style={{ flex: 1 }} />
                 {i > 0 && <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => copyPreviousAgents(i)}>Copier la map {i}</button>}
                 <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "3px 7px", fontSize: 10 }} onClick={() => fillMapAgents(i, (id) => usualAgents.get(id) || "")} title="Remplit les cases vides avec l'agent le plus joué de chaque joueur">Agents habituels</button>
@@ -435,15 +457,18 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
                       {lineup.map((id) => {
                         const value = m.agents?.[id] || "";
                         const role = agentRole(value);
+                        const isPrefilled = Boolean(m._prefilled?.[id] && value);
                         return (
                           <label key={id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, minWidth: 0 }}>
                             <span title={nameOf(id)} style={{ width: 84, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nameOf(id)}</span>
                             <input
                               className="vt-input" list="vt-agent-list" placeholder={usualAgents.get(id) || "Agent"} aria-label={`Agent de ${nameOf(id)} sur la map ${i + 1}`}
-                              style={{ flex: "1 1 0", width: 0, minWidth: 0, padding: "4px 8px", fontSize: 12 }}
+                              title={isPrefilled ? "Prérempli — à vérifier" : undefined}
+                              data-prefilled={isPrefilled || undefined}
+                              style={{ flex: "1 1 0", width: 0, minWidth: 0, padding: "4px 8px", fontSize: 12, ...(isPrefilled ? { borderStyle: "dashed", borderColor: "var(--gold)", color: "var(--gold)" } : {}) }}
                               value={value}
                               onChange={(e) => setMapAgent(i, id, e.target.value)}
-                              onBlur={(e) => setMapAgent(i, id, canonicalAgent(e.target.value))}
+                              onBlur={(e) => setMapAgent(i, id, canonicalAgent(e.target.value), false)}
                               onKeyDown={focusNextInput}
                             />
                             <span style={{ width: 26, height: 26, flexShrink: 0, display: "inline-flex" }}>
@@ -588,6 +613,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         </RecapRow>
         <RecapRow label="Compos & agents" onEdit={() => goTo("lineups")}>
           <span style={{ color: progress.lineups.done ? "var(--green)" : "var(--text)" }}>{progress.lineups.filled}/{progress.lineups.total} agents renseignés</span>
+          {progress.lineups.prefilled > 0 && <span style={{ color: "var(--gold)" }}> · {progress.lineups.prefilled} prérempli{progress.lineups.prefilled > 1 ? "s" : ""} à vérifier</span>}
         </RecapRow>
         <RecapRow label="Stats" onEdit={() => goTo("stats")}>
           <span style={{ color: progress.stats.done ? "var(--green)" : "var(--text)" }}>{progress.stats.filled}/{progress.stats.total} joueurs avec des stats</span>
