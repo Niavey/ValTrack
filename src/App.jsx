@@ -30,7 +30,7 @@ import MatchEditor from "./components/MatchEditor.jsx";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
-import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
+import { filterOptions, FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 // Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
@@ -862,18 +862,10 @@ function ImportModal({ onClose, onImport }) {
   );
 }
 
-function DataFiltersPanel({ filters, onChange, tournaments }) {
-  const years = useMemo(() => [...new Set((tournaments || []).map(tournamentYear).filter(Boolean))].sort((a, b) => b.localeCompare(a)), [tournaments]);
-  // même ordre que l'Elo (un tournoi sans date est le plus récent), du plus récent au plus ancien
-  const tournamentOptions = useMemo(() => [...chronologicalTournaments(tournaments)].reverse(), [tournaments]);
-  const teams = useMemo(() => {
-    const names = new Map();
-    (tournaments || []).forEach((t) => (t.teams || []).forEach((team) => {
-      const key = normalizedTeamName(team.name);
-      if (key && !names.has(key)) names.set(key, team.name);
-    }));
-    return [...names.values()].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
-  }, [tournaments]);
+function DataFiltersPanel({ filters, onChange, tournaments, organizations = [] }) {
+  const { years, tournamentOptions, teams } = useMemo(() => filterOptions(tournaments, filters, organizations), [tournaments, filters, organizations]);
+  const selectedTournament = filters.tournamentId !== "all" && !tournamentOptions.some((t) => t.id === filters.tournamentId)
+    ? (tournaments || []).find((t) => t.id === filters.tournamentId) : null;
 
   const update = (patch) => onChange({ ...filters, ...patch });
   const toggleType = (type) => update({ types: { ...filters.types, [type]: !filters.types?.[type] } });
@@ -923,13 +915,15 @@ function DataFiltersPanel({ filters, onChange, tournaments }) {
           <select className="vt-select" style={{ width: "100%" }} value={filters.tournamentId} onChange={(e) => update({ tournamentId: e.target.value })}>
             <option value="all">Tous les tournois</option>
             {tournamentOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {selectedTournament && <option value={selectedTournament.id}>{selectedTournament.name} (hors filtres)</option>}
           </select>
         </Field>
 
         <Field label="Équipe">
           <select className="vt-select" style={{ width: "100%" }} value={filters.team} onChange={(e) => update({ team: e.target.value })}>
             <option value="all">Toutes les équipes</option>
-            {teams.map((team) => <option key={team} value={team}>{team}</option>)}
+            {teams.map((team) => <option key={team.key} value={team.key}>{team.name}</option>)}
+            {filters.team !== "all" && !teams.some((t) => t.key === filters.team) && <option value={filters.team}>Équipe hors filtres</option>}
           </select>
         </Field>
       </div>
@@ -2108,7 +2102,7 @@ function RankedCountList({ title, rows, countKey, unit }) {
   );
 }
 
-function RecordsView({ tournaments, players, filters, onFiltersChange }) {
+function RecordsView({ tournaments, players, organizations = [], filters, onFiltersChange }) {
   const scopedTournaments = useMemo(() => filterTournamentScope(tournaments, filters, false), [tournaments, filters]);
   const eligibleIds = useMemo(() => eligiblePlayerIdsForFilters(scopedTournaments, filters), [scopedTournaments, filters]);
   const recordTournaments = useMemo(() => trimTournamentStatsForFilters(scopedTournaments, filters, eligibleIds), [scopedTournaments, filters, eligibleIds]);
@@ -2125,7 +2119,7 @@ function RecordsView({ tournaments, players, filters, onFiltersChange }) {
 
   return (
     <div>
-      <DataFiltersPanel filters={filters} onChange={onFiltersChange} tournaments={tournaments} />
+      <DataFiltersPanel filters={filters} onChange={onFiltersChange} tournaments={tournaments} organizations={organizations} />
       <InfoTip label="Comment sont choisis les records ?" style={{ marginBottom: 20 }}>
         Meilleure et plus faible performance d'un joueur sur un seul match, tous tournois confondus.
         Le format (BO3/BO5) est déterminé par le nombre de maps gagnées par l'équipe qui l'emporte.
@@ -4384,7 +4378,7 @@ export default function App() {
           })}
         </nav>
 
-        {view.name === "records" && <RecordsView tournaments={tournaments} players={players} filters={dataFilters} onFiltersChange={setDataFilters} />}
+        {view.name === "records" && <RecordsView tournaments={tournaments} players={players} organizations={organizations} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
         {view.name === "agents" && (
           <AgentsView tournaments={tournaments} players={players} teamLogos={teamLogos} onSetLogo={canEdit ? setLogo : undefined}
@@ -4451,7 +4445,7 @@ export default function App() {
               {canEdit && <button className="vt-btn vt-cut-sm" onClick={() => setModal("import")}><Upload size={14} /> Importer</button>}
               {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => setModal("addPlayer")}><Plus size={14} /> Joueur</button>}
             </div>
-            <DataFiltersPanel filters={dataFilters} onChange={setDataFilters} tournaments={tournaments} />
+            <DataFiltersPanel filters={dataFilters} onChange={setDataFilters} tournaments={tournaments} organizations={organizations} />
             <Leaderboard
               players={filteredLeaderboardPlayers}
               query={query}

@@ -1,5 +1,6 @@
 import { computeMvpMjCounts } from "./records.js";
 import { num, emptyStats, hasStatValue, applyMatchToStats } from "./stats.js";
+import { orgKeyOf, chronologicalTournaments } from "./elo.js";
 
 // ---------- classement / records filters ----------
 export const FILTER_TYPES = ["Split", "Split T2", "Masters", "Champions"];
@@ -9,7 +10,7 @@ export const DEFAULT_DATA_FILTERS = {
   types: { Split: true, "Split T2": true, Masters: true, Champions: true },
   year: "all",
   tournamentId: "all",
-  team: "all",
+  team: "all", // clé d'organisation (orgKeyOf) : suit l'équipe même après un changement de nom
 };
 
 export function tournamentYear(tournament) {
@@ -40,12 +41,29 @@ export function normalizedTeamName(name) {
   return String(name || "").trim().toLowerCase();
 }
 
+// une équipe de tournoi correspond au filtre si elle appartient à l'organisation choisie
+const teamMatchesFilter = (team, filters) => orgKeyOf(team) === filters.team;
+
 export function teamIdsMatchingFilter(tournament, filters) {
   if (filters.team === "all") return [];
-  const wanted = normalizedTeamName(filters.team);
-  return (tournament.teams || [])
-    .filter((team) => normalizedTeamName(team.name) === wanted)
-    .map((team) => team.id);
+  return (tournament.teams || []).filter((team) => teamMatchesFilter(team, filters)).map((team) => team.id);
+}
+
+// Options des filtres, dépendantes les unes des autres : l'année et les types limitent les
+// tournois proposés, et les équipes sont celles des tournois retenus.
+// Le nom affiché d'une équipe est celui de son organisation, sinon son nom le plus récent.
+export function filterOptions(tournaments, filters, organizations = []) {
+  const all = tournaments || [];
+  const years = [...new Set(all.map(tournamentYear).filter(Boolean))].sort((a, b) => b.localeCompare(a));
+  const base = { ...filters, tournamentId: "all" };
+  const tournamentOptions = [...chronologicalTournaments(all.filter((t) => tournamentPassesDataFilters(t, base)))].reverse();
+  const scope = all.filter((t) => tournamentPassesDataFilters(t, filters));
+  const names = new Map();
+  chronologicalTournaments(scope).forEach((t) => (t.teams || []).forEach((team) => names.set(orgKeyOf(team), team.name)));
+  organizations.forEach((o) => { if (names.has(o.id)) names.set(o.id, o.name); });
+  const teams = [...names].map(([key, name]) => ({ key, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+  return { years, tournamentOptions, teams };
 }
 
 export function filterTournamentScope(tournaments, filters, appliedOnly = false) {
@@ -66,9 +84,8 @@ export function filterTournamentScope(tournaments, filters, appliedOnly = false)
 export function playerIdsForSelectedTeam(tournament, filters) {
   if (filters.team === "all") return null;
   const ids = new Set();
-  const wanted = normalizedTeamName(filters.team);
   (tournament.teams || []).forEach((team) => {
-    if (normalizedTeamName(team.name) === wanted) {
+    if (teamMatchesFilter(team, filters)) {
       (team.playerIds || []).forEach((id) => ids.add(id));
     }
   });
