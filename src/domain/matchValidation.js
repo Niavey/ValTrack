@@ -1,11 +1,25 @@
 import { num } from "./stats.js";
+import { coherenceIssues } from "./matchRules.js";
+
+// Règles partagées avec la page Qualité : un joueur dans les deux équipes bloque
+// l'enregistrement ; le reste (score inhabituel, map bannie puis jouée, agent en double…)
+// demande une confirmation.
+const COHERENCE_MESSAGES = {
+  playerBothSides: (d) => `Compo : ${d}.`,
+  impossibleScore: (d) => `Score de map impossible au Valorant : ${d}.`,
+  bannedPlayed: (d) => `Veto : ${d}.`,
+  duplicateMap: (d) => `Maps : ${d}.`,
+  duplicateAgent: (d) => `Agents : ${d.replace(/^agent en double/, "même agent deux fois")}.`,
+  statOutOfRange: (d) => `Stats hors limites : ${d}.`,
+};
+const BLOCKING = new Set(["playerBothSides"]);
 
 const filled = (v) => v !== "" && v !== undefined && v !== null;
 
 // Vérifie un match AVANT enregistrement.
 //   errors   : bloquent l'enregistrement (données incohérentes)
 //   warnings : demandent une confirmation (cas rares mais possibles)
-// match : { teamAId, teamBId, winnerTeamId, mapScores (compos résolues), igl: { A, B } }
+// match : { teamAId, teamBId, winnerTeamId, mapScores (compos résolues), igl: { A, B }, bans?, stats? }
 export function validateMatch(match, { teamA = null, teamB = null } = {}) {
   const errors = [];
   const warnings = [];
@@ -49,6 +63,11 @@ export function validateMatch(match, { teamA = null, teamB = null } = {}) {
     const igl = match.igl?.[side];
     if (!igl || igl === "unknown" || !played.length) return;
     if (!played.some((m) => (m[key] || []).includes(igl))) errors.push(`L'IGL choisi pour ${name} n'a joué aucune map de ce match.`);
+  });
+
+  coherenceIssues({ played, bans: match.bans || [], stats: match.stats || {} }).forEach((i) => {
+    const message = (COHERENCE_MESSAGES[i.kind] || ((d) => d))(i.detail);
+    (BLOCKING.has(i.kind) ? errors : warnings).push(message);
   });
 
   return { errors, warnings, ok: errors.length === 0 };
