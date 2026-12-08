@@ -26,8 +26,10 @@ export function normalizeHeader(h) {
     .replace(/[^a-z0-9]/g, "");
 }
 
+// Codes ISO à 2 lettres. Exception : WL = Pays de Galles (pas de code ISO à 2 lettres ; drapeau gb-wls).
 export const COUNTRIES = [
   ["FR", "France"], ["BE", "Belgique"], ["CH", "Suisse"], ["GB", "Royaume-Uni"],
+  ["WL", "Pays de Galles"],
   ["DE", "Allemagne"], ["ES", "Espagne"], ["IT", "Italie"], ["PT", "Portugal"],
   ["NL", "Pays-Bas"], ["SE", "Suède"], ["DK", "Danemark"], ["NO", "Norvège"],
   ["FI", "Finlande"], ["PL", "Pologne"], ["TR", "Turquie"], ["RU", "Russie"],
@@ -334,6 +336,13 @@ export function getRank(players, key, playerId) {
   });
   const idx = sorted.findIndex((p) => p.id === playerId);
   return idx === -1 ? null : idx + 1;
+}
+
+// Classe du drapeau (flag-icons) pour un code pays
+const FLAG_CLASS_OVERRIDES = { WL: "gb-wls" };
+export function flagClass(code) {
+  const upper = String(code || "").toUpperCase();
+  return FLAG_CLASS_OVERRIDES[upper] || upper.toLowerCase();
 }
 
 export function countryLabel(code) {

@@ -29,7 +29,7 @@ import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { computeDataQuality, ISSUE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
-import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
+import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 
 // Mode lecture seule : la base n'accepte les modifications que d'un compte connecté
 // (securite-rls.sql). Sans connexion, tous les boutons de modification sont masqués.
@@ -59,7 +59,7 @@ function CountryFlag({ code, style = {} }) {
   if (!code || code.length !== 2) return null;
   return (
     <span
-      className={`fi fi-${code.toLowerCase()}`}
+      className={`fi fi-${flagClass(code)}`}
       style={{
         display: "inline-block",
         width: "1.35em",
