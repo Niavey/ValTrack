@@ -145,3 +145,36 @@ export function clubStatusesForPlayer(playerId, tournaments, players, options = 
   });
   return out.sort((a, b) => (a.level === "legend" ? 0 : 1) - (b.level === "legend" ? 0 : 1));
 }
+
+// Stats des joueurs avec l'équipe sur une période (matchIds) : id → stats (avec MVP et MJ).
+// Seuls les joueurs ayant joué au moins un match de la période apparaissent.
+export function teamMemberStatsInPeriod(key, tournaments, matchIds) {
+  const out = new Map();
+  const of = (id) => {
+    if (!out.has(id)) out.set(id, { stats: emptyStats(), mvp: 0, mj: 0, played: 0 });
+    return out.get(id);
+  };
+  chronologicalTournaments(tournaments).forEach((t) => {
+    const team = t.teams.find((x) => orgKeyOf(x) === key);
+    if (!team) return;
+    (t.matches || []).forEach((m) => {
+      if (matchIds && !matchIds.has(m.id)) return;
+      if (m.teamAId !== team.id && m.teamBId !== team.id) return;
+      const side = m.teamAId === team.id ? "A" : "B";
+      const teamA = t.teams.find((x) => x.id === m.teamAId);
+      const teamB = t.teams.find((x) => x.id === m.teamBId);
+      const participation = computeParticipation(m, teamA, teamB);
+      participation.forEach((p, id) => {
+        if (p.side !== side) return;
+        const s = of(id);
+        s.played += 1;
+        const row = m.stats?.[id];
+        if (hasAnyValue(row)) s.stats = applyMatchToStats(s.stats, row);
+      });
+      const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
+      if (mvpId && participation.get(mvpId)?.side === side) of(mvpId).mvp += 1;
+      if (mjId && participation.get(mjId)?.side === side) of(mjId).mj += 1;
+    });
+  });
+  return new Map([...out].map(([id, s]) => [id, { ...s.stats, mvp: s.mvp, mj: s.mj, played: s.played }]));
+}

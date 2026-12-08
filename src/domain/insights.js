@@ -203,7 +203,8 @@ function playerMatches(playerId, tournaments) {
 
 // ---------- splits d'un joueur ----------
 // Stats regroupées par équipe (organisation) et par type de tournoi.
-export function computePlayerSplits(playerId, tournaments) {
+// matchIds (facultatif) : seulement ces matchs ; l'Elo vient toujours de tout l'historique
+export function computePlayerSplits(playerId, tournaments, { matchIds = null } = {}) {
   const groups = { team: new Map(), type: new Map() };
   const eloDelta = new Map();
   (computeEloState(tournaments).players.get(playerId)?.history || []).forEach((h) => {
@@ -223,6 +224,7 @@ export function computePlayerSplits(playerId, tournaments) {
     if (d && (!g.last || d > g.last)) g.last = d;
   };
   playerMatches(playerId, tournaments).forEach((item) => {
+    if (matchIds && !matchIds.has(item.m.id)) return;
     if (item.team) add(groups.team, orgKeyOf(item.team), item.team.name, item);
     add(groups.type, item.t.type || "Autre", item.t.type || "Autre", item);
   });
