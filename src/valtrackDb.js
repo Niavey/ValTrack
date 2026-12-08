@@ -1,7 +1,7 @@
 import { sortTournamentMatches } from "./domain/matchOrder.js";
 import { supabase, isSupabaseConfigured } from "./supabaseClient";
 
-const PAGE_SIZE = 250;
+const PAGE_SIZE = 1000;
 
 const TEAM_LOGO_BUCKET = "team-logos";
 
@@ -90,35 +90,64 @@ function throwIfError(error) {
   if (error) throw error;
 }
 
+// Au plus 3 requêtes Supabase en même temps : assez pour ne plus attendre chaque table
+// l'une après l'autre, sans lancer d'un coup des dizaines de grosses requêtes.
+export const MAX_PARALLEL_REQUESTS = 3;
+let running = 0;
+const waiting = [];
+function limited(task) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      running += 1;
+      Promise.resolve().then(task).then(resolve, reject).finally(() => {
+        running -= 1;
+        const next = waiting.shift();
+        if (next) next();
+      });
+    };
+    if (running < MAX_PARALLEL_REQUESTS) start(); else waiting.push(start);
+  });
+}
+
+// Lit toute une table, page par page. La 1re page donne le nombre total de lignes (count) :
+// les pages suivantes partent alors en parallèle (dans la limite ci-dessus). La taille d'une
+// page est celle que le serveur a vraiment renvoyée, pour ne jamais sauter de lignes si
+// Supabase limite le nombre de lignes par réponse.
 async function fetchAll(table, columns = "*", applyFilter = null) {
   ensureConfigured();
-  console.log(`[ValTrack] Chargement de ${table}...`);
-
-  const out = [];
-  let from = 0;
-
-  while (true) {
-    let query = supabase.from(table).select(columns);
-    if (applyFilter) query = applyFilter(query);
-    for (const key of ORDER_KEYS[table] || []) {
-      query = query.order(key, { ascending: true });
-    }
-
-    const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
-
+  const started = performance.now();
+  const query = (withCount) => {
+    let q = supabase.from(table).select(columns, withCount ? { count: "exact" } : undefined);
+    if (applyFilter) q = applyFilter(q);
+    for (const key of ORDER_KEYS[table] || []) q = q.order(key, { ascending: true });
+    return q;
+  };
+  const page = async (from, size, withCount = false) => {
+    const { data, error, count } = await limited(() => query(withCount).range(from, from + size - 1));
     if (error) {
       console.error(`[ValTrack] ERREUR sur ${table}:`, error);
       throw new Error(`Erreur pendant le chargement de "${table}" : ${error.message}`);
     }
+    return { rows: data || [], count };
+  };
 
-    const rows = data || [];
-    out.push(...rows);
-
-    if (rows.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
+  const first = await page(0, PAGE_SIZE, true);
+  const out = [...first.rows];
+  const step = first.rows.length;
+  if (step > 0 && Number.isFinite(first.count) && first.count > step) {
+    const offsets = [];
+    for (let from = step; from < first.count; from += step) offsets.push(from);
+    const pages = await Promise.all(offsets.map((from) => page(from, step)));
+    pages.forEach((p) => out.push(...p.rows));
+  } else if (step > 0 && !Number.isFinite(first.count)) {
+    // total inconnu : lecture page par page jusqu'à une page incomplète
+    for (let from = step; ; from += step) {
+      const { rows } = await page(from, step);
+      out.push(...rows);
+      if (rows.length < step) break;
+    }
   }
-
-  console.log(`[ValTrack] ${table} terminé : ${out.length} lignes`);
+  console.log(`[ValTrack] ${table} : ${out.length} lignes en ${Math.round(performance.now() - started)} ms`);
   return out;
 }
 
@@ -213,7 +242,7 @@ let teamIglEnabled = false;
 export const hasTeamIgl = () => teamIglEnabled;
 
 async function detectTeamIgl() {
-  const { error } = await supabase.from("tournament_teams").select("igl_id").limit(1);
+  const { error } = await limited(() => supabase.from("tournament_teams").select("igl_id").limit(1));
   teamIglEnabled = !error;
   if (error) console.info("[ValTrack] IGL de tournoi désactivé (script etape-igl-tournoi.sql non exécuté) :", error.message);
 }
@@ -224,7 +253,7 @@ let matchOrderEnabled = false;
 export const hasMatchOrder = () => matchOrderEnabled;
 
 async function detectMatchOrder() {
-  const { error } = await supabase.from("matches").select("match_date, sort_order").limit(1);
+  const { error } = await limited(() => supabase.from("matches").select("match_date, sort_order").limit(1));
   matchOrderEnabled = !error;
   if (error) console.info("[ValTrack] Date et ordre des matchs désactivés (script etape-ordre-matchs.sql non exécuté) :", error.message);
 }
@@ -248,7 +277,7 @@ const organizationToRow = (org) => ({
 });
 
 async function loadOrganizations() {
-  const { error } = await supabase.from("organizations").select("id").limit(1);
+  const { error } = await limited(() => supabase.from("organizations").select("id").limit(1));
   if (error) {
     // table absente (42P01 / PGRST205) : fonctionnalité désactivée, tout le reste marche
     organizationsEnabled = false;
@@ -266,7 +295,7 @@ let gameSettingsEnabled = false;
 export const hasGameSettings = () => gameSettingsEnabled;
 
 async function loadGameSettings() {
-  const { data, error } = await supabase.from("game_settings").select("key,value");
+  const { data, error } = await limited(() => supabase.from("game_settings").select("key,value"));
   if (error) {
     gameSettingsEnabled = false;
     console.info("[ValTrack] Réglages de jeu désactivés (script etape-e-reglages.sql non exécuté) :", error.message);
@@ -312,21 +341,25 @@ const statRowsForMatch = (match) =>
     updated_at: new Date().toISOString(),
   }));
 
-export async function loadValtrackData() {
+// Chargement en deux temps, 3 requêtes au plus en parallèle :
+//  1. l'essentiel (joueurs, réglages, organisations) → onEssential() : le classement carrière
+//     peut s'afficher sans attendre l'historique ;
+//  2. l'historique (tournois, équipes, matchs, stats de match) → résultat complet.
+// Tout est lancé d'un coup : la file d'attente sert les requêtes dans cet ordre de priorité.
+export async function loadValtrackData({ onEssential } = {}) {
   ensureConfigured();
+  const started = performance.now();
 
-  // Chargement séquentiel : évite de lancer plusieurs grosses requêtes
-  // Supabase/PostgreSQL en parallèle au démarrage.
-  const playerRows = await fetchAll("players");
-  const tournamentRows = await fetchAll("tournaments");
-  const teamRows = await fetchAll("tournament_teams");
-  const matchRows = await fetchAll("matches");
-  const statRows = await fetchAll("match_player_stats");
-  const hiddenRows = await fetchAll("hidden_teams");
-  const organizations = await loadOrganizations();
-  await detectTeamIgl();
-  await detectMatchOrder();
-  const gameSettings = await loadGameSettings();
+  const essential = Promise.all([
+    fetchAll("players"), fetchAll("hidden_teams"), loadOrganizations(), loadGameSettings(), detectTeamIgl(), detectMatchOrder(),
+  ]);
+  const history = Promise.all([
+    fetchAll("tournaments"), fetchAll("tournament_teams"), fetchAll("matches"), fetchAll("match_player_stats"),
+  ]);
+  // évite un avertissement « promesse rejetée non gérée » si l'essentiel échoue avant
+  history.catch(() => {});
+
+  const [playerRows, hiddenRows, organizations, gameSettings] = await essential;
 
   // Les logos ne sont plus chargés ici : ils sont récupérés en arrière-plan
   // après l'affichage de l'application pour ne pas bloquer le démarrage.
@@ -339,6 +372,14 @@ export async function loadValtrackData() {
     stats: r.stats || {},
     prevStats: r.prev_stats || null,
   }));
+
+  const hiddenTeams = hiddenRows.map((r) => r.team_key);
+  const flags = { organizationsEnabled, teamIglEnabled, matchOrderEnabled, gameSettingsEnabled };
+  console.info(`[ValTrack] Essentiel chargé en ${Math.round(performance.now() - started)} ms`);
+  if (typeof onEssential === "function") onEssential({ players, hiddenTeams, organizations, gameSettings, ...flags });
+
+  const [tournamentRows, teamRows, matchRows, statRows] = await history;
+  console.info(`[ValTrack] Historique chargé en ${Math.round(performance.now() - started)} ms`);
 
   const statsByMatch = new Map();
   for (const row of statRows) {
@@ -393,9 +434,7 @@ export async function loadValtrackData() {
     finished: Boolean(r.finished),
   }));
 
-  const hiddenTeams = hiddenRows.map((r) => r.team_key);
-
-  return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, organizationsEnabled, teamIglEnabled, matchOrderEnabled, gameSettings, gameSettingsEnabled };
+  return { players, tournaments, teamLogos: {}, hiddenTeams, organizations, gameSettings, ...flags };
 }
 
 export async function loadTeamLogosDb(onLogo, onBatch) {
