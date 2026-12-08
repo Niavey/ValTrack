@@ -1,6 +1,6 @@
 import { num, emptyStats, applyMatchToStats } from "./stats.js";
 import { isPlayedMap, computeParticipation } from "./participation.js";
-import { chronologicalTournaments, orgKeyOf, matchWinnerTeamId, computeEloState } from "./elo.js";
+import { chronologicalMatches, orgKeyOf, matchWinnerTeamId, computeEloState } from "./elo.js";
 import { collectAgentMaps } from "./agents.js";
 import { getVeto } from "./maps.js";
 
@@ -14,14 +14,14 @@ const hasAnyValue = (row) => Object.values(row || {}).some((v) => v !== "" && v 
 // Matchs d'une organisation, dans l'ordre chronologique : { t, m, side, team, opponent }
 function teamMatches(key, tournaments) {
   const out = [];
-  chronologicalTournaments(tournaments).forEach((t) => (t.matches || []).forEach((m) => {
+  chronologicalMatches(tournaments).forEach(({ t, m }) => {
     ["A", "B"].forEach((side) => {
       const team = t.teams.find((x) => x.id === (side === "A" ? m.teamAId : m.teamBId));
       if (!team || orgKeyOf(team) !== key) return;
       const opponent = t.teams.find((x) => x.id === (side === "A" ? m.teamBId : m.teamAId)) || null;
       out.push({ t, m, side, team, opponent });
     });
-  }));
+  });
   return out;
 }
 
@@ -188,7 +188,7 @@ export function playerRatingSeries(playerId, tournaments) {
 // Matchs joués par un joueur : { t, m, side, team, opponent, row, won }
 function playerMatches(playerId, tournaments) {
   const out = [];
-  chronologicalTournaments(tournaments).forEach((t) => (t.matches || []).forEach((m) => {
+  chronologicalMatches(tournaments).forEach(({ t, m }) => {
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
     const p = computeParticipation(m, teamA, teamB).get(playerId);
@@ -197,7 +197,7 @@ function playerMatches(playerId, tournaments) {
     const opponent = p.side === "A" ? teamB : teamA;
     const winnerId = matchWinnerTeamId(m);
     out.push({ t, m, side: p.side, team, opponent, row: m.stats?.[playerId], won: winnerId ? winnerId === team?.id : null });
-  }));
+  });
   return out;
 }
 

@@ -98,6 +98,41 @@ export function chronologicalTournaments(tournaments) {
   });
 }
 
+// ---------- chronologie unique de tous les matchs ----------
+// Les tournois peuvent se chevaucher (un Masters pendant un Split) : on ne rejoue donc pas un
+// tournoi entier avant le suivant, mais tous les matchs dans l'ordre de leurs dates.
+// Événements : { kind: "match", t, m } et { kind: "close", t } (fin du tournoi : bonus de
+// victoire, photo du classement). Tri : date (vide = le plus récent, comme pour les tournois),
+// puis ordre des tournois, puis match avant clôture, puis ordre des matchs dans le tournoi.
+const NO_DATE = "\uffff";
+const timelineCache = new WeakMap();
+
+export function chronologicalEvents(tournaments) {
+  const key = tournaments || [];
+  if (!timelineCache.has(key)) timelineCache.set(key, buildTimeline(key));
+  return timelineCache.get(key);
+}
+
+function buildTimeline(tournaments) {
+  const events = [];
+  chronologicalTournaments(tournaments).forEach((t, tIndex) => {
+    let last = t.date || NO_DATE;
+    (t.matches || []).forEach((m, mIndex) => {
+      const date = m.date || t.date || NO_DATE;
+      if (date > last) last = date;
+      events.push({ kind: "match", t, m, date, tIndex, order: mIndex });
+    });
+    // clôture : à la date du dernier match du tournoi
+    events.push({ kind: "close", t, date: last, tIndex, order: Infinity });
+  });
+  return events.sort((a, b) => a.date.localeCompare(b.date) || a.tIndex - b.tIndex || a.order - b.order);
+}
+
+// Matchs dans l'ordre chronologique global : [{ t, m }]
+export function chronologicalMatches(tournaments) {
+  return chronologicalEvents(tournaments).filter((e) => e.kind === "match");
+}
+
 // Ce qui s'est passé AVANT un match (ou avant la fin d'un tournoi si matchId est vide) :
 // renvoie isBefore(tournamentId, matchId?) pour limiter une suggestion aux données
 // antérieures. Sans matchId, un élément du tournoi lui-même (IGL d'équipe) ne compte pas.
@@ -183,98 +218,112 @@ function computeEloStateUncached(tournaments, config) {
     return teams.get(key);
   };
 
-  chronologicalTournaments(tournaments).forEach((t) => {
-    (t.matches || []).forEach((m) => {
-      const teamA = t.teams.find((x) => x.id === m.teamAId);
-      const teamB = t.teams.find((x) => x.id === m.teamBId);
-      if (!teamA || !teamB) return;
-      const winnerId = matchWinnerTeamId(m);
-      if (!winnerId) return;
+  const replayMatch = (t, m) => {
+    const teamA = t.teams.find((x) => x.id === m.teamAId);
+    const teamB = t.teams.find((x) => x.id === m.teamBId);
+    if (!teamA || !teamB) return;
+    const winnerId = matchWinnerTeamId(m);
+    if (!winnerId) return;
 
-      const totalMaps = playedMaps(m.mapScores).length;
-      const participation = computeParticipation(m, teamA, teamB);
-      const sides = { A: teamA, B: teamB };
-      const lineup = {};
-      for (const side of ["A", "B"]) {
-        let ids = [...participation.entries()].filter(([, p]) => p.side === side).map(([id, p]) => ({ id, maps: p.maps }));
-        // match sans stats ni compo : on prend l'effectif de l'équipe
-        if (ids.length === 0) ids = sides[side].playerIds.map((id) => ({ id, maps: 0 }));
-        lineup[side] = ids;
-      }
-      if (lineup.A.length === 0 || lineup.B.length === 0) return;
-
-      // force de chaque équipe = moyenne des Elo, pondérée par les maps jouées
-      const strength = (ids) => {
-        let sum = 0, weight = 0;
-        ids.forEach(({ id, maps }) => { const w = maps || 1; sum += playerEntry(id).elo * w; weight += w; });
-        return sum / weight;
-      };
-      const strengthA = strength(lineup.A);
-      const strengthB = strength(lineup.B);
-      const expectedA = 1 / (1 + Math.pow(10, (strengthB - strengthA) / config.scale));
-      const actualA = winnerId === teamA.id ? 1 : 0;
-      const baseA = config.k * getStompMultiplier(m.mapScores) * (actualA - expectedA);
-
-      for (const side of ["A", "B"]) {
-        const won = (side === "A") === (actualA === 1);
-        const base = side === "A" ? baseA : -baseA;
-        const opponent = side === "A" ? teamB : teamA;
-        const ratings = lineup[side]
-          .map(({ id }) => m.stats?.[id]?.rating)
-          .filter(hasRating)
-          .map(num);
-        const avgRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : 0;
-
-        let teamDeltaSum = 0, teamWeight = 0;
-        lineup[side].forEach(({ id, maps }) => {
-          const entry = playerEntry(id);
-          const coef = participationCoefficient(maps, totalMaps, config);
-          const rating = hasRating(m.stats?.[id]?.rating) ? num(m.stats[id].rating) : null;
-          const perf = ratingAdjustment(rating, avgRating, config);
-          // une bonne perf fait gagner un peu plus… et perdre un peu moins
-          const delta = base * coef * (won ? 1 + perf : 1 - perf);
-          const before = entry.elo;
-          entry.elo = clamp(before + delta);
-          entry.history.push({
-            type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label,
-            teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
-            delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
-          });
-          const w = maps || 1;
-          teamDeltaSum += (entry.elo - before) * w;
-          teamWeight += w;
-        });
-
-        teamEntry(sides[side]).history.push({
-          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
-          result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
-          strengthBefore: side === "A" ? strengthA : strengthB,
-          opponentStrengthBefore: side === "A" ? strengthB : strengthA,
-          expected: side === "A" ? expectedA : 1 - expectedA,
-        });
-      }
-    });
-
-    // bonus de victoire en tournoi, pondéré par la part des maps du tournoi jouées par chacun
-    if (t.finished && t.winnerTeamId) {
-      const winnerTeam = t.teams.find((x) => x.id === t.winnerTeamId);
-      if (winnerTeam) {
-        const bonus = config.tournamentBonus[t.type] ?? 0;
-        const shares = tournamentParticipation(t, winnerTeam);
-        winnerTeam.playerIds.forEach((id) => {
-          const share = shares.get(id) || 0;
-          if (share <= 0) return;
-          const entry = playerEntry(id);
-          const before = entry.elo;
-          entry.elo = clamp(before + bonus * share);
-          entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: t.date || "", teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
-        });
-        teamEntry(winnerTeam).history.push({ type: "trophy", tournamentId: t.id, date: t.date || "", tournamentName: t.name, tournamentType: t.type, delta: bonus });
-      }
+    const totalMaps = playedMaps(m.mapScores).length;
+    const participation = computeParticipation(m, teamA, teamB);
+    const sides = { A: teamA, B: teamB };
+    const lineup = {};
+    for (const side of ["A", "B"]) {
+      let ids = [...participation.entries()].filter(([, p]) => p.side === side).map(([id, p]) => ({ id, maps: p.maps }));
+      // match sans stats ni compo : on prend l'effectif de l'équipe
+      if (ids.length === 0) ids = sides[side].playerIds.map((id) => ({ id, maps: 0 }));
+      lineup[side] = ids;
     }
-  });
+    if (lineup.A.length === 0 || lineup.B.length === 0) return;
 
-  return { players, teams };
+    // force de chaque équipe = moyenne des Elo, pondérée par les maps jouées
+    const strength = (ids) => {
+      let sum = 0, weight = 0;
+      ids.forEach(({ id, maps }) => { const w = maps || 1; sum += playerEntry(id).elo * w; weight += w; });
+      return sum / weight;
+    };
+    const strengthA = strength(lineup.A);
+    const strengthB = strength(lineup.B);
+    const expectedA = 1 / (1 + Math.pow(10, (strengthB - strengthA) / config.scale));
+    const actualA = winnerId === teamA.id ? 1 : 0;
+    const baseA = config.k * getStompMultiplier(m.mapScores) * (actualA - expectedA);
+
+    for (const side of ["A", "B"]) {
+      const won = (side === "A") === (actualA === 1);
+      const base = side === "A" ? baseA : -baseA;
+      const opponent = side === "A" ? teamB : teamA;
+      const ratings = lineup[side]
+        .map(({ id }) => m.stats?.[id]?.rating)
+        .filter(hasRating)
+        .map(num);
+      const avgRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : 0;
+
+      let teamDeltaSum = 0, teamWeight = 0;
+      lineup[side].forEach(({ id, maps }) => {
+        const entry = playerEntry(id);
+        const coef = participationCoefficient(maps, totalMaps, config);
+        const rating = hasRating(m.stats?.[id]?.rating) ? num(m.stats[id].rating) : null;
+        const perf = ratingAdjustment(rating, avgRating, config);
+        // une bonne perf fait gagner un peu plus… et perdre un peu moins
+        const delta = base * coef * (won ? 1 + perf : 1 - perf);
+        const before = entry.elo;
+        entry.elo = clamp(before + delta);
+        entry.history.push({
+          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label,
+          teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
+          delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
+        });
+        const w = maps || 1;
+        teamDeltaSum += (entry.elo - before) * w;
+        teamWeight += w;
+      });
+
+      teamEntry(sides[side]).history.push({
+        type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
+        result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
+        strengthBefore: side === "A" ? strengthA : strengthB,
+        opponentStrengthBefore: side === "A" ? strengthB : strengthA,
+        expected: side === "A" ? expectedA : 1 - expectedA,
+      });
+    }
+  };
+
+  // Fin d'un tournoi : bonus de victoire (pondéré par la part des maps du tournoi jouées par
+  // chacun), puis photo du classement à ce moment-là (classement historique).
+  const snapshots = [];
+  const closeTournament = (t, date) => {
+    const winnerTeam = t.finished && t.winnerTeamId ? t.teams.find((x) => x.id === t.winnerTeamId) : null;
+    if (winnerTeam) {
+      const bonus = config.tournamentBonus[t.type] ?? 0;
+      const shares = tournamentParticipation(t, winnerTeam);
+      winnerTeam.playerIds.forEach((id) => {
+        const share = shares.get(id) || 0;
+        if (share <= 0) return;
+        const entry = playerEntry(id);
+        const before = entry.elo;
+        entry.elo = clamp(before + bonus * share);
+        entry.history.push({ type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? t.date || "" : date, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
+      });
+      teamEntry(winnerTeam).history.push({ type: "trophy", tournamentId: t.id, date: t.date || "", tournamentName: t.name, tournamentType: t.type, delta: bonus });
+    }
+    snapshots.push({
+      tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? "" : date, finished: Boolean(t.finished),
+      // par joueur déjà classé : Elo, meilleur Elo atteint jusque-là, dernière équipe, matchs joués
+      players: new Map([...players].filter(([, e]) => e.history.length).map(([id, e]) => {
+        const lastMatch = [...e.history].reverse().find((h) => h.type === "match");
+        return [id, {
+          elo: e.elo,
+          peak: Math.max(...e.history.map((h) => h.eloAfter)),
+          teamName: lastMatch?.teamName || "", orgKey: lastMatch?.orgKey || null,
+          matches: e.history.filter((h) => h.type === "match").length,
+        }];
+      })),
+    });
+  };
+
+  chronologicalEvents(tournaments).forEach((e) => (e.kind === "match" ? replayMatch(e.t, e.m) : closeTournament(e.t, e.date)));
+  return { players, teams, snapshots };
 }
 
 // Les 5 joueurs principaux d'une organisation : son dernier tournoi, classés par maps jouées
