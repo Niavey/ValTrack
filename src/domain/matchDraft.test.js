@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { draftKey, readDraft, writeDraft, clearDraft } from "./matchDraft.js";
+import { draftKey, readDraft, writeDraft, clearDraft, clearSavedMatchDrafts } from "./matchDraft.js";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; };
 
@@ -20,5 +20,22 @@ describe("brouillon de match", () => {
     const broken = { getItem: () => { throw new Error("bloqué"); }, setItem: () => { throw new Error("plein"); } };
     expect(readDraft("k", broken)).toBe(null);
     expect(() => writeDraft("k", {}, broken)).not.toThrow();
+  });
+});
+
+describe("brouillon effacé après la sauvegarde confirmée", () => {
+  it("efface le brouillon du match et le brouillon « nouveau match » qui porte son identifiant", () => {
+    const s = memory();
+    writeDraft(draftKey("t1", "m1"), { label: "A", matchId: "m1" }, s);
+    writeDraft(draftKey("t1"), { label: "B", matchId: "m2" }, s);
+    clearSavedMatchDrafts("t1", "m2", s);
+    expect(readDraft(draftKey("t1"), s)).toBe(null);
+    expect(readDraft(draftKey("t1", "m1"), s)).not.toBe(null);
+  });
+  it("garde un autre nouveau match en cours de saisie", () => {
+    const s = memory();
+    writeDraft(draftKey("t1"), { label: "C", matchId: "m3" }, s);
+    clearSavedMatchDrafts("t1", "m2", s);
+    expect(readDraft(draftKey("t1"), s)?.data.label).toBe("C");
   });
 });

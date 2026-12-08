@@ -8,7 +8,8 @@ import { computeBestFive } from "./bestFive.js";
 // et équipe-type. Tout est calculé à partir des matchs : rien n'est enregistré.
 
 export const TOURNAMENT_AWARDS_CONFIG = {
-  minShare: 0.5, // il faut avoir joué au moins la moitié des matchs de son équipe
+  minShare: 0.5,        // il faut avoir joué au moins la moitié des matchs de son équipe
+  minRatingShare: 0.7,  // et avoir un Rating saisi sur au moins 70 % de ses matchs joués
 };
 
 const filled = (v) => v !== "" && v !== undefined && v !== null;
@@ -39,11 +40,16 @@ export function computeTournamentPlayers(t) {
   return [...rows.values()].map((r) => ({ ...r, teamMatches: teamMatches.get(r.teamId) || 0 }));
 }
 
-const eligible = (r, config) => r.matches >= Math.ceil(config.minShare * r.teamMatches) && filled(r.stats.rating);
+// nombre de matchs où le Rating a été saisi (compteur des moyennes de stats.js)
+export const ratingCount = (r) => num(r.stats._ratingCount);
+const eligible = (r, config) => r.matches >= Math.ceil(config.minShare * r.teamMatches)
+  && filled(r.stats.rating)
+  && ratingCount(r) >= Math.ceil(config.minRatingShare * r.matches);
 const byRating = (a, b) => num(b.stats.rating) - num(a.stats.rating) || num(b.stats.acs) - num(a.stats.acs) || b.matches - a.matches;
 
 // MVP du tournoi : le meilleur Rating de l'équipe qui a gagné le tournoi
-// (parmi ceux qui ont joué au moins la moitié de ses matchs). null tant qu'il n'y a pas de vainqueur.
+// (parmi ceux qui ont joué au moins la moitié de ses matchs, avec un Rating saisi sur au moins
+// 70 % de leurs matchs : un Rating sur un seul match n'est pas représentatif). null tant qu'il n'y a pas de vainqueur.
 export function tournamentMvp(t, players = computeTournamentPlayers(t), config = TOURNAMENT_AWARDS_CONFIG) {
   if (!t.winnerTeamId) return null;
   const candidates = players.filter((r) => r.teamId === t.winnerTeamId && eligible(r, config)).sort(byRating);

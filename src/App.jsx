@@ -23,6 +23,7 @@ import { computeBestFive, BEST_FIVE_CONFIG } from "./domain/bestFive.js";
 import { isPlayedMap, substitutionSummary } from "./domain/participation.js";
 import { viewToHash, hashToView } from "./routing.js";
 import { sortTournamentMatches, nextMatchOrder, moveMatch, canMoveMatch } from "./domain/matchOrder.js";
+import { clearSavedMatchDrafts } from "./domain/matchDraft.js";
 import { saveKey, fullMatchKeys, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
@@ -1988,7 +1989,8 @@ function TournamentAwards({ tournament, players, agentPlays, teamLogos, onOpenPl
         </div>
       </div>
       <InfoTip label="Comment sont choisis le MVP et l'équipe-type ?" style={{ marginTop: 8 }}>
-        Il faut avoir joué au moins {share} % des matchs de son équipe et avoir un Rating saisi. MVP du tournoi : le
+        Il faut avoir joué au moins {share} % des matchs de son équipe et avoir un Rating saisi sur au moins
+        {" "}{Math.round(TOURNAMENT_AWARDS_CONFIG.minRatingShare * 100)} % de ses matchs. MVP du tournoi : le
         meilleur Rating de l'équipe qui gagne le tournoi. Équipe-type : le meilleur Rating du tournoi à chaque poste
         (Smoker, Duelliste, Initiateur, Sentinelle, Flex). Le poste est déduit des agents joués pendant le tournoi,
         sinon des agents joués jusqu'à la fin du tournoi.
@@ -3464,6 +3466,7 @@ function SplitsTable({ rows, firstLabel, onOpen, showPeriod }) {
     if (!num(g.stats.match)) return "—";
     if (key === "rating" && !num(g.stats._ratingCount)) return "—";
     if (key === "kast" && !num(g.stats._kastCount)) return "—";
+    if (key === "acs" && !num(g.stats._acsCount)) return "—";
     return fmtStat(g.stats[key], { decimals, suffix });
   };
   return (
@@ -4084,6 +4087,10 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   // l'historique (tournois, matchs) arrive après l'essentiel : en attendant, lecture seule
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  // échec du chargement : la modification reste bloquée tant qu'un nouvel essai n'a pas réussi
+  // (sinon on pourrait réécrire la base à partir de données incomplètes)
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveError, setSaveError] = useState("");
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!supabase);
@@ -4121,6 +4128,8 @@ export default function App() {
       .then(write)
       .then(() => {
         setHasSaved(true);
+        // match bien enregistré : son brouillon local n'est plus utile
+        keys.forEach((k) => { const { kind, parts } = parseSaveKey(k); if (kind === "match") clearSavedMatchDrafts(parts[0], parts[1]); });
         const before = failedWrites.current;
         failedWrites.current = recordSuccess(before, keys, seq);
         if (failedWrites.current !== before) {
@@ -4206,6 +4215,7 @@ export default function App() {
 
     (async () => {
       try {
+        setLoadError("");
         if (!isSupabaseConfigured) {
           throw new Error("Supabase n'est pas configuré. Ajoute VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans .env.");
         }
@@ -4263,7 +4273,7 @@ export default function App() {
         setOrganizationsEnabled(Boolean(data.organizationsEnabled));
         setTeamIglEnabled(Boolean(data.teamIglEnabled));
         setMatchOrderEnabled(Boolean(data.matchOrderEnabled));
-        setSaveError("");
+        setHistoryLoaded(true);
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
         // progressivement sans empêcher le classement, la recherche ou les tris de fonctionner.
@@ -4278,14 +4288,14 @@ export default function App() {
         });
       } catch (error) {
         console.error("[ValTrack] Chargement Supabase impossible:", error);
-        if (!cancelled) setSaveError(`Chargement impossible : ${error?.message || String(error)}`);
+        if (!cancelled) setLoadError(error?.message || String(error));
       } finally {
-        if (!cancelled) { setLoaded(true); setHistoryLoaded(true); }
+        if (!cancelled) setLoaded(true);
       }
     })();
 
     return () => { cancelled = true; };
-  }, []);
+  }, [loadAttempt]);
 
   // list views ("leaderboard", "tournaments") keep their own remembered scroll position;
   // detail views ("player", "tournament") always open at the top
@@ -4730,8 +4740,9 @@ export default function App() {
   const activePlayerId = view.name === "player" ? view.id : null;
   // sans Supabase configuré, rien ne s'enregistre de toute façon : on ne bloque pas l'interface
   // pendant le chargement de l'historique, rien n'est modifiable (les calculs seraient incomplets)
-  const historyPending = loaded && !historyLoaded;
-  const canEdit = (!supabase || Boolean(session)) && !historyPending;
+  const historyPending = !historyLoaded && !loadError;
+  // modifier n'est possible qu'avec toutes les données chargées sans erreur
+  const canEdit = (!supabase || Boolean(session)) && historyLoaded && !loadError;
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
@@ -4780,10 +4791,17 @@ export default function App() {
           </div>
         </header>
 
-        {authReady && !canEdit && !historyPending && (
+        {authReady && !canEdit && historyLoaded && !loadError && (
           <div className="vt-cut-sm" style={{ background: "var(--panel)", border: "1px solid var(--line)", color: "var(--text-dim)", padding: "10px 14px", fontSize: 13, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
             <span>Mode lecture seule — connecte-toi pour modifier les données.</span>
             <button className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11 }} onClick={() => setModal("login")}>Connexion</button>
+          </div>
+        )}
+
+        {loadError && (
+          <div className="vt-cut-sm" role="alert" style={{ background: "var(--red-dim)", border: "1px solid var(--red)", color: "var(--red)", padding: "10px 14px", fontSize: 13, marginBottom: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <span>⚠ Chargement impossible : {loadError}. {historyLoaded ? "" : "Les données affichées sont incomplètes : la modification est désactivée."}</span>
+            {isSupabaseConfigured && <button className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11 }} onClick={() => setLoadAttempt((n) => n + 1)}>Réessayer</button>}
           </div>
         )}
 
@@ -4823,7 +4841,10 @@ export default function App() {
             Chargement de l'historique (tournois, matchs, Elo)… {view.name === "leaderboard" ? "Elo, MVP et MJ s'afficheront dans un instant." : "Cette page s'affichera dans un instant."}
           </div>
         )}
-        {(!historyPending || view.name === "leaderboard") && (<>
+        {!historyLoaded && loaded && loadError && view.name !== "leaderboard" && (
+          <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Cette page a besoin de l'historique (tournois, matchs), qui n'a pas pu être chargé.</div>
+        )}
+        {(historyLoaded || view.name === "leaderboard") && (<>
         {view.name === "records" && <RecordsView tournaments={tournaments} players={players} organizations={organizations} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
         {view.name === "agents" && (

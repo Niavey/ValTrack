@@ -7,7 +7,7 @@ const teams = [{ id: "a", name: "DRX", playerIds: five("d") }, { id: "b", name: 
 const L = (a, b, extra = {}) => ({ a, b, lineupA: five("d"), lineupB: five("t"), ...extra });
 // même compo pour les deux équipes : chaque agent une seule fois par équipe
 const comp = (list) => Object.fromEntries([...five("d").map((id, i) => [id, list[i]]), ...five("t").map((id, i) => [id, list[i]])]);
-const stats = Object.fromEntries([...five("d"), ...five("t")].map((id, i) => [id, { rating: 0.8 + i * 0.05, kill: 20 }]));
+const stats = Object.fromEntries([...five("d"), ...five("t")].map((id, i) => [id, { rating: 0.8 + i * 0.05, kast: 70, kill: 20 }]));
 const full = {
   id: "m1", label: "Finale", teamAId: "a", teamBId: "b", stats,
   mapScores: [
@@ -54,7 +54,9 @@ describe("qualité des données", () => {
   });
   it("liste les matchs à compléter, avec le match concerné", () => {
     const kinds = q.issues.filter((i) => i.matchId === "m0").map((i) => i.kind).sort();
-    expect(kinds).toEqual(["noAgents", "noIgl", "noLineup", "noMapName"]);
+    // d1 a des stats mais ni Rating ni KAST
+    expect(kinds).toEqual(["missingKast", "missingRating", "noAgents", "noIgl", "noLineup", "noMapName"]);
+    expect(q.issues.find((i) => i.kind === "missingRating" && i.matchId === "m0").detail).toBe("1 joueur sans Rating");
     expect(q.issues.filter((i) => i.matchId === "m1")).toHaveLength(0);
   });
 });
