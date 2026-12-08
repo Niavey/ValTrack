@@ -554,6 +554,66 @@ export async function setMatchOrderDb(matchId, order) {
   throwIfError(error);
 }
 
+// ---------- sauvegardes atomiques (script supabase/etape-sauvegardes-atomiques.sql) ----------
+// Une action complète (lot de src/domain/saveBatch.js) est envoyée d'un coup à la fonction
+// valtrack_save, qui écrit tout dans une seule transaction. Tant que le script n'a pas été
+// exécuté, on revient aux écritures séparées d'avant. null = pas encore essayé.
+let atomicSaves = null;
+export const atomicSavesEnabled = () => atomicSaves;
+
+// la fonction n'existe pas (encore) côté Supabase
+export const isMissingFunctionError = (error) => error?.code === "PGRST202" || error?.code === "42883"
+  || /could not find the function/i.test(error?.message || "");
+
+function checkBatch(batch) {
+  if (batch.organizations.length && !organizationsEnabled) throw new Error("Les organisations ne sont pas encore activées : exécute supabase/etape-c-organisations.sql.");
+  if (batch.matchUpdates.some((u) => u.order !== undefined) && !matchOrderEnabled) throw new Error("Ordre des matchs non activé : exécute d'abord supabase/etape-ordre-matchs.sql dans Supabase.");
+}
+
+// Lignes envoyées à valtrack_save (mêmes colonnes que les écritures séparées)
+export function buildSavePayload(batch) {
+  const now = new Date().toISOString();
+  return {
+    organizations: batch.organizations.map(organizationToRow),
+    players: batch.players.map(playerToRow),
+    tournaments: batch.tournaments.map(tournamentToRow),
+    teams: batch.teams.map(({ tournamentId, team }) => teamToRow(tournamentId, team)),
+    matches: batch.matches.map(({ tournamentId, match }) => ({ row: matchToRow(tournamentId, match), stats: statRowsForMatch(match) })),
+    match_updates: batch.matchUpdates.map((u) => ({
+      id: u.matchId,
+      ...(u.applied !== undefined ? { applied_to_stats: Boolean(u.applied) } : {}),
+      ...(u.order !== undefined ? { sort_order: Number.isFinite(u.order) ? u.order : null } : {}),
+      updated_at: now,
+    })),
+  };
+}
+
+// Ancien mode : les mêmes écritures, l'une après l'autre (dans l'ordre des références)
+async function saveBatchSequential(batch) {
+  for (const org of batch.organizations) await upsertOrganizationDb(org);
+  if (batch.players.length) await upsertPlayersDb(batch.players);
+  for (const t of batch.tournaments) await upsertTournamentDb(t);
+  for (const { tournamentId, team } of batch.teams) await upsertTeamDb(tournamentId, team);
+  for (const { tournamentId, match } of batch.matches) await upsertMatchDb(tournamentId, match);
+  for (const u of batch.matchUpdates) {
+    if (u.applied !== undefined) await setMatchAppliedDb(u.matchId, u.applied);
+    if (u.order !== undefined) await setMatchOrderDb(u.matchId, u.order);
+  }
+}
+
+export async function saveBatchDb(batch) {
+  ensureConfigured();
+  checkBatch(batch);
+  if (atomicSaves !== false) {
+    const { error } = await supabase.rpc("valtrack_save", { payload: buildSavePayload(batch) });
+    if (!error) { atomicSaves = true; return; }
+    if (!isMissingFunctionError(error)) throw error;
+    atomicSaves = false;
+    console.info("[ValTrack] Sauvegardes atomiques désactivées (script etape-sauvegardes-atomiques.sql non exécuté) :", error.message);
+  }
+  await saveBatchSequential(batch);
+}
+
 export async function setTeamLogoDb(teamKey, fileOrDataUrl) {
   ensureConfigured();
 
