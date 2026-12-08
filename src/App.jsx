@@ -28,7 +28,7 @@ import { ModalShell, Field, AgentFace, ConfirmHost } from "./components/ui.jsx";
 import { focusNextInput, useConfirm } from "./components/uiHelpers.js";
 import MatchEditor from "./components/MatchEditor.jsx";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
-import { computeDataQuality, ISSUE_LABELS } from "./domain/dataQuality.js";
+import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS } from "./domain/dataQuality.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, tournamentYear, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, num, round, normPct, normalizeHeader, COUNTRIES, STAT_FIELDS, HEADLINE_KEYS, RECORD_FIELDS, DETAIL_STAT_FIELDS, STAT_LABELS, MATCH_INPUT_FIELDS, RANK_ASCENDING, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, FORM_INPUT_FIELDS, computeDerived, mapRow, emptyStats, fmtStat, evolutionColor, currentTeam, isFreeAgent, transferPlayer, teamPeriodLabel, statCompareAsc, getLogo, getRank, countryLabel, flagClass, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
@@ -2420,17 +2420,38 @@ function MapNameLink({ name }) {
 function DataQualityView({ tournaments, onBack }) {
   const q = useMemo(() => computeDataQuality(tournaments), [tournaments]);
   const [openKind, setOpenKind] = useState(null);
-  const groups = Object.entries(ISSUE_LABELS)
+  const groupsOf = (labels) => Object.entries(labels)
     .map(([kind, label]) => ({ kind, label, items: q.issues.filter((i) => i.kind === kind) }))
     .filter((g) => g.items.length);
+  const coherence = groupsOf(COHERENCE_LABELS);
+  const groups = groupsOf(ISSUE_LABELS);
   const colorOf = (v) => (v === null ? "var(--text-dim)" : v >= 0.9 ? "var(--green)" : v >= 0.6 ? "var(--gold)" : "var(--red)");
+  const issueGroup = (g, color) => (
+    <div key={g.kind} className="vt-panel vt-cut-sm" style={{ marginBottom: 8 }}>
+      <button type="button" onClick={() => setOpenKind(openKind === g.kind ? null : g.kind)} aria-expanded={openKind === g.kind}
+        style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", background: "none", border: "none", color: "var(--text)", cursor: "pointer", fontSize: 14 }}>
+        <span>{g.label}</span>
+        <span className="vt-mono" style={{ fontWeight: 700, color }}>{g.items.length}{openKind === g.kind ? " ▴" : " ▾"}</span>
+      </button>
+      {openKind === g.kind && (
+        <div style={{ borderTop: "1px solid var(--line)", padding: "4px 14px 10px" }}>
+          {g.items.map((i) => (
+            <div key={i.kind + i.matchId} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", fontSize: 13, flexWrap: "wrap" }}>
+              <span><MatchLink id={i.matchId}>{i.teams} · {i.label}</MatchLink> <span style={{ color: "var(--text-dim)" }}>— {i.tournamentName}{i.date ? ` (${i.date})` : ""}</span></span>
+              <span style={{ color: "var(--text-dim)" }}>{i.detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   return (
     <div>
       <button className="vt-btn vt-cut-sm" style={{ marginBottom: 16 }} onClick={onBack}><ChevronLeft size={15} /> Tournois</button>
       <h1 className="vt-display" style={{ fontSize: 28, fontWeight: 700, textTransform: "uppercase", marginBottom: 4 }}>Qualité des données</h1>
       <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 18 }}>
-        {q.totals.matches} matchs · {q.totals.maps} maps jouées. Plus les matchs sont complets, plus l'Elo, les rôles, les agents,
-        l'IGL et les records sont fiables.
+        {q.totals.matches} matchs · {q.totals.maps} maps jouées · {q.totals.aligned} joueurs alignés. Plus les matchs sont complets
+        et cohérents, plus l'Elo, les rôles, les agents, l'IGL et les records sont fiables.
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10, marginBottom: 24 }}>
         {q.coverage.map((c) => (
@@ -2442,28 +2463,14 @@ function DataQualityView({ tournaments, onBack }) {
           </div>
         ))}
       </div>
+      <div className="vt-label" style={{ marginBottom: 8 }}>Incohérences</div>
+      {coherence.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14, marginBottom: 20 }}>Aucune incohérence détectée.</div>
+      ) : <div style={{ marginBottom: 20 }}>{coherence.map((g) => issueGroup(g, "var(--red)"))}</div>}
       <div className="vt-label" style={{ marginBottom: 8 }}>À compléter</div>
       {groups.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14 }}>Rien à compléter : toutes les données sont renseignées.</div>
-      ) : groups.map((g) => (
-        <div key={g.kind} className="vt-panel vt-cut-sm" style={{ marginBottom: 8 }}>
-          <button type="button" onClick={() => setOpenKind(openKind === g.kind ? null : g.kind)}
-            style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", background: "none", border: "none", color: "var(--text)", cursor: "pointer", fontSize: 14 }}>
-            <span>{g.label}</span>
-            <span className="vt-mono" style={{ fontWeight: 700, color: "var(--gold)" }}>{g.items.length}{openKind === g.kind ? " ▴" : " ▾"}</span>
-          </button>
-          {openKind === g.kind && (
-            <div style={{ borderTop: "1px solid var(--line)", padding: "4px 14px 10px" }}>
-              {g.items.map((i) => (
-                <div key={i.kind + i.matchId} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", fontSize: 13, flexWrap: "wrap" }}>
-                  <span><MatchLink id={i.matchId}>{i.teams} · {i.label}</MatchLink> <span style={{ color: "var(--text-dim)" }}>— {i.tournamentName}{i.date ? ` (${i.date})` : ""}</span></span>
-                  <span style={{ color: "var(--text-dim)" }}>{i.detail}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
+      ) : groups.map((g) => issueGroup(g, "var(--gold)"))}
     </div>
   );
 }
