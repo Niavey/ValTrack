@@ -1,6 +1,6 @@
 import { computeParticipation, isPlayedMap, unknownSidePlayers } from "./participation.js";
 import { effectiveMatchIgl, getMatchIgl, IGL_UNKNOWN } from "./igl.js";
-import { chronologicalTournaments, matchWinnerTeamId } from "./elo.js";
+import { chronologicalTournaments, matchWinnerTeamId, isDraw, isForfeit, isWalkover } from "./elo.js";
 import { getVeto } from "./maps.js";
 import { coherenceIssues } from "./matchRules.js";
 
@@ -25,6 +25,8 @@ export function computeDataQuality(tournaments) {
   };
 
   [...chronologicalTournaments(tournaments)].reverse().forEach((t) => (t.matches || []).forEach((m) => {
+    // forfait avant le match : rien n'a été joué, donc rien à compléter
+    if (isWalkover(m)) return;
     matches += 1;
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
@@ -72,8 +74,10 @@ export function computeDataQuality(tournaments) {
 
     // ---------- cohérence (règles partagées avec l'enregistrement d'un match) ----------
     coherenceIssues({ played, bans: getVeto(m).bans, stats: m.stats }).forEach((i) => add(t, m, i.kind, i.detail));
-    const winnerByMaps = matchWinnerTeamId({ ...m, winnerTeamId: null });
-    if (m.winnerTeamId && winnerByMaps && m.winnerTeamId !== winnerByMaps) add(t, m, "winnerMismatch", "vainqueur contraire au score des maps");
+    const winnerByMaps = matchWinnerTeamId({ ...m, winnerTeamId: null, outcome: "" });
+    // forfait ou abandon : le vainqueur peut perdre aux maps ; match nul : maps forcément à égalité
+    if (!isForfeit(m) && !isDraw(m) && m.winnerTeamId && winnerByMaps && m.winnerTeamId !== winnerByMaps) add(t, m, "winnerMismatch", "vainqueur contraire au score des maps");
+    if (isDraw(m) && winnerByMaps) add(t, m, "drawMismatch", "match nul mais score des maps pas à égalité");
     const own = getMatchIgl(m);
     [["A", teamA], ["B", teamB]].forEach(([side, team]) => {
       const id = own[side];
@@ -125,6 +129,7 @@ export const ISSUE_LABELS = {
 export const COHERENCE_LABELS = {
   impossibleScore: "Scores de map impossibles",
   winnerMismatch: "Vainqueur contraire au score",
+  drawMismatch: "Match nul sans égalité aux maps",
   bannedPlayed: "Maps bannies puis jouées",
   duplicateMap: "Maps jouées deux fois",
   playerBothSides: "Joueurs dans les deux équipes",

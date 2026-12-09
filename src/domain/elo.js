@@ -35,8 +35,22 @@ export function clampElo(v) {
   return Math.max(ELO_MIN, Math.min(ELO_MAX, v));
 }
 
+// Résultat d'un match (champ m.outcome) :
+//   ""        normal : vainqueur choisi, sinon déduit du score des maps
+//   "draw"    match nul : aucun vainqueur (ex. BO2 terminé 1-1)
+//   "forfeit" forfait ou abandon : m.winnerTeamId = l'équipe qui n'a PAS abandonné.
+//             Sans aucune map jouée = forfait avant le match (sans effet sur l'Elo) ;
+//             avec des maps jouées = abandon en cours de match (compte comme une victoire normale).
+export const OUTCOME_DRAW = "draw";
+export const OUTCOME_FORFEIT = "forfeit";
+export const isDraw = (m) => m?.outcome === OUTCOME_DRAW;
+export const isForfeit = (m) => m?.outcome === OUTCOME_FORFEIT && Boolean(m.winnerTeamId);
+// forfait avant le match : aucune map jouée
+export const isWalkover = (m) => isForfeit(m) && playedMaps(m.mapScores).length === 0;
+
 // which team won a match: explicit winnerTeamId if set, otherwise inferred from the map score
 export function matchWinnerTeamId(m) {
+  if (isDraw(m)) return null;
   if (m.winnerTeamId) return m.winnerTeamId;
   if (!m.mapScores || m.mapScores.length === 0) return null;
   let winsA = 0, winsB = 0;
@@ -48,6 +62,24 @@ export function matchWinnerTeamId(m) {
   if (winsA === winsB) return null;
   return winsA > winsB ? m.teamAId : m.teamBId;
 }
+
+// Résultat d'une équipe sur un match : "W" victoire, "D" nul, "L" défaite, null inconnu
+export function matchResultFor(m, teamId) {
+  if (!teamId || (teamId !== m.teamAId && teamId !== m.teamBId)) return null;
+  if (isDraw(m)) return "D";
+  const winnerId = matchWinnerTeamId(m);
+  if (!winnerId) return null;
+  return winnerId === teamId ? "W" : "L";
+}
+
+// Taux de victoire d'un bilan { wins, losses } : un nul ne compte ni en victoire ni en défaite.
+// null = aucun match gagné ou perdu.
+export const winRateOf = ({ wins = 0, losses = 0 } = {}) => (wins + losses ? wins / (wins + losses) : null);
+
+// Lettre et mot d'un résultat, pour l'affichage : V / N / D
+export const RESULT_LETTER = { W: "V", D: "N", L: "D" };
+export const RESULT_WORD = { W: "Victoire", D: "Match nul", L: "Défaite" };
+export const resultWord = (r) => RESULT_WORD[r] || "Match";
 
 // replays every recorded match (applied to the classement or not) in chronological order —
 // tournaments sorted by date, matches in the order they were added within each tournament
@@ -229,8 +261,9 @@ function computeEloStateUncached(tournaments, config) {
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
     if (!teamA || !teamB) return;
-    const winnerId = matchWinnerTeamId(m);
-    if (!winnerId) return;
+    const resultA = matchResultFor(m, teamA.id);
+    if (!resultA) return;
+    const forfeit = isForfeit(m);
 
     const totalMaps = playedMaps(m.mapScores).length;
     const participation = computeParticipation(m, teamA, teamB);
@@ -253,11 +286,26 @@ function computeEloStateUncached(tournaments, config) {
     const strengthA = strength(lineup.A);
     const strengthB = strength(lineup.B);
     const expectedA = 1 / (1 + Math.pow(10, (strengthB - strengthA) / config.scale));
-    const actualA = winnerId === teamA.id ? 1 : 0;
+    const actualA = resultA === "W" ? 1 : resultA === "D" ? 0.5 : 0;
+    const resultB = { W: "L", D: "D", L: "W" }[resultA];
+    // forfait avant le match : compté dans les bilans des équipes, sans effet sur l'Elo ni sur les joueurs
+    if (isWalkover(m)) {
+      for (const side of ["A", "B"]) {
+        const opponent = side === "A" ? teamB : teamA;
+        teamEntry(sides[side]).history.push({
+          type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
+          result: side === "A" ? resultA : resultB, forfeit: true, walkover: true, delta: 0,
+          strengthBefore: side === "A" ? strengthA : strengthB,
+          opponentStrengthBefore: side === "A" ? strengthB : strengthA,
+          expected: side === "A" ? expectedA : 1 - expectedA,
+        });
+      }
+      return;
+    }
     const baseA = config.k * getStompMultiplier(m.mapScores) * (actualA - expectedA);
 
     for (const side of ["A", "B"]) {
-      const won = (side === "A") === (actualA === 1);
+      const result = side === "A" ? resultA : resultB;
       const base = side === "A" ? baseA : -baseA;
       const opponent = side === "A" ? teamB : teamA;
       const ratings = lineup[side]
@@ -272,13 +320,14 @@ function computeEloStateUncached(tournaments, config) {
         const coef = participationCoefficient(maps, totalMaps, config);
         const rating = hasRating(m.stats?.[id]?.rating) ? num(m.stats[id].rating) : null;
         const perf = ratingAdjustment(rating, avgRating, config);
-        // une bonne perf fait gagner un peu plus… et perdre un peu moins
-        const delta = base * coef * (won ? 1 + perf : 1 - perf);
+        // une bonne perf fait gagner un peu plus… et perdre un peu moins (nul : selon le sens)
+        const delta = base * coef * (base >= 0 ? 1 + perf : 1 - perf);
         const before = entry.elo;
         entry.elo = clamp(before + delta);
         record(entry, {
           type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label,
-          teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result: won ? "W" : "L",
+          teamName: sides[side].name, orgKey: orgKeyOf(sides[side]), opponentName: opponent.name, result,
+          ...(forfeit ? { forfeit: true } : {}),
           delta: entry.elo - before, eloAfter: entry.elo, participation: coef, performance: perf,
         });
         const w = maps || 1;
@@ -288,7 +337,7 @@ function computeEloStateUncached(tournaments, config) {
 
       teamEntry(sides[side]).history.push({
         type: "match", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: m.date || t.date || "", matchId: m.id, matchLabel: m.label, opponentName: opponent.name,
-        result: won ? "W" : "L", delta: teamWeight ? teamDeltaSum / teamWeight : 0,
+        result, ...(forfeit ? { forfeit: true } : {}), delta: teamWeight ? teamDeltaSum / teamWeight : 0,
         strengthBefore: side === "A" ? strengthA : strengthB,
         opponentStrengthBefore: side === "A" ? strengthB : strengthA,
         expected: side === "A" ? expectedA : 1 - expectedA,

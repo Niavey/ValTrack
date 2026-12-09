@@ -19,7 +19,8 @@ const filled = (v) => v !== "" && v !== undefined && v !== null;
 // Vérifie un match AVANT enregistrement.
 //   errors   : bloquent l'enregistrement (données incohérentes)
 //   warnings : demandent une confirmation (cas rares mais possibles)
-// match : { teamAId, teamBId, winnerTeamId, mapScores (compos résolues), igl: { A, B }, bans?, stats? }
+// match : { teamAId, teamBId, winnerTeamId, outcome?, mapScores (compos résolues), igl: { A, B }, bans?, stats? }
+// outcome : "" normal, "draw" match nul, "forfeit" forfait ou abandon (winnerTeamId = l'équipe qui n'abandonne pas)
 export function validateMatch(match, { teamA = null, teamB = null } = {}) {
   const errors = [];
   const warnings = [];
@@ -48,13 +49,22 @@ export function validateMatch(match, { teamA = null, teamB = null } = {}) {
     }
   });
 
-  if (match.winnerTeamId && played.length && winsA !== winsB) {
+  const outcome = match.outcome || "";
+  if (outcome === "draw" && winsA !== winsB) {
+    errors.push(`Match nul impossible : le score des maps n'est pas à égalité (${winsA}-${winsB}).`);
+  }
+  if (outcome === "forfeit" && !match.winnerTeamId) errors.push("Forfait : choisis l'équipe qui a abandonné.");
+  if (!outcome && !match.winnerTeamId && played.length && winsA === winsB) {
+    warnings.push(`Score des maps à égalité (${winsA}-${winsB}) sans résultat choisi : ce match ne comptera ni en victoire ni en défaite. Choisis « Match nul » dans l'étape Match si c'en est un.`);
+  }
+  // forfait ou abandon : le vainqueur est l'équipe qui n'a pas abandonné, quel que soit le score des maps
+  if (!outcome && match.winnerTeamId && played.length && winsA !== winsB) {
     const scoreWinner = winsA > winsB ? match.teamAId : match.teamBId;
     if (match.winnerTeamId !== scoreWinner) {
       errors.push(`Le vainqueur choisi contredit le score des maps (${winsA}-${winsB}).`);
     }
   }
-  if (match.winnerTeamId && played.length && winsA === winsB) {
+  if (!outcome && match.winnerTeamId && played.length && winsA === winsB) {
     warnings.push(`Score des maps à égalité (${winsA}-${winsB}) : le vainqueur choisi à la main sera retenu.`);
   }
 

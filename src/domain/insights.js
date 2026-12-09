@@ -1,6 +1,6 @@
 import { num, emptyStats, applyMatchToStats } from "./stats.js";
 import { isPlayedMap, computeParticipation } from "./participation.js";
-import { chronologicalMatches, orgKeyOf, matchWinnerTeamId, computeEloState } from "./elo.js";
+import { chronologicalMatches, orgKeyOf, matchResultFor, computeEloState, winRateOf, resultWord } from "./elo.js";
 import { collectAgentMaps } from "./agents.js";
 import { getVeto } from "./maps.js";
 
@@ -142,6 +142,7 @@ export function recentForm(history, n = 10) {
   return {
     results: last,
     wins: last.filter((h) => h.result === "W").length,
+    draws: last.filter((h) => h.result === "D").length,
     losses: last.filter((h) => h.result === "L").length,
     streak: lastResult ? { result: lastResult, count: streak } : null,
     eloChange: last.reduce((s, h) => s + num(h.delta), 0),
@@ -156,7 +157,7 @@ export function teamEloSeries(history) {
     .map((h) => ({
       value: h.strengthBefore + num(h.delta),
       date: h.date || "", matchId: h.matchId, result: h.result,
-      label: `${h.result === "W" ? "Victoire" : "Défaite"} vs ${h.opponentName}`,
+      label: `${resultWord(h.result)} vs ${h.opponentName}`,
       sub: `${h.tournamentName} · ${h.matchLabel || ""}`,
     }));
 }
@@ -168,7 +169,7 @@ export function playerEloSeries(history) {
     .map((h) => ({
       value: h.eloAfter,
       date: h.date || "", matchId: h.matchId || null, result: h.result || null,
-      label: h.type === "trophy" ? `Trophée ${h.tournamentType}` : `${h.result === "W" ? "Victoire" : "Défaite"} vs ${h.opponentName}`,
+      label: h.type === "trophy" ? `Trophée ${h.tournamentType}` : `${resultWord(h.result)} vs ${h.opponentName}`,
       sub: `${h.tournamentName}${h.matchLabel ? " · " + h.matchLabel : ""}`,
     }));
 }
@@ -177,9 +178,9 @@ export function playerEloSeries(history) {
 export function playerRatingSeries(playerId, tournaments) {
   return playerMatches(playerId, tournaments)
     .filter(({ row }) => hasValue(row?.rating))
-    .map(({ t, m, team, opponent, won }) => ({
+    .map(({ t, m, team, opponent, result }) => ({
       value: num(m.stats[playerId].rating),
-      date: m.date || t.date || "", matchId: m.id, result: won === null ? null : won ? "W" : "L",
+      date: m.date || t.date || "", matchId: m.id, result,
       label: `${team?.name || "?"} vs ${opponent?.name || "?"}`,
       sub: `${t.name} · ${m.label || ""}`,
     }));
@@ -195,8 +196,8 @@ function playerMatches(playerId, tournaments) {
     if (!p || !p.side) return;
     const team = p.side === "A" ? teamA : teamB;
     const opponent = p.side === "A" ? teamB : teamA;
-    const winnerId = matchWinnerTeamId(m);
-    out.push({ t, m, side: p.side, team, opponent, row: m.stats?.[playerId], won: winnerId ? winnerId === team?.id : null });
+    const result = team ? matchResultFor(m, team.id) : null;
+    out.push({ t, m, side: p.side, team, opponent, row: m.stats?.[playerId], result, won: result === "W" ? true : result === "L" ? false : null });
   });
   return out;
 }
@@ -211,12 +212,13 @@ export function computePlayerSplits(playerId, tournaments, { matchIds = null } =
     if (h.type === "match") eloDelta.set(h.matchId, num(h.delta));
   });
   const add = (map, key, label, item) => {
-    if (!map.has(key)) map.set(key, { key, label, stats: emptyStats(), matches: 0, wins: 0, losses: 0, eloDelta: 0, first: "", last: "" });
+    if (!map.has(key)) map.set(key, { key, label, stats: emptyStats(), matches: 0, wins: 0, draws: 0, losses: 0, eloDelta: 0, first: "", last: "" });
     const g = map.get(key);
     g.label = label; // garde le dernier nom utilisé
     g.matches += 1;
     if (item.won === true) g.wins += 1;
     if (item.won === false) g.losses += 1;
+    if (item.result === "D") g.draws += 1;
     g.eloDelta += eloDelta.get(item.m.id) || 0;
     if (hasAnyValue(item.row)) g.stats = applyMatchToStats(g.stats, item.row);
     const d = item.m.date || item.t.date || "";
@@ -228,7 +230,7 @@ export function computePlayerSplits(playerId, tournaments, { matchIds = null } =
     if (item.team) add(groups.team, orgKeyOf(item.team), item.team.name, item);
     add(groups.type, item.t.type || "Autre", item.t.type || "Autre", item);
   });
-  const finish = (map) => [...map.values()].map((g) => ({ ...g, winRate: g.wins + g.losses ? g.wins / (g.wins + g.losses) : null }));
+  const finish = (map) => [...map.values()].map((g) => ({ ...g, winRate: winRateOf(g) }));
   return {
     byTeam: finish(groups.team).sort((a, b) => String(b.last).localeCompare(String(a.last)) || b.matches - a.matches),
     byType: finish(groups.type).sort((a, b) => b.matches - a.matches),
@@ -240,12 +242,14 @@ export function teamRecordByType(history) {
   const rows = new Map();
   (history || []).filter((h) => h.type === "match").forEach((h) => {
     const type = h.tournamentType || "Autre";
-    const r = rows.get(type) || { type, matches: 0, wins: 0, eloDelta: 0 };
+    const r = rows.get(type) || { type, matches: 0, wins: 0, draws: 0, losses: 0, eloDelta: 0 };
     r.matches += 1;
     if (h.result === "W") r.wins += 1;
+    if (h.result === "D") r.draws += 1;
+    if (h.result === "L") r.losses += 1;
     r.eloDelta += num(h.delta);
     rows.set(type, r);
   });
-  return [...rows.values()].map((r) => ({ ...r, losses: r.matches - r.wins, winRate: r.matches ? r.wins / r.matches : 0 }))
+  return [...rows.values()].map((r) => ({ ...r, winRate: winRateOf(r) ?? 0 }))
     .sort((a, b) => b.matches - a.matches);
 }
