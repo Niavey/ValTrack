@@ -1,6 +1,6 @@
 import { num, emptyStats, applyMatchToStats } from "./stats.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
-import { computeEloState, matchWinnerTeamId, orgKeyOf } from "./elo.js";
+import { computeEloState, matchWinnerTeamId, matchResultFor, isDraw, isWalkover, orgKeyOf } from "./elo.js";
 import { computeRole } from "./agents.js";
 import { computeBestFive } from "./bestFive.js";
 
@@ -23,16 +23,18 @@ export function computeTournamentPlayers(t) {
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
     const winnerId = matchWinnerTeamId(m);
-    [teamA, teamB].forEach((team) => team && teamMatches.set(team.id, (teamMatches.get(team.id) || 0) + 1));
+    // un forfait avant le match ne compte pas dans les matchs joués (seuil du MVP et de l'équipe-type)
+    if (!isWalkover(m)) [teamA, teamB].forEach((team) => team && teamMatches.set(team.id, (teamMatches.get(team.id) || 0) + 1));
     computeParticipation(m, teamA, teamB).forEach((p, id) => {
       if (!p.side) return;
       const team = p.side === "A" ? teamA : teamB;
-      if (!rows.has(id)) rows.set(id, { id, teamId: team?.id || null, teamName: team?.name || "", matches: 0, maps: 0, rounds: 0, wins: 0, stats: emptyStats(), statMatches: 0 });
+      if (!rows.has(id)) rows.set(id, { id, teamId: team?.id || null, teamName: team?.name || "", matches: 0, maps: 0, rounds: 0, wins: 0, draws: 0, stats: emptyStats(), statMatches: 0 });
       const r = rows.get(id);
       r.matches += 1;
       r.maps += p.maps;
       r.rounds += p.rounds;
       if (winnerId && winnerId === team?.id) r.wins += 1;
+      if (isDraw(m)) r.draws += 1;
       const row = m.stats?.[id];
       if (hasAnyValue(row)) { r.stats = applyMatchToStats(r.stats, row); r.statMatches += 1; }
     });
@@ -74,12 +76,16 @@ export function tournamentAllStar(t, plays, players = computeTournamentPlayers(t
 export function computeTournamentTeams(t, tournaments) {
   const elo = computeEloState(tournaments);
   return t.teams.map((team) => {
-    const r = { id: team.id, name: team.name, orgKey: orgKeyOf(team), matches: 0, wins: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0, eliminated: Boolean(team.eliminated), winner: t.winnerTeamId === team.id };
+    const r = { id: team.id, name: team.name, orgKey: orgKeyOf(team), matches: 0, wins: 0, draws: 0, losses: 0, forfeits: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0, eliminated: Boolean(team.eliminated), winner: t.winnerTeamId === team.id };
     (t.matches || []).forEach((m) => {
       const side = m.teamAId === team.id ? "A" : m.teamBId === team.id ? "B" : null;
       if (!side) return;
       r.matches += 1;
-      if (matchWinnerTeamId(m) === team.id) r.wins += 1;
+      const res = matchResultFor(m, team.id);
+      if (res === "W") r.wins += 1;
+      if (res === "D") r.draws += 1;
+      if (res === "L") r.losses += 1;
+      if (isWalkover(m)) r.forfeits += 1;
       (m.mapScores || []).filter(isPlayedMap).forEach((map) => {
         const own = num(side === "A" ? map.a : map.b), opp = num(side === "A" ? map.b : map.a);
         if (own > opp) r.mapsWon += 1; else r.mapsLost += 1;
@@ -89,6 +95,6 @@ export function computeTournamentTeams(t, tournaments) {
     });
     const history = elo.teams.get(r.orgKey)?.history || [];
     r.eloChange = history.filter((h) => h.tournamentId === t.id && h.type === "match").reduce((s, h) => s + num(h.delta), 0);
-    return { ...r, losses: r.matches - r.wins, roundDiff: r.roundsFor - r.roundsAgainst };
-  }).sort((a, b) => Number(b.winner) - Number(a.winner) || b.wins - a.wins || (b.mapsWon - b.mapsLost) - (a.mapsWon - a.mapsLost) || b.roundDiff - a.roundDiff);
+    return { ...r, roundDiff: r.roundsFor - r.roundsAgainst };
+  }).sort((a, b) => Number(b.winner) - Number(a.winner) || b.wins - a.wins || b.draws - a.draws || (b.mapsWon - b.mapsLost) - (a.mapsWon - a.mapsLost) || b.roundDiff - a.roundDiff);
 }

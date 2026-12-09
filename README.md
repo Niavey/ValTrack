@@ -36,6 +36,7 @@ supabase/
   securite-rls.sql    règles d'accès : lecture publique, écriture réservée aux connectés
   etape-c-organisations.sql  organisations (correction manuelle du roster)
   etape-e-reglages.sql       agents et maps ajoutés depuis l'appli
+  etape-nul-forfait.sql      match nul et forfait / abandon
 ```
 
 ## Sécurité

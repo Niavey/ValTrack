@@ -126,7 +126,7 @@ function RecapRow({ label: rowLabel, children, onEdit }) {
 
 // Saisie d'un match de tournoi, en 5 étapes : Match → Maps → Compos & agents → Stats → Récap.
 // On peut passer d'une étape à l'autre librement et enregistrer depuis n'importe laquelle.
-export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, onClose, onSave }) {
+export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, outcomeEnabled = false, onClose, onSave }) {
   const confirm = useConfirm();
   const isEdit = !!existingMatch;
   const wasApplied = existingMatch?.appliedToStats || false;
@@ -138,6 +138,8 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const [teamAId, setTeamAId] = useState(existingMatch?.teamAId || tournament.teams[0]?.id || "");
   const [teamBId, setTeamBId] = useState(existingMatch?.teamBId || tournament.teams[1]?.id || "");
   const [winnerTeamId, setWinnerTeamId] = useState(existingMatch?.winnerTeamId || "");
+  // "" normal · "draw" match nul · "forfeit" forfait ou abandon (winnerTeamId = l'équipe qui reste)
+  const [outcome, setOutcome] = useState(existingMatch?.outcome || "");
   const [applyToStats, setApplyToStats] = useState(isEdit ? wasApplied : true);
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -179,7 +181,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   });
 
   // ---------- brouillon local ----------
-  const snapshot = { label, date, teamAId, teamBId, winnerTeamId, applyToStats, startersA, startersB, mapScores, bans, unplayedDecider, igl, rows };
+  const snapshot = { label, date, teamAId, teamBId, winnerTeamId, outcome, applyToStats, startersA, startersB, mapScores, bans, unplayedDecider, igl, rows };
   const serialized = JSON.stringify(snapshot);
   const [initialSerialized] = useState(serialized);
   const dirty = serialized !== initialSerialized;
@@ -199,7 +201,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     const d = pendingDraft.data;
     if (!existingMatch && d.matchId) setMatchId(d.matchId);
     setLabel(d.label ?? ""); setDate(d.date ?? ""); setTeamAId(d.teamAId ?? ""); setTeamBId(d.teamBId ?? "");
-    setWinnerTeamId(d.winnerTeamId ?? ""); setApplyToStats(d.applyToStats ?? true);
+    setWinnerTeamId(d.winnerTeamId ?? ""); setOutcome(d.outcome ?? ""); setApplyToStats(d.applyToStats ?? true);
     setStartersA(d.startersA || []); setStartersB(d.startersB || []); setMapScores(d.mapScores?.length ? d.mapScores : [{ a: "", b: "" }]);
     setBans(d.bans || []); setUnplayedDecider(d.unplayedDecider || ""); setIgl(d.igl || { A: null, B: null }); setRows(d.rows || {});
     setPendingDraft(null);
@@ -218,7 +220,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   };
 
   const form = {
-    id: existingMatch?.id || "", label, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, startersA, startersB, mapScores,
+    id: existingMatch?.id || "", label, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, outcome, startersA, startersB, mapScores,
     bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied,
   };
   const derived = deriveMatchForm(form);
@@ -326,6 +328,27 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     onSave(result.match, wasApplied);
   };
 
+  // Résultat du match, en une seule liste : vainqueur, nul, forfait / abandon d'une équipe
+  const sideOf = (id) => (id && id === teamA?.id ? "A" : id && id === teamB?.id ? "B" : "");
+  const resultValue = outcome === "draw" ? "draw"
+    : outcome === "forfeit" && sideOf(winnerTeamId) ? `ff:${sideOf(winnerTeamId) === "A" ? "B" : "A"}`
+    : sideOf(winnerTeamId) ? `win:${sideOf(winnerTeamId)}` : "";
+  const setResult = (value) => {
+    const [kind, side] = value.split(":");
+    const idOf = (sd) => (sd === "A" ? teamA?.id : teamB?.id) || "";
+    if (kind === "draw") { setOutcome("draw"); setWinnerTeamId(""); }
+    else if (kind === "ff") { setOutcome("forfeit"); setWinnerTeamId(idOf(side === "A" ? "B" : "A")); }
+    else { setOutcome(""); setWinnerTeamId(kind === "win" ? idOf(side) : ""); }
+  };
+  const forfeitSide = resultValue.startsWith("ff:") ? resultValue.slice(3) : "";
+  const forfeitTeam = forfeitSide === "A" ? teamA : forfeitSide === "B" ? teamB : null;
+  const forfeitNote = forfeitTeam && (
+    <Note style={{ marginTop: 6 }}>
+      Forfait avant le match : laisse les maps vides (aucun effet sur l'Elo ni sur les stats).
+      Abandon en cours de match : saisis les maps jouées avant que {forfeitTeam.name} abandonne, elles comptent normalement.
+    </Note>
+  );
+
   const teamSelect = (side, value) => (
     <select className="vt-select" style={{ width: "100%" }} value={value} onChange={(e) => changeTeam(side, e.target.value)}>
       <option value="">—</option>
@@ -374,12 +397,18 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
               </Field>
             ))}
           </div>
-          <Field label="Équipe gagnante de ce match (facultatif)">
-            <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
-              <option value="">— Non renseignée —</option>
-              <option value={teamA.id}>{teamA.name}</option>
-              <option value={teamB.id}>{teamB.name}</option>
+          <Field label="Résultat du match">
+            <select className="vt-select" aria-label="Résultat du match" style={{ width: "100%" }} value={resultValue} onChange={(e) => setResult(e.target.value)}>
+              <option value="">D'après le score des maps</option>
+              <option value="win:A">Victoire de {teamA.name}</option>
+              <option value="win:B">Victoire de {teamB.name}</option>
+              <option value="draw" disabled={!outcomeEnabled && outcome !== "draw"}>Match nul</option>
+              <option value="ff:A" disabled={!outcomeEnabled && forfeitSide !== "A"}>Forfait / abandon de {teamA.name}</option>
+              <option value="ff:B" disabled={!outcomeEnabled && forfeitSide !== "B"}>Forfait / abandon de {teamB.name}</option>
             </select>
+            {!outcomeEnabled && <Note style={{ marginTop: 4 }}>Match nul et forfait : exécute d'abord supabase/etape-nul-forfait.sql dans Supabase.</Note>}
+            {outcome === "draw" && <Note style={{ marginTop: 6 }}>Match nul : le score des maps doit être à égalité (ex. 1-1), ou vide.</Note>}
+            {forfeitNote}
           </Field>
         </>
       )}
@@ -389,6 +418,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   // ---------- étape 2 : maps et veto ----------
   const mapsStep = (
     <>
+      {forfeitNote && <div style={{ marginBottom: 10 }}>{forfeitNote}</div>}
       <div className="vt-label" style={{ marginBottom: 8 }}>Score par map</div>
       <div className="vt-input-flow" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {mapScores.map((m, i) => (
@@ -625,7 +655,9 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
       <div style={{ marginTop: 8 }}>
         <RecapRow label="Match" onEdit={() => goTo("match")}>
           <strong>{label.trim() || "Sans étiquette"}</strong> — {teamA?.name || "?"} <span className="vt-mono">{winsA}-{winsB}</span> {teamB?.name || "?"}
-          {winnerTeamId && <span style={{ color: "var(--text-dim)" }}> · vainqueur : {winnerTeamId === teamA?.id ? teamA.name : teamB?.name}</span>}
+          {outcome === "draw" && <span style={{ color: "var(--text-dim)" }}> · match nul</span>}
+          {forfeitTeam && <span style={{ color: "var(--text-dim)" }}> · {playedList.length ? "abandon" : "forfait"} de {forfeitTeam.name}{playedList.length ? "" : " (aucune map jouée, sans effet sur l'Elo)"}</span>}
+          {!outcome && winnerTeamId && <span style={{ color: "var(--text-dim)" }}> · vainqueur : {winnerTeamId === teamA?.id ? teamA.name : teamB?.name}</span>}
           {(date || tournament.date) && <span style={{ color: "var(--text-dim)" }}> · {date || `${tournament.date} (date du tournoi)`}</span>}
         </RecapRow>
         <RecapRow label="IGL" onEdit={() => goTo("match")}>

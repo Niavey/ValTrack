@@ -14,7 +14,7 @@ import {
 } from "./valtrackDb";
 import { makeBatch, isEmptyBatch, batchKeys, retryBatch } from "./domain/saveBatch.js";
 import { computeMvpMjCounts, collectMatchRecords, collectMatchDurationRecords, validRecordEntries, pickBest, pickWorst } from "./domain/records.js";
-import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments } from "./domain/elo.js";
+import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames, chronologicalTournaments, isDraw, isForfeit, isWalkover, winRateOf, RESULT_LETTER, RESULT_WORD } from "./domain/elo.js";
 import { teamMemberStatsInPeriod, buildTeamPage, clubStatusesForPlayer } from "./domain/teamPage.js";
 import { LEGEND_LEVELS } from "./domain/legends.js";
 import { ROLES, canonicalAgent, agentRole, agentLogoKey, getAgents, getMaps, setCustomGameData, isCustomMap } from "./domain/valorant.js";
@@ -1224,7 +1224,7 @@ function EloHistory({ history }) {
                 </span>
               ) : (
                 <>
-                  <span style={{ color: h.result === "W" ? "var(--green)" : "var(--red)", fontWeight: 700, marginRight: 6 }}>{h.result}</span>
+                  <ResultMark result={h.result} forfeit={h.walkover ? "walkover" : h.forfeit ? "abandon" : null} style={{ marginRight: 6 }} />
                   {h.teamName} vs {h.opponentName}
                   <span style={{ color: "var(--text-dim)" }}> — {h.tournamentName} · <MatchLink id={h.matchId}>{h.matchLabel}</MatchLink></span>
                   {h.participation < 1 && <span style={{ color: "var(--text-dim)", fontSize: 11 }}> · participation ×{h.participation.toFixed(2)}</span>}
@@ -1902,7 +1902,8 @@ function TournamentDetail({ tournament, tournaments, players, agentPlays = [], t
             {[...tournament.matches].reverse().map((m, i, arr) => {
               const teamA = tournament.teams.find((t) => t.id === m.teamAId);
               const teamB = tournament.teams.find((t) => t.id === m.teamBId);
-              const winner = tournament.teams.find((t) => t.id === m.winnerTeamId);
+              const winner = tournament.teams.find((t) => t.id === m.winnerTeamId && !isDraw(m));
+              const loser = isForfeit(m) ? (winner?.id === teamA?.id ? teamB : teamA) : null;
               return (
                 <div key={m.id} style={{ padding: "12px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                   <div>
@@ -1913,6 +1914,8 @@ function TournamentDetail({ tournament, tournaments, players, agentPlays = [], t
                     <div style={{ fontSize: 14 }}>
                       {teamA?.name || "?"} <span style={{ color: "var(--text-dim)" }}>vs</span> {teamB?.name || "?"}
                       {winner && <span style={{ marginLeft: 10, color: "var(--gold)", fontSize: 12 }}><Crown size={11} style={{ display: "inline", marginRight: 3 }} />{winner.name}</span>}
+                      {isDraw(m) && <span style={{ marginLeft: 10, color: "var(--steel)", fontSize: 12 }}>Match nul</span>}
+                      {loser && <span style={{ marginLeft: 8, color: "var(--text-dim)", fontSize: 12 }}>· {isWalkover(m) ? "forfait" : "abandon"} de {loser.name}</span>}
                     </div>
                     {m.mapScores && m.mapScores.length > 0 && (
                       <div className="vt-mono" style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 3 }}>
@@ -2092,7 +2095,9 @@ function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam }) 
           );
         } },
         { key: "wins", label: "Victoires", strong: true },
+        ...(rows.some((r) => r.draws) ? [{ key: "draws", label: "Nuls" }] : []),
         { key: "losses", label: "Défaites" },
+        ...(rows.some((r) => r.forfeits) ? [{ key: "forfeits", label: "FF", title: "Matchs gagnés ou perdus par forfait (sans map jouée)", format: (v) => v || "—" }] : []),
         { key: "maps", label: "Maps", title: "Maps gagnées - perdues (trié par différence)", render: (r) => `${r.mapsWon}-${r.mapsLost}` },
         { key: "roundsFor", label: "Rounds", title: "Rounds gagnés - perdus", render: (r) => `${r.roundsFor}-${r.roundsAgainst}` },
         { key: "roundDiff", label: "Diff.", title: "Différence de rounds", format: (v) => signed(v), color: (r) => signColor(r.roundDiff) },
@@ -2192,14 +2197,35 @@ function TeamMatchesTab({ teamKey, tournaments, teamLogos, matchIds = null }) {
   const rows = useMemo(() => teamMatchHistory(teamKey, tournaments).filter((r) => !matchIds || matchIds.has(r.matchId)), [teamKey, tournaments, matchIds]);
   return <MatchHistoryTab rows={rows} mode="team" teamLogos={teamLogos} />;
 }
+// ---------- résultat d'un match : V / N / D, forfait ----------
+const RESULT_COLOR = { W: "var(--green)", D: "var(--steel)", L: "var(--red)" };
+// forfeit : "walkover" (forfait avant le match) ou "abandon" (en cours de match) ; true = l'un des deux
+function ResultMark({ result, forfeit = null, style }) {
+  return (
+    <span className="vt-mono" title={result ? `${RESULT_WORD[result]}${forfeit ? (forfeit === "abandon" ? " (abandon)" : " (forfait)") : ""}` : "Résultat inconnu"}
+      style={{ fontWeight: 700, color: RESULT_COLOR[result] || "var(--text-dim)", whiteSpace: "nowrap", ...style }}>
+      {RESULT_LETTER[result] || "—"}
+      {forfeit && <span style={{ marginLeft: 4, fontSize: 10, fontWeight: 600, padding: "0 3px", border: "1px solid currentColor", verticalAlign: 1 }}>{forfeit === "abandon" ? "AB" : "FF"}</span>}
+    </span>
+  );
+}
+// bilan « 5V-1N-2D » (le nul n'apparaît que s'il y en a)
+const recordText = ({ wins = 0, draws = 0, losses = 0 }) => `${wins}V-${draws ? `${draws}N-` : ""}${losses}D`;
+// valeur de tri d'un résultat : victoire > nul > défaite, puis différence de maps
+const resultSortValue = (r) => (r.result ? { W: 2, D: 1, L: 0 }[r.result] * 100 + r.mapsWon - r.mapsLost : null);
+
 function MatchHistoryTab({ rows, mode, teamLogos }) {
   const navigate = useNavigate();
   const [filters, setFilters] = useState({ tournamentId: "", agent: "", opponentKey: "", result: "" });
   const options = useMemo(() => matchHistoryOptions(rows), [rows]);
   const shown = useMemo(() => filterMatchHistory(rows, filters), [rows, filters]);
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
-  const wins = shown.filter((r) => r.result === "W").length;
-  const decided = shown.filter((r) => r.result).length;
+  const record = {
+    wins: shown.filter((r) => r.result === "W").length,
+    draws: shown.filter((r) => r.result === "D").length,
+    losses: shown.filter((r) => r.result === "L").length,
+  };
+  const winRate = winRateOf(record);
   const select = (k, label, list) => (
     <select className="vt-select" aria-label={label} value={filters[k]} onChange={set(k)} style={{ maxWidth: 220 }}>
       <option value="">{label}</option>
@@ -2208,8 +2234,8 @@ function MatchHistoryTab({ rows, mode, teamLogos }) {
   );
   const resultCell = (r) => (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <span className="vt-mono" style={{ fontWeight: 700, color: r.result === "W" ? "var(--green)" : r.result === "L" ? "var(--red)" : "var(--text-dim)" }}>{r.result === "W" ? "V" : r.result === "L" ? "D" : "—"}</span>
-      <span className="vt-mono">{r.mapsWon}-{r.mapsLost}</span>
+      <ResultMark result={r.result} forfeit={r.forfeit} />
+      <span className="vt-mono">{r.forfeit === "walkover" ? "forfait" : `${r.mapsWon}-${r.mapsLost}`}</span>
     </span>
   );
   const opponentCell = (r) => {
@@ -2224,7 +2250,7 @@ function MatchHistoryTab({ rows, mode, teamLogos }) {
     ...common,
     { key: "teamName", label: "Équipe", align: "left", defaultDir: "asc", render: (r) => <span style={{ fontSize: 13, color: "var(--text-dim)" }}>{r.teamName}</span> },
     { key: "opponentName", label: "Adversaire", align: "left", defaultDir: "asc", render: opponentCell },
-    { key: "result", label: "Résultat", align: "left", value: (r) => (r.result ? (r.result === "W" ? 1 : 0) * 100 + r.mapsWon - r.mapsLost : null), render: resultCell },
+    { key: "result", label: "Résultat", align: "left", value: resultSortValue, render: resultCell },
     { key: "agents", label: "Agents", align: "left", sortable: false, render: (r) => (r.agents.length
       ? <span style={{ display: "inline-flex", gap: 3 }}>{r.agents.map((a) => <AgentFace key={a} agent={a} teamLogos={teamLogos} size={22} />)}</span>
       : <span style={{ color: "var(--text-dim)" }}>—</span>) },
@@ -2236,9 +2262,9 @@ function MatchHistoryTab({ rows, mode, teamLogos }) {
   ] : [
     ...common,
     { key: "opponentName", label: "Adversaire", align: "left", defaultDir: "asc", render: opponentCell },
-    { key: "result", label: "Résultat", align: "left", value: (r) => (r.result ? (r.result === "W" ? 1 : 0) * 100 + r.mapsWon - r.mapsLost : null), render: resultCell },
+    { key: "result", label: "Résultat", align: "left", value: resultSortValue, render: resultCell },
     { key: "mapNames", label: "Maps", align: "left", sortable: false, render: (r) => <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{r.mapNames.join(", ") || "—"}</span> },
-    { key: "roundDiff", label: "Rounds", title: "Rounds gagnés - perdus (trié par différence)", render: (r) => <span style={{ color: signColor(r.roundDiff) }}>{r.roundsFor}-{r.roundsAgainst}</span> },
+    { key: "roundDiff", label: "Rounds", title: "Rounds gagnés - perdus (trié par différence)", value: (r) => (r.forfeit === "walkover" ? null : r.roundDiff), render: (r) => (r.forfeit === "walkover" ? <span style={{ color: "var(--text-dim)" }}>—</span> : <span style={{ color: signColor(r.roundDiff) }}>{r.roundsFor}-{r.roundsAgainst}</span>) },
     { key: "eloDelta", label: "Elo", title: "Elo de l'équipe gagné ou perdu sur ce match", format: (v) => signed(v), color: (r) => signColor(r.eloDelta) },
   ];
   if (!rows.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Aucun match enregistré dans les tournois.</div>;
@@ -2248,9 +2274,9 @@ function MatchHistoryTab({ rows, mode, teamLogos }) {
         {select("tournamentId", "Tous les tournois", options.tournaments.map(([id, name]) => <option key={id} value={id}>{name}</option>))}
         {mode === "player" && options.agents.length > 0 && select("agent", "Tous les agents", options.agents.map((a) => <option key={a} value={a}>{a}</option>))}
         {select("opponentKey", "Tous les adversaires", options.opponents.map(([key, name]) => <option key={key} value={key}>{name}</option>))}
-        {select("result", "Victoires et défaites", [<option key="W" value="W">Victoires</option>, <option key="L" value="L">Défaites</option>])}
+        {select("result", "Victoires et défaites", [<option key="W" value="W">Victoires</option>, ...(options.draws ? [<option key="D" value="D">Matchs nuls</option>] : []), <option key="L" value="L">Défaites</option>])}
         <span style={{ fontSize: 13, color: "var(--text-dim)", marginLeft: "auto" }}>
-          {shown.length} match{shown.length > 1 ? "s" : ""}{decided ? ` · ${wins}V-${decided - wins}D (${Math.round((wins / decided) * 100)} %)` : ""}
+          {shown.length} match{shown.length > 1 ? "s" : ""}{record.wins + record.draws + record.losses ? ` · ${recordText(record)}${winRate !== null ? ` (${Math.round(winRate * 100)} %)` : ""}` : ""}
         </span>
       </div>
       <DataTable label="Historique des matchs" rows={shown} rowKey={(r) => r.matchId} initialSort={{ key: "seq", dir: "desc" }}
@@ -2647,7 +2673,8 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
       </div>
     );
   }
-  const { tournament, match, teamA, teamB, winnerId, mapsA, mapsB, eloA, eloB, maps, veto, rowsA, rowsB, unknownPlayers } = data;
+  const { tournament, match, teamA, teamB, winnerId, outcome, mapsA, mapsB, eloA, eloB, maps, veto, rowsA, rowsB, unknownPlayers } = data;
+  const quitter = outcome === "walkover" || outcome === "abandon" ? (winnerId === teamA?.id ? teamB : teamA) : null;
   const teamBlock = (team, side) => {
     const logo = team ? getLogo(teamLogos, team.name) : null;
     const won = team && winnerId === team.id;
@@ -2657,7 +2684,8 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
         <div style={{ textAlign: side === "A" ? "left" : "right", minWidth: 0 }}>
           <button type="button" className="vt-link vt-display" style={{ fontSize: 24, fontWeight: 700, textDecoration: "none", color: won ? "var(--text)" : "var(--text-dim)" }}
             onClick={() => team && onOpenTeam(team)}>{team?.name || "?"}</button>
-          {won && <div className="vt-label" style={{ color: "var(--gold)" }}><Crown size={10} style={{ display: "inline", marginRight: 3 }} />Vainqueur</div>}
+          {won && <div className="vt-label" style={{ color: "var(--gold)" }}><Crown size={10} style={{ display: "inline", marginRight: 3 }} />{outcome === "walkover" ? "Vainqueur par forfait" : "Vainqueur"}</div>}
+          {team && quitter?.id === team.id && <div className="vt-label" style={{ color: "var(--red)" }}>{outcome === "walkover" ? "Forfait" : "Abandon"}</div>}
         </div>
       </div>
     );
@@ -2732,17 +2760,29 @@ function MatchPage({ matchId, tournaments, players, teamLogos, onBack, onEdit, o
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           {teamBlock(teamA, "A")}
-          <div className="vt-mono vt-display" style={{ fontSize: 40, fontWeight: 700, whiteSpace: "nowrap" }}>
-            <span style={{ color: winnerId === teamA?.id ? "var(--text)" : "var(--text-dim)" }}>{mapsA}</span>
-            <span style={{ color: "var(--text-dim)", margin: "0 10px" }}>—</span>
-            <span style={{ color: winnerId === teamB?.id ? "var(--text)" : "var(--text-dim)" }}>{mapsB}</span>
+          <div style={{ textAlign: "center" }}>
+            <div className="vt-mono vt-display" style={{ fontSize: 40, fontWeight: 700, whiteSpace: "nowrap" }}>
+              {outcome === "walkover" ? <span style={{ color: "var(--text-dim)" }}>FF</span> : <>
+                <span style={{ color: winnerId === teamA?.id ? "var(--text)" : "var(--text-dim)" }}>{mapsA}</span>
+                <span style={{ color: "var(--text-dim)", margin: "0 10px" }}>—</span>
+                <span style={{ color: winnerId === teamB?.id ? "var(--text)" : "var(--text-dim)" }}>{mapsB}</span>
+              </>}
+            </div>
+            {outcome === "draw" && <div className="vt-label" style={{ color: "var(--steel)" }}>Match nul</div>}
           </div>
           {teamBlock(teamB, "B")}
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginTop: 12, fontSize: 12, color: "var(--text-dim)", flexWrap: "wrap" }}>
-          <span>Avant le match : {eloLine(eloA)}</span>
-          <span>{eloLine(eloB)}</span>
+          {outcome === "walkover" ? <span>Elo avant le match : {eloA ? Math.round(eloA.before) : "—"} · sans effet sur l'Elo</span> : <span>Avant le match : {eloLine(eloA)}</span>}
+          {outcome === "walkover" ? <span>{eloB ? Math.round(eloB.before) : "—"}</span> : <span>{eloLine(eloB)}</span>}
         </div>
+        {quitter && (
+          <div role="note" style={{ marginTop: 12, textAlign: "center", fontSize: 13, color: "var(--text-dim)" }}>
+            {outcome === "walkover"
+              ? <>{quitter.name} a déclaré forfait : aucune map jouée, le match compte dans les bilans mais pas dans l'Elo.</>
+              : <>{quitter.name} a abandonné en cours de match : les maps jouées comptent normalement, la victoire revient à l'autre équipe.</>}
+          </div>
+        )}
       </div>
 
       {unknownPlayers.length > 0 && (
@@ -3360,7 +3400,7 @@ function LineChart({ points, format = (v) => String(v), color = "var(--red)", he
     <div ref={wrapRef} className="vt-panel vt-cut-sm" style={{ position: "relative", padding: "6px 4px 2px" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", minHeight: 22, padding: "2px 12px 0", fontSize: 12 }}>
         <span className="vt-mono" style={{ fontWeight: 700, fontSize: 14 }}>{format(shown.value)}</span>
-        <span style={{ color: shown.result === "W" ? "var(--green)" : shown.result === "L" ? "var(--red)" : "var(--text)" }}>{shown.label}</span>
+        <span style={{ color: RESULT_COLOR[shown.result] || "var(--text)" }}>{shown.label}</span>
         <span style={{ color: "var(--text-dim)" }}>{shown.sub}{shown.date ? ` · ${shown.date}` : ""}</span>
         {!h && <span style={{ color: "var(--text-dim)", marginLeft: "auto" }}>dernier point — survole la courbe</span>}
       </div>
@@ -3405,16 +3445,16 @@ function FormStrip({ form }) {
     <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
       <div style={{ display: "flex", gap: 4 }}>
         {form.results.map((h, i) => (
-          <button key={i} type="button" className="vt-mono" title={`${h.result === "W" ? "Victoire" : "Défaite"} vs ${h.opponentName} — ${h.tournamentName} · ${h.matchLabel || ""}`}
+          <button key={i} type="button" className="vt-mono" title={`${RESULT_WORD[h.result] || "Match"}${h.walkover ? " par forfait" : h.forfeit ? " (abandon)" : ""} vs ${h.opponentName} — ${h.tournamentName} · ${h.matchLabel || ""}`}
             onClick={() => h.matchId && navigate({ name: "match", id: h.matchId })}
-            style={{ width: 26, height: 26, border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12, color: "#0A0E13", background: h.result === "W" ? "var(--green)" : "var(--red)" }}>
-            {h.result === "W" ? "V" : "D"}
+            style={{ width: 26, height: 26, border: "none", cursor: "pointer", fontWeight: 700, fontSize: 12, color: "#0A0E13", background: RESULT_COLOR[h.result] || "var(--text-dim)", opacity: h.walkover ? 0.6 : 1 }}>
+            {h.walkover ? "FF" : RESULT_LETTER[h.result] || "?"}
           </button>
         ))}
       </div>
       <div style={{ fontSize: 13, color: "var(--text-dim)" }}>
-        <strong style={{ color: "var(--text)" }}>{form.wins}V – {form.losses}D</strong> sur les {form.results.length} derniers
-        {form.streak && form.streak.count >= 2 && <> · série de <strong style={{ color: form.streak.result === "W" ? "var(--green)" : "var(--red)" }}>{form.streak.count} {form.streak.result === "W" ? "victoires" : "défaites"}</strong></>}
+        <strong style={{ color: "var(--text)" }}>{recordText(form)}</strong> sur les {form.results.length} derniers
+        {form.streak && form.streak.count >= 2 && <> · série de <strong style={{ color: RESULT_COLOR[form.streak.result] }}>{form.streak.count} {{ W: "victoires", D: "matchs nuls", L: "défaites" }[form.streak.result]}</strong></>}
         {" · "}<span className="vt-mono" style={{ color: form.eloChange >= 0 ? "var(--green)" : "var(--red)" }}>{form.eloChange >= 0 ? "+" : ""}{Math.round(form.eloChange)} Elo</span>
       </div>
     </div>
@@ -3539,7 +3579,7 @@ function RecordByTypeTable({ rows }) {
             <tr key={r.type} style={{ borderBottom: "1px solid var(--line)" }}>
               <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, color: TROPHY_COLOR[r.type] || "var(--text)" }}>{r.type}</span></td>
               <td className="vt-mono" style={tdStyle()}>{r.matches}</td>
-              <td className="vt-mono" style={tdStyle()}>{r.wins}-{r.losses}</td>
+              <td className="vt-mono" style={tdStyle()}>{r.wins}-{r.draws ? `${r.draws}-` : ""}{r.losses}</td>
               <td style={tdStyle()}><WinRateBar rate={r.winRate} /></td>
               <td className="vt-mono" style={{ ...tdStyle(), color: r.eloDelta >= 0 ? "var(--green)" : "var(--red)" }}>{signed(r.eloDelta)}</td>
             </tr>
@@ -3582,7 +3622,7 @@ function SplitsTable({ rows, firstLabel, onOpen, showPeriod }) {
               <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, fontSize: 15, color: showPeriod ? "var(--text)" : TROPHY_COLOR[g.label] || "var(--text)" }}>{g.label}</span></td>
               {showPeriod && <td style={{ ...tdStyle("left"), fontSize: 12, color: "var(--text-dim)" }}>{formatPeriod(g.first, g.last, false)}</td>}
               <td className="vt-mono" style={tdStyle()}>{g.matches}</td>
-              <td className="vt-mono" style={tdStyle()}><span style={{ color: winColor(g.winRate) }}>{g.wins}-{g.losses}</span></td>
+              <td className="vt-mono" style={tdStyle()}><span style={{ color: winColor(g.winRate) }}>{g.wins}-{g.draws ? `${g.draws}-` : ""}{g.losses}</span></td>
               <td className="vt-mono" style={{ ...tdStyle(), fontWeight: 700 }}>{stat(g, "rating", 2)}</td>
               <td className="vt-mono" style={tdStyle()}>{stat(g, "acs", 0)}</td>
               <td className="vt-mono" style={tdStyle()}>{stat(g, "kd", 2)}</td>
@@ -3898,14 +3938,15 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
     );
   }
 
-  const { entry, rank, wins, losses, bestGain, worstLoss, recent, palmares, legends, historic } = data;
+  const { entry, rank, wins, draws, losses, bestGain, worstLoss, recent, palmares, legends, historic } = data;
   const { active, former } = periodMembers || data;
   const { form, eloSeries, mapPool } = insights;
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
   const logo = getLogo(teamLogos, entry.name);
   const isHidden = hiddenTeams.includes(entry.name.trim().toLowerCase());
-  const totalGames = wins + losses;
-  const winRate = totalGames ? Math.round((wins / totalGames) * 100) : 0;
+  const totalGames = wins + draws + losses;
+  // un nul ne compte ni en victoire ni en défaite
+  const winRate = Math.round((winRateOf({ wins, losses }) || 0) * 100);
   const pct = eloBarPercent(entry.elo, data.eloRange.min, data.eloRange.max);
   const canEditRoster = canEdit && organizationsEnabled && Boolean(entry.organization);
 
@@ -3953,6 +3994,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 22 }}>
         <StatCard label="Matchs" value={totalGames} />
         <StatCard label="Victoires" value={wins} accent="var(--green)" />
+        {draws > 0 && <StatCard label="Nuls" value={draws} accent="var(--steel)" />}
         <StatCard label="Défaites" value={losses} accent="var(--red)" />
         <StatCard label="Taux de victoire" value={winRate + "%"} />
         <StatCard label="Trophées" value={palmares.length} accent="var(--gold)" />
@@ -4126,7 +4168,7 @@ function TeamProfile({ teamKey, tournaments, players, organizations, organizatio
                   </span>
                 ) : (
                   <span style={{ fontSize: 13 }}>
-                    <span style={{ color: h.result === "W" ? "var(--green)" : "var(--red)", fontWeight: 700, marginRight: 6 }}>{h.result}</span>
+                    <ResultMark result={h.result} forfeit={h.walkover ? "walkover" : h.forfeit ? "abandon" : null} style={{ marginRight: 6 }} />
                     vs {h.opponentName} <span style={{ color: "var(--text-dim)" }}>— {h.tournamentName} · <MatchLink id={h.matchId}>{h.matchLabel}</MatchLink></span>
                   </span>
                 )}
@@ -4284,6 +4326,7 @@ export default function App() {
   const [organizationsEnabled, setOrganizationsEnabled] = useState(false);
   const [teamIglEnabled, setTeamIglEnabled] = useState(false);
   const [matchOrderEnabled, setMatchOrderEnabled] = useState(false);
+  const [matchOutcomeEnabled, setMatchOutcomeEnabled] = useState(false);
   // agents / maps ajoutés depuis l'appli ; la version force le recalcul des stats qui en dépendent
   const [gameSettings, setGameSettings] = useState({ agents: [], maps: [] });
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
@@ -4413,6 +4456,7 @@ export default function App() {
           setOrganizationsEnabled(Boolean(essential.organizationsEnabled));
           setTeamIglEnabled(Boolean(essential.teamIglEnabled));
           setMatchOrderEnabled(Boolean(essential.matchOrderEnabled));
+          setMatchOutcomeEnabled(Boolean(essential.matchOutcomeEnabled));
           setLoaded(true);
         };
         let data = await loadValtrackData({ onEssential: applyEssential });
@@ -4453,6 +4497,7 @@ export default function App() {
         setOrganizationsEnabled(Boolean(data.organizationsEnabled));
         setTeamIglEnabled(Boolean(data.teamIglEnabled));
         setMatchOrderEnabled(Boolean(data.matchOrderEnabled));
+        setMatchOutcomeEnabled(Boolean(data.matchOutcomeEnabled));
         setHistoryLoaded(true);
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
@@ -5222,6 +5267,7 @@ export default function App() {
           usualAgents={usualAgentsOf(agentPlays, tournaments, { tournamentId: editTournament.id, matchId: editingMatch?.id })}
           teamLogos={teamLogos}
           matchOrderEnabled={matchOrderEnabled}
+          outcomeEnabled={matchOutcomeEnabled}
           defaultIgl={(team) => {
             // l'IGL du tournoi s'applique déjà tout seul : rien à pré-remplir dans le match
             if (!team || team.iglId) return null;

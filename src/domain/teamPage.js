@@ -118,6 +118,7 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
     // bornes du classement, pour une barre d'Elo relative (plus faible = 0 %, meilleure = 100 %)
     eloRange: { min: Math.min(...ranking.map((r) => r.elo)), max: Math.max(...ranking.map((r) => r.elo)) },
     wins: matches.filter((h) => h.result === "W").length,
+    draws: matches.filter((h) => h.result === "D").length,
     losses: matches.filter((h) => h.result === "L").length,
     bestGain: pickExtreme(matches.filter((h) => h.delta > 0), (a, b) => b.delta > a.delta),
     worstLoss: pickExtreme(matches.filter((h) => h.delta < 0), (a, b) => b.delta < a.delta),

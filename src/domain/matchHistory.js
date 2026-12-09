@@ -1,6 +1,6 @@
 import { num, hasStatValue, normPct } from "./stats.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
-import { chronologicalMatches, computeEloState, matchWinnerTeamId, orgKeyOf } from "./elo.js";
+import { chronologicalMatches, computeEloState, matchResultFor, isForfeit, isWalkover, orgKeyOf } from "./elo.js";
 
 // Historique des matchs d'un joueur ou d'une équipe : une ligne par match, de la plus récente à
 // la plus ancienne (ordre réel des matchs : dates, puis ordre dans le tournoi).
@@ -18,10 +18,13 @@ function mapScore(m, side) {
   return { mapsWon: won, mapsLost: lost, roundsFor, roundsAgainst };
 }
 
+// résultat "W" / "D" / "L" (null = inconnu) ; forfeit : "walkover" (forfait avant le match),
+// "abandon" (en cours de match) ou null
 function result(m, team) {
-  const winnerId = matchWinnerTeamId(m);
-  if (!winnerId || !team) return null;
-  return winnerId === team.id ? "W" : "L";
+  return {
+    result: team ? matchResultFor(m, team.id) : null,
+    forfeit: isWalkover(m) ? "walkover" : isForfeit(m) ? "abandon" : null,
+  };
 }
 
 export function playerMatchHistory(playerId, tournaments) {
@@ -46,7 +49,7 @@ export function playerMatchHistory(playerId, tournaments) {
       tournamentId: t.id, tournamentName: t.name, tournamentType: t.type,
       teamName: team?.name || "?", teamKey: team ? orgKeyOf(team) : null,
       opponentName: opponent?.name || "?", opponentKey: opponent ? orgKeyOf(opponent) : null,
-      result: result(m, team), ...mapScore(m, p.side), maps: p.maps, agents,
+      ...result(m, team), ...mapScore(m, p.side), maps: p.maps, agents,
       rating: statOrNull(s, "rating"), acs: statOrNull(s, "acs"), kast: statOrNull(s, "kast", normPct),
       kill: statOrNull(s, "kill"), death: statOrNull(s, "death"), assist: statOrNull(s, "assist"),
       eloDelta: eloByMatch.has(m.id) ? eloByMatch.get(m.id) : null,
@@ -71,9 +74,10 @@ export function teamMatchHistory(teamKey, tournaments) {
       seq, matchId: m.id, label: m.label, date: m.date || t.date || "",
       tournamentId: t.id, tournamentName: t.name, tournamentType: t.type,
       teamName: team.name, opponentName: opponent?.name || "?", opponentKey: opponent ? orgKeyOf(opponent) : null,
-      result: result(m, team), ...score, roundDiff: score.roundsFor - score.roundsAgainst,
+      ...result(m, team), ...score, roundDiff: score.roundsFor - score.roundsAgainst,
       mapNames: (m.mapScores || []).filter(isPlayedMap).map((map) => map.map).filter(Boolean),
-      eloDelta: eloByMatch.has(m.id) ? eloByMatch.get(m.id) : null,
+      // forfait avant le match : sans effet sur l'Elo (pas de « +0 »)
+      eloDelta: eloByMatch.has(m.id) && !isWalkover(m) ? eloByMatch.get(m.id) : null,
     });
   });
   return rows.reverse();
@@ -100,5 +104,6 @@ export function matchHistoryOptions(rows) {
     tournaments: [...tournaments], // déjà du plus récent au plus ancien
     opponents: [...opponents].sort(byName),
     agents: [...agents].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([a]) => a),
+    draws: rows.filter((r) => r.result === "D").length,
   };
 }

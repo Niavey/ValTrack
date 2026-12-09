@@ -1,7 +1,7 @@
 import { num } from "./stats.js";
 import { computeParticipation, isPlayedMap, unknownSidePlayers } from "./participation.js";
 import { computeMvpMj } from "./records.js";
-import { computeEloState, orgKeyOf } from "./elo.js";
+import { computeEloState, orgKeyOf, matchWinnerTeamId, isDraw, isForfeit, isWalkover } from "./elo.js";
 import { effectiveMatchIgl } from "./igl.js";
 import { getVeto } from "./maps.js";
 import { canonicalAgent } from "./valorant.js";
@@ -25,7 +25,9 @@ export function buildMatchPage(matchId, tournaments) {
   const played = (m.mapScores || []).map((map, index) => ({ map, index })).filter(({ map }) => isPlayedMap(map));
   const mapsA = played.filter(({ map }) => num(map.a) > num(map.b)).length;
   const mapsB = played.filter(({ map }) => num(map.b) > num(map.a)).length;
-  const winnerId = m.winnerTeamId || (mapsA === mapsB ? null : mapsA > mapsB ? m.teamAId : m.teamBId);
+  const winnerId = matchWinnerTeamId(m);
+  // "draw" | "walkover" (forfait avant le match) | "abandon" (en cours de match) | null
+  const outcome = isDraw(m) ? "draw" : isWalkover(m) ? "walkover" : isForfeit(m) ? "abandon" : null;
 
   const participation = computeParticipation(m, teamA, teamB);
   const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
@@ -55,7 +57,7 @@ export function buildMatchPage(matchId, tournaments) {
     .sort((a, b) => num(b.stats?.rating) - num(a.stats?.rating) || b.maps - a.maps);
 
   return {
-    tournament: t, match: m, teamA, teamB, winnerId, mapsA, mapsB,
+    tournament: t, match: m, teamA, teamB, winnerId, outcome, mapsA, mapsB,
     eloA: teamElo(teamA), eloB: teamElo(teamB),
     maps: played.map(({ map, index }) => ({
       index, name: map.map || "", a: num(map.a), b: num(map.b), pick: map.pick || null,
