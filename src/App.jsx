@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
@@ -15,7 +15,6 @@ import { sortTournamentMatches, nextMatchOrder, moveMatch } from "./domain/match
 import { clearSavedMatchDrafts } from "./domain/matchDraft.js";
 import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
 import { ConfirmHost } from "./components/ui.jsx";
-import MatchEditor from "./components/MatchEditor.jsx";
 import { findMatch } from "./domain/matchPage.js";
 import { dataIndex, byId } from "./domain/dataIndex.js";
 import { matchesToFix, nextMatchToFix } from "./domain/dataQuality.js";
@@ -24,23 +23,75 @@ import { uid, normalizeHeader, COUNTRIES, STAT_FIELDS, computeDerived, emptyStat
 import { CanEditContext, NavigateContext, ViewContext, BackContext } from "./components/context.jsx";
 import { DataFiltersPanel } from "./components/common.jsx";
 import { Styles } from "./components/Styles.jsx";
-import { PlayerFormModal, ProfileEditModal, StatsCorrectionModal, AddMatchModal, SaveStatus, LoginModal, ImportModal, TeamModal } from "./components/modals.jsx";
-import { PlayerDetail } from "./pages/PlayerPage.jsx";
-import { PlayerCompare } from "./pages/PlayerCompare.jsx";
-import { Leaderboard } from "./pages/Leaderboard.jsx";
+import { SaveStatus } from "./components/SaveStatus.jsx";
 import { GlobalSearch } from "./components/GlobalSearch.jsx";
 import { buildBackup, exportFileName } from "./domain/exports.js";
 import { downloadText } from "./components/download.js";
-import { CreateTournamentModal, EditTournamentModal, FinishTournamentModal, TournamentsList, TournamentDetail } from "./pages/Tournaments.jsx";
-import { TeamProfile } from "./pages/TeamPage.jsx";
 import { Home } from "./pages/Home.jsx";
-import { RecordsView } from "./pages/Records.jsx";
-import { TeamsLeaderboard } from "./pages/Teams.jsx";
-import { MatchPage } from "./pages/MatchPage.jsx";
-import { EloHistoryView } from "./pages/EloHistory.jsx";
-import { DataQualityView } from "./pages/DataQuality.jsx";
-import { AgentsView, AgentDetail } from "./pages/Agents.jsx";
-import { MapsView, MapDetail } from "./pages/Maps.jsx";
+
+// Chargement différé : chaque page (et l'éditeur, les fenêtres d'édition) est un fichier à part,
+// téléchargé à sa première ouverture ; une fois l'appli affichée et inactive, tout est préchargé
+// en arrière-plan pour que la navigation reste instantanée.
+const LOADERS = {
+  player: () => import("./pages/PlayerPage.jsx"),
+  compare: () => import("./pages/PlayerCompare.jsx"),
+  leaderboard: () => import("./pages/Leaderboard.jsx"),
+  tournaments: () => import("./pages/Tournaments.jsx"),
+  team: () => import("./pages/TeamPage.jsx"),
+  records: () => import("./pages/Records.jsx"),
+  teams: () => import("./pages/Teams.jsx"),
+  match: () => import("./pages/MatchPage.jsx"),
+  eloHistory: () => import("./pages/EloHistory.jsx"),
+  quality: () => import("./pages/DataQuality.jsx"),
+  agents: () => import("./pages/Agents.jsx"),
+  maps: () => import("./pages/Maps.jsx"),
+  modals: () => import("./components/modals.jsx"),
+  editor: () => import("./components/MatchEditor.jsx"),
+};
+const page = (loader, name) => lazy(() => LOADERS[loader]().then((m) => ({ default: m[name] })));
+const PlayerDetail = page("player", "PlayerDetail");
+const PlayerCompare = page("compare", "PlayerCompare");
+const Leaderboard = page("leaderboard", "Leaderboard");
+const TournamentsList = page("tournaments", "TournamentsList");
+const TournamentDetail = page("tournaments", "TournamentDetail");
+const CreateTournamentModal = page("tournaments", "CreateTournamentModal");
+const EditTournamentModal = page("tournaments", "EditTournamentModal");
+const FinishTournamentModal = page("tournaments", "FinishTournamentModal");
+const TeamProfile = page("team", "TeamProfile");
+const RecordsView = page("records", "RecordsView");
+const TeamsLeaderboard = page("teams", "TeamsLeaderboard");
+const MatchPage = page("match", "MatchPage");
+const EloHistoryView = page("eloHistory", "EloHistoryView");
+const DataQualityView = page("quality", "DataQualityView");
+const AgentsView = page("agents", "AgentsView");
+const AgentDetail = page("agents", "AgentDetail");
+const MapsView = page("maps", "MapsView");
+const MapDetail = page("maps", "MapDetail");
+const PlayerFormModal = page("modals", "PlayerFormModal");
+const ProfileEditModal = page("modals", "ProfileEditModal");
+const StatsCorrectionModal = page("modals", "StatsCorrectionModal");
+const AddMatchModal = page("modals", "AddMatchModal");
+const LoginModal = page("modals", "LoginModal");
+const ImportModal = page("modals", "ImportModal");
+const TeamModal = page("modals", "TeamModal");
+const MatchEditor = page("editor", "default");
+// préchargement de tout le reste, une fois l'appli inactive (une seule fois)
+let preloaded = false;
+function preloadAll() {
+  if (preloaded) return;
+  preloaded = true;
+  const run = () => Object.values(LOADERS).forEach((load) => load().catch(() => { /* réessayé à l'ouverture */ }));
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) window.requestIdleCallback(run, { timeout: 4000 });
+  else setTimeout(run, 1500);
+}
+// encart affiché le temps de télécharger une page
+function PageLoading() {
+  return (
+    <div className="vt-panel vt-cut-sm" role="status" style={{ padding: "12px 14px", display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--text-dim)" }}>
+      <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> Chargement…
+    </div>
+  );
+}
 
 const STORAGE_KEY = "vt_players_v2";
 const TOURNAMENTS_KEY = "vt_tournaments_v1";
@@ -173,6 +224,8 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   // l'historique (tournois, matchs) arrive après l'essentiel : en attendant, lecture seule
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  // une fois l'historique chargé (appli affichée), préchargement des autres pages en arrière-plan
+  useEffect(() => { if (historyLoaded) preloadAll(); }, [historyLoaded]);
   // échec du chargement : la modification reste bloquée tant qu'un nouvel essai n'a pas réussi
   // (sinon on pourrait réécrire la base à partir de données incomplètes)
   const [loadError, setLoadError] = useState("");
@@ -961,6 +1014,7 @@ export default function App() {
         {!historyLoaded && loaded && loadError && view.name !== "leaderboard" && (
           <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Cette page a besoin de l'historique (tournois, matchs), qui n'a pas pu être chargé.</div>
         )}
+        <Suspense fallback={<PageLoading />}>
         {(historyLoaded || view.name === "leaderboard") && (<>
         {view.name === "home" && <Home tournaments={tournaments} players={players} organizations={organizations} hiddenTeams={hiddenTeams} teamLogos={teamLogos} />}
         {view.name === "records" && <RecordsView tournaments={tournaments} players={players} organizations={organizations} filters={dataFilters} onFiltersChange={setDataFilters} />}
@@ -1111,8 +1165,11 @@ export default function App() {
           />
         )}
         </>)}
+        </Suspense>
       </div>
 
+      {/* fenêtres d'édition : téléchargées à leur ouverture, sans encart de chargement */}
+      <Suspense fallback={null}>
       {modal === "addPlayer" && <PlayerFormModal onClose={() => setModal(null)} onSave={upsertPlayer} />}
       {modal === "editProfile" && activePlayer && <ProfileEditModal player={rawActivePlayer} teamLogos={teamLogos} onSetLogo={setLogo} onClose={() => setModal(null)} onSave={upsertPlayer} />}
       {modal === "correctStats" && activePlayer && <StatsCorrectionModal player={rawActivePlayer} onClose={() => setModal(null)} onSave={upsertPlayer} />}
@@ -1184,6 +1241,7 @@ export default function App() {
           onSave={(winnerTeamId) => finishTournament(activeTournament.id, winnerTeamId)}
         />
       )}
+      </Suspense>
       </ConfirmHost>
     </div>
     </BackContext.Provider>
