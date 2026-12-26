@@ -4,6 +4,7 @@ import { matchWinnerTeamId, isDraw, isWalkover } from "./elo.js";
 import { parseStage, poolLetter, GROUP_WORDS } from "./bracket.js";
 import { groupsPhaseOf } from "./phases.js";
 import { teamNation } from "./teamNation.js";
+import { sortTournamentMatches } from "./matchOrder.js";
 
 // Classement de la phase de groupes, déduit de l'étiquette des matchs :
 //   « Poule A — J1 », « Groupe B », « Group C » → poule A, B, C
@@ -139,6 +140,20 @@ export function buildGroupStandings(t, players = [], opts = {}) {
     matches.forEach((m) => addLine(rows, m, matchLine(m)));
     return { pool, title: pool ? `Poule ${pool}` : "Phase de groupes", rows: rank([...rows.values()], matches).map((r) => ({
       ...r, status: poolStatus(r, t.teams.find((x) => x.id === r.teamId), playoffTeams, qualifiers, playoffTeams.size > 0 || !!t.finished),
-    })), matches: matches.length, qualifiers };
+    })), matches: matches.length, games: poolGames(t, matches), qualifiers };
+  });
+}
+
+// matchs d'une poule, du plus récent au plus ancien : équipes, score en maps, vainqueur
+function poolGames(t, matches) {
+  const name = (id) => t.teams.find((x) => x.id === id)?.name || "?";
+  return sortTournamentMatches(matches, t.date).reverse().map((m) => {
+    const line = matchLine(m);
+    return {
+      matchId: m.id, label: m.fullLabel || m.label, date: m.date || "", winnerId: line.winner || null,
+      draw: line.draw, walkover: isWalkover(m),
+      a: { id: m.teamAId, name: name(m.teamAId), score: line.mapsA },
+      b: { id: m.teamBId, name: name(m.teamBId), score: line.mapsB },
+    };
   });
 }

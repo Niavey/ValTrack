@@ -207,7 +207,12 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
   const phaseViews = useMemo(() => (hasConfiguredPhases(tournament) ? buildPhaseViews(tournament, players) : null), [tournament, players]);
   // onglet Phases seulement s'il y a des matchs de poule ou de phase finale
   const configured = hasConfiguredPhases(tournament);
-  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || configured || bracket.count > 0 || groups.length > 0 || !!swiss);
+  const hasPhasesTab = configured || bracket.count > 0 || groups.length > 0 || !!swiss;
+  // tournoi terminé : les matchs se consultent dans l'onglet Phases (onglet Matchs gardé pour
+  // un éditeur tant qu'un match n'est pas ajouté aux stats carrière)
+  const pendingStats = canEdit && tournament.matches.some((m) => !m.appliedToStats);
+  const hideMatches = tournament.finished && hasPhasesTab && !pendingStats;
+  const tabs = TOURNAMENT_TABS.filter(([id]) => (id !== "bracket" || hasPhasesTab) && (id !== "matches" || !hideMatches));
   const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
@@ -397,7 +402,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
       {tab === "bracket" && (
-        <TournamentPhasesTab tournament={tournament} phaseViews={phaseViews} groups={groups} swiss={swiss} bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
+        <TournamentPhasesTab tournament={tournament} phaseViews={phaseViews} onAddMatch={hideMatches && canEdit ? onAddMatch : null} groups={groups} swiss={swiss} bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
           const team = tournament.teams.find((x) => x.id === teamId);
           if (team) onOpenTeam(orgKeyOf(team));
         } : undefined} />
@@ -517,17 +522,24 @@ const EMPTY_TEXT = {
   bracket: "Aucun match d'élimination pour l'instant : l'arbre se construit à mesure que tu ajoutes les matchs de cette phase (« Demi-finale 1 », « Upper Round 1 »…).",
   gauntlet: "Aucun match pour l'instant : ajoute les matchs de l'échelle dans l'ordre (« Match 1 », « Match 2 »…).",
 };
-function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, teamLogos, onOpenTeam }) {
+function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, teamLogos, onOpenTeam, onAddMatch }) {
+  const addButton = onAddMatch && (
+    <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+      <button className="vt-btn vt-cut-sm" onClick={onAddMatch} disabled={tournament.teams.length < 2}><ListPlus size={14} /> Ajouter un match</button>
+    </div>
+  );
   const empty = (text) => <div className="vt-panel vt-cut-sm" style={{ padding: 14, fontSize: 13, color: "var(--text-dim)", marginBottom: 24 }}>{text}</div>;
   const swissView = (data) => <SwissStandings swiss={data} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={tournament.name} />;
   if (!phaseViews) {
+    // la phase la plus récente en haut : phase finale, puis poules, puis phase suisse
     return (<>
-      {swiss && (<><div className="vt-label" style={{ marginBottom: 8 }}>Phase suisse</div>{swissView(swiss)}</>)}
-      {groups.length > 0 && <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} />}
+      {addButton}
       {bracket.count > 0 && (<>
-        {groups.length > 0 && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
-        <Bracket bracket={bracket} teamLogos={teamLogos} />
+        {(groups.length > 0 || swiss) && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
+        <Bracket bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
       </>)}
+      {groups.length > 0 && <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} />}
+      {swiss && (<><div className="vt-label" style={{ marginBottom: 8 }}>Phase suisse</div>{swissView(swiss)}</>)}
     </>);
   }
   const { phases, orphans } = phaseViews;
@@ -535,13 +547,15 @@ function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, t
     if (v.kind === "gsl") return v.data.length ? <GslGroups groups={v.data} teamLogos={teamLogos} onOpenTeam={onOpenTeam} /> : empty(EMPTY_TEXT.gsl);
     if (v.kind === "groups") return v.data.length ? <GroupStandings groups={v.data} teamLogos={teamLogos} exportName={`${tournament.name} ${v.heading}`} onOpenTeam={onOpenTeam} heading={null} /> : empty(EMPTY_TEXT.groups);
     if (v.kind === "swiss") return v.data ? swissView(v.data) : empty(EMPTY_TEXT.swiss);
-    if (v.kind === "gauntlet") return v.data.steps.length ? <Gauntlet gauntlet={v.data} teamLogos={teamLogos} /> : empty(EMPTY_TEXT.gauntlet);
-    return v.data.count > 0 ? <Bracket bracket={v.data} teamLogos={teamLogos} /> : empty(EMPTY_TEXT.bracket);
+    if (v.kind === "gauntlet") return v.data.steps.length ? <Gauntlet gauntlet={v.data} teamLogos={teamLogos} onOpenTeam={onOpenTeam} /> : empty(EMPTY_TEXT.gauntlet);
+    return v.data.count > 0 ? <Bracket bracket={v.data} teamLogos={teamLogos} onOpenTeam={onOpenTeam} /> : empty(EMPTY_TEXT.bracket);
   };
   // matchs dont l'étiquette ne correspond à aucune phase réglée : toujours affichés, à la fin
   const orphanTitle = (text) => <div className="vt-label" style={{ margin: "4px 0 8px", color: "var(--gold)" }}>{text}</div>;
+  // la phase la plus récente en haut
   return (<>
-    {phases.map((v) => (
+    {addButton}
+    {[...phases].reverse().map((v) => (
       <section key={v.index} style={{ marginBottom: 12 }}>
         <PhaseHeading heading={v.heading} detail={v.detail} />
         {content(v)}
@@ -554,7 +568,7 @@ function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, t
         <GroupStandings groups={orphans.groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} heading={null} />
       </section>
     )}
-    {orphans.bracket.count > 0 && <section style={{ marginBottom: 12 }}>{orphanTitle("Matchs d'élimination (aucune phase d'élimination dans les réglages du tournoi)")}<Bracket bracket={orphans.bracket} teamLogos={teamLogos} /></section>}
+    {orphans.bracket.count > 0 && <section style={{ marginBottom: 12 }}>{orphanTitle("Matchs d'élimination (aucune phase d'élimination dans les réglages du tournoi)")}<Bracket bracket={orphans.bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam} /></section>}
   </>);
 }
 function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam }) {

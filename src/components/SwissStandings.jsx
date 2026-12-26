@@ -122,9 +122,9 @@ function SwissRounds({ swiss, teamLogos }) {
   );
   return (
     <div>
-      <div className="vt-label" style={{ marginBottom: 8 }}>Par ronde</div>
+      <div className="vt-label" style={{ marginBottom: 8 }}>Par ronde (la plus récente d'abord)</div>
       <div className="vt-scroll" style={{ display: "flex", gap: 14, overflowX: "auto", paddingBottom: 6 }}>
-        {swiss.rounds.map((round) => (
+        {[...swiss.rounds].reverse().map((round) => (
           <div key={round.round} style={{ flex: "0 0 210px" }}>
             <div className="vt-display" style={{ fontWeight: 700, fontSize: 14, textTransform: "uppercase", marginBottom: 8 }}>Ronde {round.round}</div>
             {round.buckets.map((bucket) => (
