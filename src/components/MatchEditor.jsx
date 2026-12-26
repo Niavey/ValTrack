@@ -8,6 +8,7 @@ import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } 
 import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { draftKey, readDraft, writeDraft, clearDraft } from "../domain/matchDraft.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
+import { parseStage, stageLabel } from "../domain/bracket.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
 const TOURNAMENT_PLAYER_FIELDS = MATCH_INPUT_FIELDS.filter((k) => k !== "maps" && k !== "round");
@@ -363,6 +364,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
         <Field label="Étiquette *">
           <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => setLabel(e.target.value)} autoFocus={!isEdit} />
+          {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{stageLabel(parseStage(label))}</span></div>}
         </Field>
         {matchOrderEnabled && (
           <Field label="Date du match">

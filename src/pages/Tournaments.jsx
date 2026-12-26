@@ -1,6 +1,6 @@
 // Liste des tournois et page d'un tournoi.
 import { useState, useMemo } from "react";
-import { Crown, Trophy, Crosshair, ListPlus, Users, Flame, Shield, Map as MapIcon, ArrowUp, ArrowDown, Pencil } from "lucide-react";
+import { Crown, Trophy, Crosshair, ListPlus, GitBranch, Users, Flame, Shield, Map as MapIcon, ArrowUp, ArrowDown, Pencil } from "lucide-react";
 import { collectMatchRecords } from "../domain/records.js";
 import { chronologicalTournaments, isDraw, isForfeit, isWalkover } from "../domain/elo.js";
 import { ROLES, getMaps } from "../domain/valorant.js";
@@ -12,6 +12,8 @@ import { ModalShell, Field } from "../components/ui.jsx";
 import DataTable from "../components/DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
+import { buildBracket } from "../domain/bracket.js";
+import { Bracket } from "../components/Bracket.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
 import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
@@ -194,6 +196,7 @@ export function TournamentsList({ tournaments, onOpen, teamLogos }) {
 const TOURNAMENT_TABS = [
   ["overview", "Aperçu", Trophy],
   ["matches", "Matchs", ListPlus],
+  ["bracket", "Phase finale", GitBranch],
   ["players", "Joueurs", Users],
   ["teams", "Équipes", Shield],
   ["agents", "Agents", Crosshair],
@@ -202,7 +205,11 @@ const TOURNAMENT_TABS = [
 ];
 export function TournamentDetail({ tournament, tournaments, players, agentPlays = [], teamLogos, onBack, onOpenPlayer, onOpenTeam, onOpenQuality, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated, onMoveMatch }) {
   const canEdit = useCanEdit();
-  const [tab, setTab] = usePageTab("tournament");
+  const [requestedTab, setTab] = usePageTab("tournament");
+  const bracket = useMemo(() => buildBracket(tournament), [tournament]);
+  // onglet Phase finale seulement s'il y a des matchs de phase finale
+  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || bracket.count > 0);
+  const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
   const completeness = averageCoverage(quality);
@@ -242,7 +249,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
 
 
       <div className="vt-scroll" role="tablist" style={{ display: "flex", gap: 8, marginBottom: 18, overflowX: "auto" }}>
-        {TOURNAMENT_TABS.map(([id, label, Icon]) => (
+        {tabs.map(([id, label, Icon]) => (
           <button key={id} role="tab" aria-selected={tab === id} className="vt-btn vt-cut-sm" onClick={() => setTab(id)}
             style={{ flexShrink: 0, background: tab === id ? "var(--panel-raised)" : "var(--panel)", borderColor: tab === id ? "var(--steel)" : "var(--line)" }}>
             <Icon size={14} /> {label}{id === "matches" ? ` (${tournament.matches.length})` : ""}
@@ -387,6 +394,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "teams" && <TournamentTeamsTab tournament={tournament} tournaments={tournaments} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />}
       {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
+      {tab === "bracket" && <Bracket bracket={bracket} teamLogos={teamLogos} />}
       {tab === "records" && <TournamentRecordsTab tournament={tournament} players={players} />}
     </div>
   );
