@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeTeamElo, computePlayerElo, matchWinnerTeamId, getStompMultiplier, participationCoefficient, ratingAdjustment, ELO_START } from "./elo.js";
+import { computeTeamElo, computePlayerElo, matchWinnerTeamId, getStompMultiplier, participationCoefficient, ratingAdjustment, ELO_START, ELO_CONFIG } from "./elo.js";
 import { classifyMatchFormat, computeMvpMj, computeMvpMjCounts } from "./records.js";
 
 const teams = [
@@ -122,5 +122,24 @@ describe("MVP / MJ", () => {
     const stats = { p1: { rating: 1.5 }, p3: { rating: 1.1 } };
     const t = tournament({ matches: [{ id: "m1", teamAId: "a", teamBId: "b", stats }, { id: "m2", teamAId: "a", teamBId: "b", stats }] });
     expect(computeMvpMjCounts([t])).toEqual({ p1: { mvp: 2, mj: 0 }, p3: { mvp: 0, mj: 2 } });
+  });
+});
+
+describe("Elo sans plafond", () => {
+  it("un joueur proche de 2000 gagne tous ses points (l'ancien plafond les coupait)", () => {
+    const config = { ...ELO_CONFIG, start: 1995 };
+    const map = { a: 13, b: 5, lineupA: ["p1", "p2"], lineupB: ["p3", "p4"] };
+    const matches = [{ id: "m1", label: "Match", date: "2026-01-01", teamAId: "a", teamBId: "b", winnerTeamId: "a", mapScores: [map, map] }];
+    const elo = computePlayerElo([tournament({ matches })], config);
+    const win = elo.get("p1").history.find((h) => h.type === "match");
+    expect(win.delta).toBeGreaterThan(5);
+    expect(elo.get("p1").elo).toBeCloseTo(1995 + win.delta);
+    expect(elo.get("p1").elo).toBeGreaterThan(2000);
+  });
+  it("le plancher reste à 0", () => {
+    const config = { ...ELO_CONFIG, start: 3 };
+    const map = { a: 13, b: 0, lineupA: ["p1", "p2"], lineupB: ["p3", "p4"] };
+    const matches = [{ id: "m1", label: "Match", date: "2026-01-01", teamAId: "a", teamBId: "b", winnerTeamId: "a", mapScores: [map, map] }];
+    expect(computePlayerElo([tournament({ matches })], config).get("p3").elo).toBe(0);
   });
 });
