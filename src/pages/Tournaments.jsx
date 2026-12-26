@@ -2,7 +2,8 @@
 import { useState, useMemo } from "react";
 import { Crown, Trophy, Crosshair, ListPlus, GitBranch, Users, Flame, Shield, Map as MapIcon, ArrowUp, ArrowDown, Pencil } from "lucide-react";
 import { collectMatchRecords } from "../domain/records.js";
-import { chronologicalTournaments, isDraw, isForfeit, isWalkover, orgKeyOf } from "../domain/elo.js";
+import { chronologicalTournaments, orgKeyOf } from "../domain/elo.js";
+import { matchCardData } from "../domain/matchCard.js";
 import { ROLES, getMaps } from "../domain/valorant.js";
 import { computeMapOverview } from "../domain/maps.js";
 import { roleLabel, computeAgentOverview } from "../domain/agents.js";
@@ -15,7 +16,7 @@ import { computeDataQuality } from "../domain/dataQuality.js";
 import { buildBracket, parseStage, stageLabel } from "../domain/bracket.js";
 import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags, withPhaseIds, attachMatchesToPhases, phaseName } from "../domain/phases.js";
 import { buildPhaseViews, legacyCoverage, hasPhasesContent, phaseChoices, pickPhaseChoice } from "../domain/phaseViews.js";
-import { Collapsible, MatchList } from "../components/MatchList.jsx";
+import { Collapsible, MatchList, MatchRow } from "../components/MatchList.jsx";
 import { GslGroups, Gauntlet } from "../components/PhaseViews.jsx";
 import { PhasesEditor } from "../components/PhasesEditor.jsx";
 import { Bracket } from "../components/Bracket.jsx";
@@ -233,6 +234,10 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
   const completeness = quality ? averageCoverage(quality) : null;
   const toComplete = quality ? new Set(quality.issues.map((i) => i.matchId)).size : 0;
   const moves = useMemo(() => (tab === "matches" ? moveAbility(tournament) : new Map()), [tab, tournament]);
+  const openTeam = onOpenTeam ? (teamId) => {
+    const team = tournament.teams.find((x) => x.id === teamId);
+    if (team) onOpenTeam(orgKeyOf(team));
+  } : undefined;
   return (
     <div>
       <BackButton fallbackLabel="Tournois" onFallback={onBack} style={{ marginBottom: 16 }} />
@@ -339,27 +344,20 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
         ) : (
           <div className="vt-panel vt-cut" style={{ padding: 4 }}>
             {[...tournament.matches].reverse().map((m, i, arr) => {
-              const teamA = tournament.teams.find((t) => t.id === m.teamAId);
-              const teamB = tournament.teams.find((t) => t.id === m.teamBId);
-              const winner = tournament.teams.find((t) => t.id === m.winnerTeamId && !isDraw(m));
-              const loser = isForfeit(m) ? (winner?.id === teamA?.id ? teamB : teamA) : null;
+              const card = matchCardData(tournament, m);
+              const stage = parseStage(m.label);
               return (
                 <div key={m.id} style={{ padding: "12px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <div>
-                    <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}>
-                      <MatchLink id={m.id}>{m.label}</MatchLink>
-                      {parseStage(m.label).stage !== "group" && (
-                        <span className="vt-label" title="Phase reconnue dans l'arbre de la phase finale"
-                          style={{ marginLeft: 8, padding: "1px 6px", border: "1px solid var(--line)", color: "var(--steel)", fontSize: 10 }}>{stageLabel(parseStage(m.label))}</span>
-                      )}
-                      {m.date && m.date !== tournament.date && <span className="vt-mono" style={{ marginLeft: 8, fontSize: 11 }}>{m.date}</span>}
-                    </div>
-                    <div style={{ fontSize: 14 }}>
-                      {teamA?.name || "?"} <span style={{ color: "var(--text-dim)" }}>vs</span> {teamB?.name || "?"}
-                      {winner && <span style={{ marginLeft: 10, color: "var(--gold)", fontSize: 12 }}><Crown size={11} style={{ display: "inline", marginRight: 3 }} />{winner.name}</span>}
-                      {isDraw(m) && <span style={{ marginLeft: 10, color: "var(--steel)", fontSize: 12 }}>Match nul</span>}
-                      {loser && <span style={{ marginLeft: 8, color: "var(--text-dim)", fontSize: 12 }}>· {isWalkover(m) ? "forfait" : "abandon"} de {loser.name}</span>}
-                    </div>
+                  <div style={{ flex: "1 1 320px", minWidth: 0, maxWidth: 560 }}>
+                    <MatchRow game={card} teamLogos={teamLogos} align="left" onOpenTeam={openTeam}
+                      meta={<>
+                        <MatchLink id={m.id}>{m.label || "Match"}</MatchLink>
+                        {stage.stage !== "group" && (
+                          <span className="vt-label" title="Phase reconnue dans l'arbre de la phase finale"
+                            style={{ marginLeft: 8, padding: "1px 6px", border: "1px solid var(--line)", color: "var(--steel)", fontSize: 10 }}>{stageLabel(stage)}</span>
+                        )}
+                        {m.date && m.date !== tournament.date && <span className="vt-mono" style={{ marginLeft: 8 }}>{m.date}</span>}
+                      </>} />
                     {m.mapScores && m.mapScores.length > 0 && (
                       <div className="vt-mono" style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 3 }}>
                         {m.mapScores.filter((s) => s.a !== "" || s.b !== "").map((s) => `${s.map ? s.map + " " : ""}${s.a || 0}-${s.b || 0}`).join(" · ")}

@@ -4,7 +4,8 @@ import { Trophy, Swords, Shield, Flame, TrendingUp, ChevronRight } from "lucide-
 import { buildHome, HOME_CONFIG } from "../domain/home.js";
 import { getLogo, round } from "../domain/stats.js";
 import { useNavigate } from "../components/context.jsx";
-import { StatCard, ResultMark } from "../components/common.jsx";
+import { StatCard } from "../components/common.jsx";
+import { MatchRow } from "../components/MatchList.jsx";
 import { recordText, signed } from "../components/format.js";
 
 const rowButton = { display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "9px 12px", background: "none", border: "none", borderBottom: "1px solid var(--line)", color: "inherit", textAlign: "left", cursor: "pointer", font: "inherit" };
@@ -95,26 +96,12 @@ export function Home({ tournaments, players, organizations = [], hiddenTeams = [
         )}
 
         <Panel icon={<Swords size={13} />} title="Derniers matchs">
-          {latest.map((m) => {
-            const side = (s) => (m.winner === s ? "var(--text)" : "var(--text-dim)");
-            return (
-              <button key={m.matchId} type="button" className="vt-row" style={rowButton} onClick={() => navigate({ name: "match", id: m.matchId })}>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14 }}>
-                    <span style={{ color: side("A"), fontWeight: m.winner === "A" ? 700 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.teamA}</span>
-                    <span className="vt-mono" style={{ flexShrink: 0, padding: "0 4px" }}>
-                      {m.outcome === "walkover" ? "FF" : `${m.score.a}-${m.score.b}`}
-                    </span>
-                    <span style={{ color: side("B"), fontWeight: m.winner === "B" ? 700 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.teamB}</span>
-                    {m.outcome === "draw" && <ResultMark result="D" />}
-                    {m.outcome === "abandon" && <span style={{ fontSize: 10, color: "var(--text-dim)", border: "1px solid var(--line)", padding: "0 3px" }}>AB</span>}
-                  </span>
-                  <span style={{ display: "block", fontSize: 11, color: "var(--text-dim)" }}>{m.tournamentName} · {m.label}</span>
-                </span>
-                <span className="vt-mono" style={{ fontSize: 12, color: "var(--text-dim)", flexShrink: 0 }}>{m.date || "—"}</span>
-              </button>
-            );
-          })}
+          {latest.map((m) => (
+            <div key={m.matchId} style={{ padding: "8px 12px", borderBottom: "1px solid var(--line)" }}>
+              <MatchRow game={m.card} teamLogos={teamLogos}
+                onOpenTeam={(teamId) => m.teamKeys[teamId] && navigate({ name: "team", key: m.teamKeys[teamId] })} />
+            </div>
+          ))}
         </Panel>
 
         <Panel icon={<Shield size={13} />} title="Top Elo des équipes"

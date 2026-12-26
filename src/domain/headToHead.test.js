@@ -75,3 +75,15 @@ describe("face-à-face", () => {
     expect(winChance(NaN, 1500)).toBe(null);
   });
 });
+
+describe("face-à-face : cartes de match communes", () => {
+  it("l'équipe A du face-à-face toujours à gauche, état du match (forfait) repris", () => {
+    const cards = buildHeadToHead("name:drx", "name:t1", tournaments).matches.map((m) => m.card);
+    const m3 = cards.find((c) => c.matchId === "m3");
+    expect([m3.teamA.name, m3.teamA.score, m3.teamB.name, m3.teamB.score]).toEqual(["DRX", 1, "T1", 2]);
+    expect(m3.teamB.winner).toBe(true);
+    const m5 = cards.find((c) => c.matchId === "m5");
+    expect([m5.outcome, m5.teamA.score, m5.teamB.score]).toEqual(["walkover", "FF", "V"]);
+    expect(m5.label).toBe("Split t2 · Match");
+  });
+});

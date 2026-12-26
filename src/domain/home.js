@@ -1,4 +1,5 @@
 import { num, hasStatValue, RECORD_FIELDS } from "./stats.js";
+import { matchCardData } from "./matchCard.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
 import { chronologicalTournaments, chronologicalMatches, computeTeamElo, matchWinnerTeamId, isDraw, isWalkover, isForfeit, orgKeyOf } from "./elo.js";
 import { computeTournamentPlayers, computeTournamentTeams, tournamentMvp, ratingCount, TOURNAMENT_AWARDS_CONFIG } from "./tournamentSummary.js";
@@ -80,6 +81,9 @@ export function buildHome(tournaments, players, { organizations = [], hiddenTeam
       teamA: teamA?.name || "?", teamB: teamB?.name || "?", score: mapCount(m),
       winner: winnerId === m.teamAId ? "A" : winnerId === m.teamBId ? "B" : null,
       outcome: isDraw(m) ? "draw" : isWalkover(m) ? "walkover" : isForfeit(m) ? "abandon" : null,
+      // carte de match commune (components/MatchList.jsx) ; teamKeys : id d'équipe → organisation
+      card: { ...matchCardData(t, m), date: m.date || t.date || "", label: `${t.name} · ${m.label || "Match"}` },
+      teamKeys: { [m.teamAId]: teamA ? orgKeyOf(teamA) : null, [m.teamBId]: teamB ? orgKeyOf(teamB) : null },
     };
   });
 

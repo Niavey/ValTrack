@@ -1,5 +1,6 @@
 // Page d'une équipe (aperçu, joueurs, performances, matchs, histoire, meilleurs 5, face-à-face).
 import { useMemo, useState } from "react";
+import { MatchList } from "../components/MatchList.jsx";
 import { Crown, Trophy, Swords, Users, Shield, Map as MapIcon, UserCog, GitCompare } from "lucide-react";
 import { buildHeadToHead, opponentsOf, winChance } from "../domain/headToHead.js";
 import { computeTeamElo, ELO_START, orgNames, winRateOf } from "../domain/elo.js";
@@ -148,25 +149,16 @@ function HeadToHeadModal({ teamKey, tournaments, players, organizations, teamLog
           </div>
 
           <div className="vt-label" style={{ marginBottom: 8 }}>Matchs</div>
-          <div className="vt-panel vt-cut-sm">
-            {h2h.matches.map((m, i) => (
-              <button key={m.matchId} type="button" className="vt-row" onClick={() => navigate({ name: "match", id: m.matchId })}
-                style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "9px 12px", background: "none", border: "none", borderBottom: i < h2h.matches.length - 1 ? "1px solid var(--line)" : "none", color: "inherit", textAlign: "left", cursor: "pointer", font: "inherit" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 70 }}>
-                  <ResultMark result={m.result} forfeit={m.forfeit} />
-                  <span className="vt-mono">{m.forfeit === "walkover" ? "" : `${m.mapsWon}-${m.mapsLost}`}</span>
-                </span>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ fontSize: 13 }}>{m.tournamentName}{m.label ? <span style={{ color: "var(--text-dim)" }}> · {m.label}</span> : null}</span>
-                  {m.maps.length > 0 && (
-                    <span style={{ display: "block", fontSize: 11, color: "var(--text-dim)" }}>
-                      {m.maps.map((mp) => `${mp.map || "?"} ${mp.for}-${mp.against}`).join(" · ")}
-                    </span>
-                  )}
-                </span>
-                <span className="vt-mono" style={{ fontSize: 12, color: "var(--text-dim)", flexShrink: 0 }}>{m.date || "—"}</span>
-              </button>
-            ))}
+          <div className="vt-panel vt-cut-sm" style={{ padding: "0 12px" }}>
+            <MatchList games={h2h.matches.map((m) => m.card)} teamLogos={teamLogos}
+              detail={(g) => {
+                const maps = h2h.matches.find((m) => m.matchId === g.matchId)?.maps || [];
+                return maps.length > 0 && (
+                  <div style={{ fontSize: 11, color: "var(--text-dim)", textAlign: "center", marginTop: 3 }}>
+                    {maps.map((mp) => `${mp.map || "?"} ${mp.for}-${mp.against}`).join(" · ")}
+                  </div>
+                );
+              }} />
           </div>
         </>)}
       </>)}

@@ -44,6 +44,11 @@ describe("page d'accueil", () => {
     expect(home.latest.map((m) => m.matchId)).toEqual(["c4", "c3", "c2", "c1", "o2"]);
     expect(home.latest[0]).toMatchObject({ outcome: "walkover", winner: "B" });
     expect(home.latest[2]).toMatchObject({ outcome: "draw", winner: null, score: { a: 1, b: 1 } });
+    // carte de match commune : forfait, nul, libellé avec le tournoi, organisation de chaque équipe
+    expect(home.latest[0].card).toMatchObject({ outcome: "walkover", matchId: "c4" });
+    expect(home.latest[2].card.outcome).toBe("draw");
+    expect(home.latest[0].card.label).toMatch(/ · /);
+    expect(Object.values(home.latest[0].teamKeys).every(Boolean)).toBe(true);
     expect(home.latest[1]).toMatchObject({ winner: "B", score: { a: 0, b: 2 }, teamA: "DRX" });
   });
 

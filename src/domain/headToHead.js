@@ -1,4 +1,5 @@
 import { num, hasStatValue } from "./stats.js";
+import { matchCardData } from "./matchCard.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
 import { ELO_CONFIG, chronologicalMatches, matchResultFor, isForfeit, isWalkover, orgKeyOf } from "./elo.js";
 
@@ -30,6 +31,8 @@ export function opponentsOf(key, tournaments) {
   });
   return counts;
 }
+
+const orient = (card, side) => (side === "A" ? card : { ...card, teamA: card.teamB, teamB: card.teamA });
 
 export function buildHeadToHead(keyA, keyB, tournaments) {
   const record = { wins: 0, draws: 0, losses: 0, walkovers: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0 };
@@ -91,6 +94,8 @@ export function buildHeadToHead(keyA, keyB, tournaments) {
       teamName: own.name, opponentName: opp.name,
       result, forfeit: walkover ? "walkover" : isForfeit(m) ? "abandon" : null,
       mapsWon, mapsLost, maps: mapRows,
+      // carte de match commune, l'équipe A du face-à-face toujours à gauche
+      card: orient({ ...matchCardData(t, m), date: m.date || t.date || "", label: `${t.name} · ${m.label || "Match"}` }, side),
     });
   });
 
