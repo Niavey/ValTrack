@@ -1,8 +1,8 @@
 // Page Qualité des données (centre de correction).
-import { useState, useMemo } from "react";
+import { useMemo } from "react";
 import { Pencil } from "lucide-react";
 import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS, matchesToFix } from "../domain/dataQuality.js";
-import { useCanEdit, useNavigate } from "../components/context.jsx";
+import { useCanEdit, useNavigate, usePageState } from "../components/context.jsx";
 import { BackButton, MatchLink } from "../components/common.jsx";
 import { averageCoverage, coverageColor } from "../components/format.js";
 
@@ -16,7 +16,7 @@ export function DataQualityView({ tournaments, tournamentId = "", onSelectTourna
     const tq = computeDataQuality([t]);
     return { id: t.id, name: t.name, date: t.date, matches: t.matches.length, value: averageCoverage(tq), toFix: new Set(tq.issues.map((i) => i.matchId)).size };
   }).sort((a, b) => (a.value ?? -1) - (b.value ?? -1) || b.toFix - a.toFix), [tournaments]);
-  const [openKind, setOpenKind] = useState(null);
+  const [openKind, setOpenKind] = usePageState("quality-open", null);
   const navigate = useNavigate();
   const canEdit = useCanEdit();
   // matchs du tournoi choisi à reprendre, dans l'ordre du tournoi, avec tous leurs problèmes

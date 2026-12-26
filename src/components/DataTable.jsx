@@ -4,6 +4,7 @@ import { sortRows, nextSort, isMissing } from "../domain/tableSort.js";
 import { ExportButton } from "./ExportButton.jsx";
 import { pct } from "./format.js";
 import { ColumnPicker } from "./ColumnPicker.jsx";
+import { usePageState } from "./context.jsx";
 import { orderedKeys, visibleKeys, toggleKey, moveKey, readColumnPref, writeColumnPref } from "../domain/columnPrefs.js";
 
 // Tableau commun : tri au clic sur les en-têtes (valeurs absentes toujours en bas), « — » pour
@@ -22,7 +23,10 @@ import { orderedKeys, visibleKeys, toggleKey, moveKey, readColumnPref, writeColu
 const LONG_TABLE = 25; // au-delà, le tableau défile dans son cadre et garde son en-tête visible
 
 export default function DataTable({ columns: allColumns, rows, rowKey, initialSort = null, onRowClick, empty = "Aucune donnée.", minWidth = 600, footer = null, rowStyle, label, exportName = null, columnsId = null }) {
-  const [sort, setSort] = useState(initialSort);
+  // tri : avec un identifiant de tableau, retrouvé en revenant sur la page
+  const [localSort, setLocalSort] = useState(initialSort);
+  const [pageSort, setPageSort] = usePageState(`sort:${columnsId}`, initialSort);
+  const [sort, setSort] = columnsId ? [pageSort, setPageSort] : [localSort, setLocalSort];
   // colonnes choisies et ordonnées par l'utilisateur
   const [pref, setPref] = useState(() => (columnsId ? readColumnPref(columnsId) : null));
   const defaultKeys = allColumns.map((c) => c.key);

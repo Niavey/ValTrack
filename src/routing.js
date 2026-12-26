@@ -97,3 +97,13 @@ function pathToView(path) {
   }
   return null;
 }
+
+// Retour sur une page de l'historique : l'adresse ne contient que la page, l'onglet, la période et la
+// phase ; l'état de page (filtres, tris… rangés dans la page sous d'autres clés) vient de l'entrée
+// d'historique gardée en mémoire, si c'est bien la même page.
+export function restoredView(stored, fromHash) {
+  if (!stored || pageKey(stored) !== pageKey(fromHash)) return fromHash;
+  // onglet, période et phase : toujours ceux de l'adresse
+  const { tab: _tab, period: _period, phase: _phase, ...pageState } = stored;
+  return { ...pageState, ...fromHash };
+}

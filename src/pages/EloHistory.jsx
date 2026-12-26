@@ -1,16 +1,18 @@
 // Classement historique.
-import { useState, useMemo } from "react";
+import { useMemo } from "react";
 import { Field } from "../components/ui.jsx";
 import { eloSnapshotOptions, historicalRanking } from "../domain/eloHistory.js";
 import { num } from "../domain/stats.js";
 import { BackButton, CountryFlag } from "../components/common.jsx";
+import { usePageState } from "../components/context.jsx";
 
 // ---------- classement Elo historique ----------
 export function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onOpenTeam }) {
   const options = useMemo(() => eloSnapshotOptions(tournaments), [tournaments]);
-  const [tournamentId, setTournamentId] = useState(() => options.tournaments[0]?.tournamentId || "");
-  const [minMatches, setMinMatches] = useState("3");
-  const [limit, setLimit] = useState(50);
+  // réglages retrouvés en revenant sur la page
+  const [tournamentId, setTournamentId] = usePageState("elo-tournament", options.tournaments[0]?.tournamentId || "");
+  const [minMatches, setMinMatches] = usePageState("elo-min", "3");
+  const [limit, setLimit] = usePageState("elo-limit", 50);
   const selected = options.tournaments.some((s) => s.tournamentId === tournamentId) ? tournamentId : options.tournaments[0]?.tournamentId;
   const ranking = useMemo(
     () => (selected ? historicalRanking(tournaments, selected, { minMatches: Math.max(0, num(minMatches)) }) : null),

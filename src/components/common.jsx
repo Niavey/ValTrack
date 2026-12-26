@@ -10,7 +10,7 @@ import { signColor } from "../domain/tableSort.js";
 import { filterMatchHistory, matchHistoryOptions } from "../domain/matchHistory.js";
 import { filterOptions, FILTER_TYPES, DEFAULT_DATA_FILTERS } from "../domain/filters.js";
 import { flagClass, getLogo, round, RECORD_FIELDS } from "../domain/stats.js";
-import { BackContext, useNavigate } from "./context.jsx";
+import { BackContext, useNavigate, usePageState } from "./context.jsx";
 import { ratingFmt, pct, fixed, RESULT_COLOR, recordText, resultSortValue, signed } from "./format.js";
 
 // Bouton retour : revient à la page d'où l'on vient (même onglet, même période, même défilement) ;
@@ -262,9 +262,11 @@ export function ResultMark({ result, forfeit = null, style }) {
 }
 // résultat lisible dans un tableur (« Victoire 2–1 », « Défaite (forfait) »)
 const resultText = (r) => `${RESULT_WORD[r.result] || ""}${r.forfeit === "walkover" ? " (forfait)" : ` ${r.mapsWon}–${r.mapsLost}`}${r.forfeit === "abandon" ? " (abandon)" : ""}`.trim();
+const NO_FILTERS = { tournamentId: "", agent: "", opponentKey: "", result: "" };
 export function MatchHistoryTab({ rows, mode, teamLogos, exportName = null }) {
   const navigate = useNavigate();
-  const [filters, setFilters] = useState({ tournamentId: "", agent: "", opponentKey: "", result: "" });
+  // filtres retrouvés en revenant sur la page (après avoir ouvert un match, par exemple)
+  const [filters, setFilters] = usePageState(`history-${mode}`, NO_FILTERS);
   const options = useMemo(() => matchHistoryOptions(rows), [rows]);
   const shown = useMemo(() => filterMatchHistory(rows, filters), [rows, filters]);
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
