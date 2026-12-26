@@ -88,3 +88,51 @@ describe("statut et pays des équipes de poule", () => {
     expect([by.a.nation?.code, by.b.nation?.label, by.c.nation]).toEqual(["FR", "Europe", null]);
   });
 });
+
+describe("départage des poules : points, face-à-face, puis maps et rounds", () => {
+  const team = (id) => ({ id, name: id.toUpperCase(), playerIds: [] });
+  const bo3 = (id, a, b, maps) => ({ id, label: "Groupe — J1", teamAId: a, teamBId: b, outcome: "",
+    mapScores: maps.map(([x, y]) => ({ a: x, b: y, map: "Bind" })),
+    winnerTeamId: maps.filter(([x, y]) => x > y).length > maps.length / 2 ? a : b });
+  it("à deux : le vainqueur du face-à-face passe devant, même avec moins de maps", async () => {
+    const { buildGroupStandings } = await import("./groups.js");
+    // a et b à 6 points ; b a battu a, mais a a une bien meilleure différence de maps
+    const t = { teams: ["a", "b", "x", "y"].map(team), matches: [
+      bo3("1", "b", "a", [[13, 11], [9, 13], [13, 11]]),
+      bo3("2", "a", "x", [[13, 2], [13, 3]]), bo3("3", "a", "y", [[13, 2], [13, 3]]),
+      bo3("4", "x", "b", [[13, 5], [13, 6]]), bo3("5", "b", "y", [[13, 11], [8, 13], [13, 9]]),
+      bo3("6", "y", "x", [[13, 9], [13, 9]]),
+    ] };
+    const rows = buildGroupStandings(t)[0].rows;
+    expect(rows.slice(0, 2).map((r) => [r.teamId, r.points, r.mapDiff])).toEqual([["b", 6, 0], ["a", 6, 3]]);
+  });
+  it("à trois en boucle : face-à-face nul, départage à la différence de maps", async () => {
+    const { buildGroupStandings } = await import("./groups.js");
+    const t = { teams: ["a", "b", "c"].map(team), matches: [
+      bo3("1", "a", "b", [[13, 2], [13, 2]]),
+      bo3("2", "b", "c", [[13, 11], [9, 13], [13, 11]]),
+      bo3("3", "c", "a", [[13, 11], [11, 13], [13, 11]]),
+    ] };
+    // maps : a 3-2 (+1), c 3-3 (0), b 2-3 (−1)
+    expect(buildGroupStandings(t)[0].rows.map((r) => r.teamId)).toEqual(["a", "c", "b"]);
+  });
+  it("égalité parfaite au face-à-face et aux maps : départage aux rounds", async () => {
+    const { buildGroupStandings } = await import("./groups.js");
+    const t = { teams: ["a", "b", "c"].map(team), matches: [
+      bo3("1", "a", "b", [[13, 11], [13, 11]]),
+      bo3("2", "b", "c", [[13, 2], [13, 2]]),
+      bo3("3", "c", "a", [[13, 11], [13, 11]]),
+    ] };
+    // chacune 2-2 en maps ; rounds : b +18, a 0, c −18
+    expect(buildGroupStandings(t)[0].rows.map((r) => r.teamId)).toEqual(["b", "a", "c"]);
+  });
+  it("à trois : le face-à-face sépare la première, puis se rejoue entre les deux autres", async () => {
+    const { buildGroupStandings } = await import("./groups.js");
+    const t = { teams: ["a", "b", "c", "d"].map(team), matches: [
+      bo3("1", "a", "b", [[13, 5], [13, 5]]), bo3("2", "a", "c", [[13, 5], [13, 5]]), bo3("3", "c", "b", [[13, 11], [13, 11]]),
+      bo3("4", "d", "a", [[13, 5], [13, 5]]), bo3("5", "b", "d", [[13, 0], [13, 0]]), bo3("6", "c", "d", [[13, 0], [13, 0]]),
+    ] };
+    // points : a 6, b 3, c 6, d 3 → a et c à 6 (a a battu c) ; b et d à 3 (b a battu d)
+    expect(buildGroupStandings(t)[0].rows.map((r) => r.teamId)).toEqual(["a", "c", "b", "d"]);
+  });
+});

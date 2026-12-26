@@ -60,27 +60,38 @@ function addLine(rows, m, line) {
   apply(b, line.mapsB, line.mapsA, line.roundsB, line.roundsA, resB);
 }
 
-const mainKey = (r) => [r.points, r.mapsW - r.mapsL, r.roundsW - r.roundsL];
 const cmpKeys = (x, y) => { for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return y[i] - x[i]; return 0; };
+const diffKey = (r) => [r.mapsW - r.mapsL, r.roundsW - r.roundsL];
 
-// classement : points, différence de maps, différence de rounds, puis face-à-face entre équipes à égalité
-function rank(rows, matches) {
-  const sorted = [...rows].sort((x, y) => cmpKeys(mainKey(x), mainKey(y)));
+// regroupe des lignes déjà triées par une valeur, en paquets de valeur égale
+function chunks(rows, value) {
   const out = [];
-  for (let i = 0; i < sorted.length;) {
-    let j = i + 1;
-    while (j < sorted.length && cmpKeys(mainKey(sorted[i]), mainKey(sorted[j])) === 0) j += 1;
-    const tied = sorted.slice(i, j);
-    if (tied.length > 1) {
-      // mini-classement sur les seuls matchs entre les équipes à égalité
-      const ids = new Set(tied.map((r) => r.teamId));
-      const mini = new Map(tied.map((r) => [r.teamId, { ...emptyRow({ id: r.teamId, name: r.name }) }]));
-      matches.filter((m) => ids.has(m.teamAId) && ids.has(m.teamBId)).forEach((m) => addLine(mini, m, matchLine(m)));
-      tied.sort((x, y) => cmpKeys(mainKey(mini.get(x.teamId)), mainKey(mini.get(y.teamId))) || x.name.localeCompare(y.name, "fr"));
-    }
-    out.push(...tied);
-    i = j;
-  }
+  rows.forEach((r) => {
+    const last = out[out.length - 1];
+    if (last && value(last[0]) === value(r)) last.push(r); else out.push([r]);
+  });
+  return out;
+}
+
+// départage des équipes à égalité de points :
+// 1. face-à-face : points sur leurs seuls matchs entre elles (à deux : le vainqueur de leur match) ;
+//    si cela sépare une partie du groupe, le face-à-face est rejoué entre celles qui restent à égalité
+// 2. différence de maps, puis de rounds, sur toute la poule ; 3. ordre alphabétique
+function breakTie(tied, matches) {
+  if (tied.length < 2) return tied;
+  const ids = new Set(tied.map((r) => r.teamId));
+  const mini = new Map(tied.map((r) => [r.teamId, emptyRow({ id: r.teamId, name: r.name })]));
+  matches.filter((m) => ids.has(m.teamAId) && ids.has(m.teamBId)).forEach((m) => addLine(mini, m, matchLine(m)));
+  const h2h = (r) => mini.get(r.teamId).points;
+  const groups = chunks([...tied].sort((x, y) => h2h(y) - h2h(x)), h2h);
+  if (groups.length > 1) return groups.flatMap((g) => breakTie(g, matches));
+  return [...tied].sort((x, y) => cmpKeys(diffKey(x), diffKey(y)) || x.name.localeCompare(y.name, "fr"));
+}
+
+// classement : points, face-à-face entre équipes à égalité, différence de maps, de rounds
+function rank(rows, matches) {
+  const byPoints = [...rows].sort((x, y) => y.points - x.points);
+  const out = chunks(byPoints, (r) => r.points).flatMap((g) => breakTie(g, matches));
   return out.map((r, i) => ({ ...r, rank: i + 1, mapDiff: r.mapsW - r.mapsL, roundDiff: r.roundsW - r.roundsL }));
 }
 

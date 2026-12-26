@@ -102,7 +102,7 @@ export function GroupStandings({ groups, teamLogos = {}, onOpenTeam, exportName 
         <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--green)", marginRight: 6, verticalAlign: "middle" }} />{qualifiers ? `Qualifiée (${qualifiers} premier${qualifiers > 1 ? "s" : ""} de chaque poule)` : "Qualifiée (joue la phase finale)"}</span>
         <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--red)", marginRight: 6, verticalAlign: "middle" }} />Éliminée</span>
         <span>
-          Classement aux points (victoire {GROUP_POINTS.win}, nul {GROUP_POINTS.draw}), puis différence de maps, de rounds, puis face-à-face.
+          Classement aux points (victoire {GROUP_POINTS.win}, nul {GROUP_POINTS.draw}), puis face-à-face entre les équipes à égalité, puis différence de maps et de rounds.
           Un forfait sans map jouée compte 2-0.
         </span>
       </div>
