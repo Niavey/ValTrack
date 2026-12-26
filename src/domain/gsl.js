@@ -4,6 +4,7 @@
 // Le rôle d'un match est lu dans son étiquette (« Ouverture 1 », « Match des gagnants »,
 // « Match d'élimination », « Match décisif ») ; sinon il est déduit des équipes qui s'affrontent.
 import { sortTournamentMatches } from "./matchOrder.js";
+import { matchCardData } from "./matchCard.js";
 import { matchLine } from "./groups.js";
 import { poolLetter } from "./bracket.js";
 import { gslRoleOf } from "./phases.js";
@@ -13,7 +14,7 @@ const box = (t, m) => {
   const line = matchLine(m);
   const name = (id) => t.teams.find((x) => x.id === id)?.name || "?";
   return {
-    matchId: m.id, label: m.fullLabel || m.label, winnerId: line.winner || null,
+    matchId: m.id, label: m.fullLabel || m.label, winnerId: line.winner || null, card: matchCardData(t, m),
     a: { id: m.teamAId, name: name(m.teamAId), score: line.mapsA },
     b: { id: m.teamBId, name: name(m.teamBId), score: line.mapsB },
   };
@@ -25,11 +26,13 @@ const same = (b, ids) => ids.length === 2 && teamsOf(b).every((id) => ids.includ
 // rôles des matchs d'un groupe : { opening: [box, box], winners, elimination, decider }
 export function gslSlots(t, matches) {
   const boxes = sortTournamentMatches(matches, t.date).map((m) => ({ ...box(t, m), role: gslRoleOf(m.label) }));
-  const slots = { opening: boxes.filter((b) => b.role === "gsl-opening"), winners: null, elimination: null, decider: null };
+  // un rôle déjà pris (deux « Match des gagnants ») : le match suivant part dans les matchs en trop
+  const extra = [];
+  const slots = { opening: [], winners: null, elimination: null, decider: null };
+  const KEY = { "gsl-winners": "winners", "gsl-elimination": "elimination", "gsl-decider": "decider" };
   boxes.forEach((b) => {
-    if (b.role === "gsl-winners") slots.winners = b;
-    if (b.role === "gsl-elimination") slots.elimination = b;
-    if (b.role === "gsl-decider") slots.decider = b;
+    if (b.role === "gsl-opening") (slots.opening.length < 2 ? slots.opening : extra).push(b);
+    else if (KEY[b.role]) { if (slots[KEY[b.role]]) extra.push(b); else slots[KEY[b.role]] = b; }
   });
   const rest = boxes.filter((b) => !b.role);
   // sans étiquette : les premiers matchs sont les ouvertures
@@ -43,8 +46,24 @@ export function gslSlots(t, matches) {
     rest.splice(rest.indexOf(b), 1);
   });
   if (!slots.decider && rest.length) slots.decider = rest.shift();
-  slots.extra = rest; // matchs en trop (étiquette à corriger)
+  slots.extra = [...extra, ...rest]; // matchs en trop (étiquette à corriger)
   return slots;
+}
+
+// incohérences d'un groupe : textes à afficher (vide si tout va bien)
+export function gslIssues(slots, teamCount) {
+  const issues = [];
+  const names = (b) => `${b.a.name} – ${b.b.name}`;
+  if (teamCount !== 4) issues.push(`${teamCount} équipe${teamCount > 1 ? "s" : ""} dans ce groupe (un groupe GSL en compte 4).`);
+  if (slots.extra.length) issues.push(`${slots.extra.length} match${slots.extra.length > 1 ? "s" : ""} en trop (${slots.extra.map(names).join(", ")}) : vérifie leur étiquette.`);
+  const [o1, o2] = slots.opening;
+  const played = o1?.winnerId && o2?.winnerId;
+  if (played && slots.winners && !same(slots.winners, [o1.winnerId, o2.winnerId])) issues.push(`Le match des gagnants (${names(slots.winners)}) n'oppose pas les vainqueurs des ouvertures.`);
+  if (played && slots.elimination && !same(slots.elimination, [loserOf(o1), loserOf(o2)])) issues.push(`Le match d'élimination (${names(slots.elimination)}) n'oppose pas les perdants des ouvertures.`);
+  if (slots.decider && slots.winners?.winnerId && slots.elimination?.winnerId && !same(slots.decider, [loserOf(slots.winners), slots.elimination.winnerId])) {
+    issues.push(`Le match décisif (${names(slots.decider)}) devrait opposer le perdant du match des gagnants et le vainqueur du match d'élimination.`);
+  }
+  return issues;
 }
 
 // classement d'un groupe : 1er vainqueur des gagnants, 2e vainqueur du décisif, 3e perdant du
@@ -90,6 +109,6 @@ export function buildGslGroups(t, players = [], opts = {}) {
       const status = inNext || (rank && rank <= qualifiers) ? "qualified" : (rank && rank > qualifiers) || r.eliminated ? "eliminated" : null;
       return { ...r, rank, status, mapDiff: r.mapsW - r.mapsL, roundDiff: r.roundsW - r.roundsL, record: `${r.wins}-${r.losses}` };
     }).sort((x, y) => (x.rank ?? 9) - (y.rank ?? 9) || y.wins - x.wins || x.losses - y.losses || x.name.localeCompare(y.name, "fr"));
-    return { pool, title: pool ? `Groupe ${pool}` : "Groupe", slots, rows: list, matches: matches.length, qualifiers };
+    return { pool, title: pool ? `Groupe ${pool}` : "Groupe", slots, rows: list, matches: matches.length, qualifiers, issues: gslIssues(slots, list.length) };
   });
 }

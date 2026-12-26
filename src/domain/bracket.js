@@ -1,7 +1,5 @@
-import { num } from "./stats.js";
-import { isPlayedMap } from "./participation.js";
-import { matchWinnerTeamId, isDraw, isWalkover, isForfeit } from "./elo.js";
 import { sortTournamentMatches } from "./matchOrder.js";
+import { matchCardData } from "./matchCard.js";
 
 // Phase finale (bracket) d'un tournoi, déduite de l'étiquette des matchs :
 //   « Quart de finale 2 », « Demi-finale 1 », « Finale », « Petite finale »,
@@ -73,18 +71,7 @@ export function stageLabel(p) {
 }
 
 function matchBox(t, m) {
-  const teamA = t.teams.find((x) => x.id === m.teamAId);
-  const teamB = t.teams.find((x) => x.id === m.teamBId);
-  let a = 0, b = 0;
-  (m.mapScores || []).filter(isPlayedMap).forEach((map) => { if (num(map.a) > num(map.b)) a += 1; else b += 1; });
-  const winnerId = matchWinnerTeamId(m);
-  const walkover = isWalkover(m);
-  const side = (team, score, id) => ({ id: team?.id || null, name: team?.name || "?", score: walkover ? (winnerId === id ? "V" : "FF") : score, winner: Boolean(winnerId) && winnerId === id });
-  return {
-    matchId: m.id, label: m.label, date: m.date || t.date || "",
-    teamA: side(teamA, a, m.teamAId), teamB: side(teamB, b, m.teamBId),
-    outcome: isDraw(m) ? "draw" : walkover ? "walkover" : isForfeit(m) ? "abandon" : null,
-  };
+  return { ...matchCardData(t, m), label: m.label, date: m.date || t.date || "" };
 }
 
 // Arbre d'un tournoi :

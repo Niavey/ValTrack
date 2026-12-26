@@ -2,6 +2,7 @@
 // le vainqueur de chaque match affronte l'équipe suivante, le dernier vainqueur gagne la phase.
 // Ordre des matchs : numéro écrit dans l'étiquette (« Match 3 »), sinon ordre des matchs.
 import { sortTournamentMatches } from "./matchOrder.js";
+import { matchCardData } from "./matchCard.js";
 import { matchLine } from "./groups.js";
 
 const numberOf = (label) => {
@@ -19,7 +20,7 @@ export function buildGauntlet(t) {
   const steps = sorted.map(({ m }, i) => {
     const line = matchLine(m);
     const step = {
-      step: i + 1, matchId: m.id, label: m.fullLabel || m.label, winnerId: line.winner || null,
+      step: i + 1, matchId: m.id, label: m.fullLabel || m.label, winnerId: line.winner || null, card: matchCardData(t, m),
       a: { id: m.teamAId, name: name(m.teamAId), score: line.mapsA },
       b: { id: m.teamBId, name: name(m.teamBId), score: line.mapsB },
       carried: previousWinner && [m.teamAId, m.teamBId].includes(previousWinner) ? previousWinner : null,

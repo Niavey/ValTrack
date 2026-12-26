@@ -145,6 +145,6 @@ describe("matchs d'une poule (menu dépliable)", () => {
       { id: "2", label: "Poule A — J2", date: "2025-01-02", teamAId: "b", teamBId: "c", mapScores: [], winnerTeamId: "c", outcome: "forfeit" },
     ] };
     const [g] = buildGroupStandings(t);
-    expect(g.games.map((x) => [x.matchId, x.a.score, x.b.score, x.walkover])).toEqual([["2", 0, 2, true], ["1", 2, 0, false]]);
+    expect(g.games.map((x) => [x.matchId, x.teamA.score, x.teamB.score, x.outcome])).toEqual([["2", "FF", "V", "walkover"], ["1", 2, 0, null]]);
   });
 });
