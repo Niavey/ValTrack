@@ -7,6 +7,7 @@ describe("adresses des pages", () => {
     { name: "tournament", id: "t-1" }, { name: "records" }, { name: "teams" },
     { name: "team", key: "name:team liquid" }, { name: "agents" }, { name: "agent", agent: "KAY/O" },
     { name: "maps" }, { name: "map", map: "Haven" }, { name: "match", id: "m-42" }, { name: "quality" }, { name: "quality", id: "t-1" },
+    { name: "compare", a: "p1" }, { name: "compare", a: "p1", b: "p 2" },
   ];
   it("aller-retour page → adresse → page", () => {
     views.forEach((v) => expect(hashToView(viewToHash(v))).toEqual(v));
@@ -15,6 +16,7 @@ describe("adresses des pages", () => {
     expect(viewToHash({ name: "team", key: "org_drx" })).toBe("#/equipe/org_drx");
     expect(viewToHash({ name: "agent", agent: "KAY/O" })).toBe("#/agent/KAY%2FO");
     expect(viewToHash({ name: "quality", id: "t-1" })).toBe("#/donnees/t-1");
+    expect(viewToHash({ name: "compare", a: "p1", b: "p2", period: "year:2026" })).toBe("#/comparer/p1/p2?periode=year:2026");
   });
   it("adresse vide ou inconnue → rien (page par défaut)", () => {
     expect(hashToView("")).toBe(null);

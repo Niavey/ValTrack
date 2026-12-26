@@ -187,7 +187,7 @@ export function playerRatingSeries(playerId, tournaments) {
 }
 
 // Matchs joués par un joueur : { t, m, side, team, opponent, row, won }
-function playerMatches(playerId, tournaments) {
+export function playerMatches(playerId, tournaments) {
   const out = [];
   chronologicalMatches(tournaments).forEach(({ t, m }) => {
     const teamA = t.teams.find((x) => x.id === m.teamAId);

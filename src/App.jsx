@@ -25,6 +25,7 @@ import { DataFiltersPanel } from "./components/common.jsx";
 import { Styles } from "./components/Styles.jsx";
 import { PlayerFormModal, ProfileEditModal, StatsCorrectionModal, AddMatchModal, SaveStatus, LoginModal, ImportModal, TeamModal } from "./components/modals.jsx";
 import { PlayerDetail } from "./pages/PlayerPage.jsx";
+import { PlayerCompare } from "./pages/PlayerCompare.jsx";
 import { Leaderboard } from "./pages/Leaderboard.jsx";
 import { GlobalSearch } from "./components/GlobalSearch.jsx";
 import { CreateTournamentModal, EditTournamentModal, FinishTournamentModal, TournamentsList, TournamentDetail } from "./pages/Tournaments.jsx";
@@ -829,6 +830,10 @@ export default function App() {
     if (v.name === "player") title = players.find((p) => p.id === v.id)?.name || "Joueur";
     if (v.name === "tournament") title = tournaments.find((t) => t.id === v.id)?.name || "Tournoi";
     if (v.name === "agent") title = v.agent;
+    if (v.name === "compare") {
+      const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+      title = v.b ? `${nameOf(v.a)} vs ${nameOf(v.b)}` : `Comparer ${nameOf(v.a)}`;
+    }
     if (v.name === "map") title = v.map;
     if (v.name === "team") {
       let name = organizations.find((o) => o.id === v.key)?.name || "";
@@ -909,7 +914,7 @@ export default function App() {
         <nav className="vt-nav vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 22, overflowX: "auto", paddingBottom: 2 }}>
           {[
             ["home", ["home"], <House key="i" size={14} />, "Accueil", () => setView({ name: "home" })],
-            ["leaderboard", ["leaderboard", "player", "eloHistory"], <Award key="i" size={14} />, "Classement", backToLeaderboard],
+            ["leaderboard", ["leaderboard", "player", "eloHistory", "compare"], <Award key="i" size={14} />, "Classement", backToLeaderboard],
             ["tournaments", ["tournaments", "tournament", "match", "quality"], <Trophy key="i" size={14} />, "Tournois", backToTournaments],
             ["records", ["records"], <Flame key="i" size={14} />, "Records", () => setView({ name: "records" })],
             ["teams", ["teams", "team"], <Shield key="i" size={14} />, "Équipes", () => setView({ name: "teams" })],
@@ -1045,6 +1050,11 @@ export default function App() {
             onDeletePlayer={() => deletePlayer(activePlayer.id)}
             onUpdate={updatePlayer}
           />
+        )}
+
+        {view.name === "compare" && (
+          <PlayerCompare view={view} players={displayPlayers} tournaments={tournaments} agentPlays={agentPlays} playerElo={playerElo}
+            teamLogos={teamLogos} onBack={backToLeaderboard} />
         )}
 
         {view.name === "tournaments" && (
