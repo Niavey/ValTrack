@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { viewToHash, hashToView, pageKey } from "./routing.js";
+import { viewToHash, hashToView, pageKey, restoredView } from "./routing.js";
 
 describe("adresses des pages", () => {
   const views = [
@@ -68,5 +68,25 @@ describe("phase choisie dans l'onglet Phases", () => {
     expect(viewToHash({ name: "tournament", id: "t1", phase: "ph_abc" })).toBe("#/tournoi/t1");
     expect(hashToView("#/tournoi/t1/agents?phase=x")).toEqual({ name: "tournament", id: "t1", tab: "agents" });
     expect(pageKey(view)).toBe("#/tournoi/t1");
+  });
+});
+
+describe("état de page retrouvé au retour", () => {
+  it("même page : filtres et tris gardés, onglet / période / phase pris de l'adresse", () => {
+    const stored = { name: "player", id: "p1", tab: "matches", "ui:history-player": { result: "L" }, "ui:sort:historique-player": { key: "rating", dir: "desc" } };
+    const fromHash = hashToView("#/joueur/p1/matchs");
+    expect(restoredView(stored, fromHash)).toEqual(stored);
+    // l'état de page n'apparaît pas dans l'adresse
+    expect(viewToHash(stored)).toBe("#/joueur/p1/matchs");
+    expect(pageKey(stored)).toBe("#/joueur/p1");
+  });
+  it("autre page, ou rien en mémoire : page par défaut", () => {
+    const stored = { name: "player", id: "p1", "ui:history-player": { result: "L" } };
+    expect(restoredView(stored, { name: "player", id: "p2" })).toEqual({ name: "player", id: "p2" });
+    expect(restoredView(undefined, { name: "home" })).toEqual({ name: "home" });
+  });
+  it("onglet changé dans l'adresse (navigateur) : l'adresse l'emporte, l'état de page reste", () => {
+    const stored = { name: "team", key: "k", tab: "matches", "ui:x": 1 };
+    expect(restoredView(stored, { name: "team", key: "k" })).toEqual({ name: "team", key: "k", "ui:x": 1 });
   });
 });

@@ -10,7 +10,7 @@ import { clubStatusesForPlayer } from "./domain/teamPage.js";
 import { canonicalAgent, agentRole, getMaps, setCustomGameData } from "./domain/valorant.js";
 import { collectIglStats, lastIglOfOrg } from "./domain/igl.js";
 import { usualAgents as usualAgentsOf, collectAgentPlays, playerAgentProfile } from "./domain/agents.js";
-import { viewToHash, hashToView, pageKey, tabLabel } from "./routing.js";
+import { viewToHash, hashToView, pageKey, tabLabel, restoredView } from "./routing.js";
 import { sortTournamentMatches, nextMatchOrder, moveMatch } from "./domain/matchOrder.js";
 import { clearSavedMatchDrafts } from "./domain/matchDraft.js";
 import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
@@ -109,6 +109,27 @@ function changedPlayers(before, after) {
 // défilement. Une entrée d'historique par page visitée (onglet et période compris), avec sa
 // position de défilement. history.state = { vt: index, prev: page d'avant } permet de
 // retrouver la page précédente même après une actualisation.
+// remet la page à une position de défilement dès qu'elle est assez haute (1,5 s au plus) ;
+// renvoie la fonction qui arrête d'essayer
+function retryScroll(target) {
+  let frame = 0, stopped = false;
+  const started = Date.now();
+  const stop = () => {
+    stopped = true;
+    cancelAnimationFrame(frame);
+    ["wheel", "touchstart", "keydown", "mousedown"].forEach((e) => window.removeEventListener(e, stop));
+  };
+  ["wheel", "touchstart", "keydown", "mousedown"].forEach((e) => window.addEventListener(e, stop, { passive: true }));
+  const tick = () => {
+    if (stopped) return;
+    window.scrollTo(0, target);
+    if (Math.abs(window.scrollY - target) <= 2 || Date.now() - started > 1500) { stop(); return; }
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  return stop;
+}
+
 function useAppNavigation(scrollPositions) {
   const [view, setViewState] = useState(() => hashToView(window.location.hash) || { name: "home" });
   const [initialNav] = useState(() => {
@@ -154,11 +175,14 @@ function useAppNavigation(scrollPositions) {
     const id = requestAnimationFrame(() => {
       const restore = nav.current.restoreScroll;
       nav.current.restoreScroll = null;
-      if (restore !== null) window.scrollTo(0, restore);
-      else if (LIST_VIEWS.has(view.name)) window.scrollTo(0, scrollPositions.current[view.name] || 0);
-      else window.scrollTo(0, 0);
+      const target = restore !== null ? restore : LIST_VIEWS.has(view.name) ? scrollPositions.current[view.name] || 0 : 0;
+      window.scrollTo(0, target);
+      // page encore en chargement (chargement à la demande, calculs) : trop courte pour la position
+      // voulue → on réessaie pendant au plus 1,5 s, sauf si l'utilisateur fait défiler lui-même
+      if (target > 0 && Math.abs(window.scrollY - target) > 2) stopRetry = retryScroll(target);
     });
-    return () => cancelAnimationFrame(id);
+    let stopRetry = null;
+    return () => { cancelAnimationFrame(id); if (stopRetry) stopRetry(); };
   }, [currentPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // page → adresse : une nouvelle page ajoute une entrée à l'historique du navigateur, un
@@ -193,10 +217,12 @@ function useAppNavigation(scrollPositions) {
         n.restoreScroll = null;
         window.history.replaceState({ vt: n.idx, prev: n.entries[n.idx - 1]?.view || null }, "", window.location.hash);
       }
-      n.entries[n.idx] = { scroll: 0, ...n.entries[n.idx], view: next };
+      // état de page (filtres, tris) retrouvé depuis l'entrée gardée en mémoire
+      const back = restoredView(n.entries[n.idx]?.view, next);
+      n.entries[n.idx] = { scroll: 0, ...n.entries[n.idx], view: back };
       n.mode = "replace";
       setPreviousView(n.entries[n.idx - 1]?.view || null);
-      setViewState((current) => (viewToHash(current) === viewToHash(next) ? current : next));
+      setViewState((current) => (viewToHash(current) === viewToHash(back) ? current : back));
     };
     window.addEventListener("popstate", onNavigate);
     window.addEventListener("hashchange", onNavigate);

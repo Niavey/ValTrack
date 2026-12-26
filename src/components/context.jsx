@@ -26,6 +26,16 @@ export function useViewParam(key) {
   const { view, patchView } = useViewState();
   return [view[key], (next) => patchView({ [key]: next })];
 }
+// État d'une page (filtres, tri d'un tableau…), rangé dans l'entrée d'historique sans figurer dans
+// l'adresse : retrouvé en revenant sur la page (retour de l'appli ou du navigateur), remis par défaut
+// quand on ouvre la page par un nouveau lien. Le setter accepte une valeur ou une fonction.
+export function usePageState(key, initial) {
+  const { view, patchView } = useViewState();
+  const stateKey = `ui:${key}`;
+  const value = view[stateKey] === undefined ? initial : view[stateKey];
+  const set = (next) => patchView({ [stateKey]: typeof next === "function" ? next(value) : next });
+  return [value, set];
+}
 // Page précédente dans l'appli (goBack null si on est arrivé directement par un lien)
 export const BackContext = createContext({ label: "", goBack: null });
 // ---------- historique des matchs (profil joueur et page équipe) ----------
