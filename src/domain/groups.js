@@ -3,6 +3,7 @@ import { isPlayedMap } from "./participation.js";
 import { matchWinnerTeamId, isDraw, isWalkover } from "./elo.js";
 import { parseStage, poolLetter, GROUP_WORDS } from "./bracket.js";
 import { groupsPhaseOf } from "./phases.js";
+import { teamNation } from "./teamNation.js";
 
 // Classement de la phase de groupes, déduit de l'étiquette des matchs :
 //   « Poule A — J1 », « Groupe B », « Group C » → poule A, B, C
@@ -28,7 +29,7 @@ const emptyRow = (team) => ({
 });
 
 // résultat d'un match pour le classement : maps et rounds de chaque équipe, vainqueur
-function matchLine(m) {
+export function matchLine(m) {
   const played = (m.mapScores || []).filter(isPlayedMap);
   let mapsA = 0, mapsB = 0, roundsA = 0, roundsB = 0;
   played.forEach((map) => {
@@ -83,20 +84,6 @@ function rank(rows, matches) {
   return out.map((r, i) => ({ ...r, rank: i + 1, mapDiff: r.mapsW - r.mapsL, roundDiff: r.roundsW - r.roundsL }));
 }
 
-// pays d'une équipe : celui de la majorité (au moins 60 %) de ses joueurs dont la nationalité est connue
-export function teamCountry(team, playersById) {
-  const counts = new Map();
-  let known = 0;
-  (team.playerIds || []).forEach((id) => {
-    const code = playersById.get(id)?.nationality;
-    if (!code) return;
-    known += 1;
-    counts.set(code, (counts.get(code) || 0) + 1);
-  });
-  const [code, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] || [];
-  return code && n / known >= 0.6 ? code : null;
-}
-
 // statut d'une équipe à l'issue des poules : « qualified » | « eliminated » | null
 // - nombre de qualifiés par poule réglé : les N premiers sont qualifiés ; les suivants sont éliminés
 //   dès que la suite du tournoi a commencé (ou qu'il est terminé, ou que l'équipe est marquée éliminée)
@@ -111,7 +98,7 @@ function poolStatus(row, team, playoffTeams, qualifiers, phaseOver) {
 }
 
 // tables des poules d'un tournoi : [{ pool, title, rows, matches }], poules dans l'ordre alphabétique
-// chaque ligne : stats, rang, status (qualified | eliminated | null), country (code ou null)
+// chaque ligne : stats, rang, status (qualified | eliminated | null), nation (voir teamNation.js)
 export function buildGroupStandings(t, players = []) {
   const qualifiers = groupsPhaseOf(t)?.qualifiers || null;
   const playersById = new Map(players.map((p) => [p.id, p]));
@@ -131,7 +118,7 @@ export function buildGroupStandings(t, players = []) {
     const rows = new Map();
     matches.forEach((m) => [m.teamAId, m.teamBId].forEach((id) => {
       const team = t.teams.find((x) => x.id === id);
-      if (team && !rows.has(id)) rows.set(id, { ...emptyRow(team), country: teamCountry(team, playersById) });
+      if (team && !rows.has(id)) rows.set(id, { ...emptyRow(team), nation: teamNation(team, playersById) });
     }));
     matches.forEach((m) => addLine(rows, m, matchLine(m)));
     return { pool, title: pool ? `Poule ${pool}` : "Phase de groupes", rows: rank([...rows.values()], matches).map((r) => ({

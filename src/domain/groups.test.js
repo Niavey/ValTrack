@@ -85,6 +85,6 @@ describe("statut et pays des équipes de poule", () => {
     const [g] = buildGroupStandings(t, players);
     const by = Object.fromEntries(g.rows.map((r) => [r.teamId, r]));
     expect([by.a.status, by.b.status, by.c.status]).toEqual(["qualified", "qualified", "eliminated"]);
-    expect([by.a.country, by.b.country, by.c.country]).toEqual(["FR", null, null]);
+    expect([by.a.nation?.code, by.b.nation?.label, by.c.nation]).toEqual(["FR", "Europe", null]);
   });
 });
