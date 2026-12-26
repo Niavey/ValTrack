@@ -1,5 +1,5 @@
 // Adresses des pages (dans le « # » de l'URL, pour fonctionner sur n'importe quel hébergement) :
-//   #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
+//   #/accueil (page d'ouverture) · #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
 //   #/match/<id> · #/donnees[/<tournoi>] (qualité des données) · #/classement-historique
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
@@ -10,7 +10,7 @@
 // Période (lot P) en paramètre : #/agents?periode=year:2026 · #/equipe/<clé>/joueurs?periode=roster
 
 const LISTS = {
-  leaderboard: "classement", tournaments: "tournois", records: "records",
+  home: "accueil", leaderboard: "classement", tournaments: "tournois", records: "records",
   teams: "equipes", agents: "agents", maps: "maps", quality: "donnees", eloHistory: "classement-historique",
 };
 const DETAILS = {
@@ -34,7 +34,7 @@ export const tabLabel = (name, tab) => PAGE_TABS[name]?.find(([id]) => id === ta
 const encodePeriod = (v) => encodeURIComponent(v).replace(/%3A/gi, ":");
 
 export function viewToHash(view) {
-  let hash = "#/classement";
+  let hash = "#/accueil";
   if (view?.name === "quality" && view.id) hash = `#/${LISTS.quality}/${encodeURIComponent(view.id)}`;
   else if (LISTS[view?.name]) hash = `#/${LISTS[view.name]}`;
   else if (DETAILS[view?.name]) {

@@ -3,7 +3,7 @@ import { viewToHash, hashToView, pageKey } from "./routing.js";
 
 describe("adresses des pages", () => {
   const views = [
-    { name: "leaderboard" }, { name: "player", id: "abc123" }, { name: "tournaments" },
+    { name: "home" }, { name: "leaderboard" }, { name: "player", id: "abc123" }, { name: "tournaments" },
     { name: "tournament", id: "t-1" }, { name: "records" }, { name: "teams" },
     { name: "team", key: "name:team liquid" }, { name: "agents" }, { name: "agent", agent: "KAY/O" },
     { name: "maps" }, { name: "map", map: "Haven" }, { name: "match", id: "m-42" }, { name: "quality" }, { name: "quality", id: "t-1" },

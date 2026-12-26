@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { Search, Plus, Upload, X, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity } from "lucide-react";
+import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
@@ -29,6 +29,7 @@ import { Leaderboard } from "./pages/Leaderboard.jsx";
 import { GlobalSearch } from "./components/GlobalSearch.jsx";
 import { CreateTournamentModal, EditTournamentModal, FinishTournamentModal, TournamentsList, TournamentDetail } from "./pages/Tournaments.jsx";
 import { TeamProfile } from "./pages/TeamPage.jsx";
+import { Home } from "./pages/Home.jsx";
 import { RecordsView } from "./pages/Records.jsx";
 import { TeamsLeaderboard } from "./pages/Teams.jsx";
 import { MatchPage } from "./pages/MatchPage.jsx";
@@ -41,7 +42,7 @@ const STORAGE_KEY = "vt_players_v2";
 const TOURNAMENTS_KEY = "vt_tournaments_v1";
 const HIDDEN_TEAMS_KEY = "vt_hidden_teams_v1";
 // list views keep their remembered scroll position; detail views always open at the top
-const LIST_VIEWS = new Set(["leaderboard", "tournaments", "records", "teams", "agents", "maps"]);
+const LIST_VIEWS = new Set(["home", "leaderboard", "tournaments", "records", "teams", "agents", "maps"]);
 // players whose object changed between two versions of the list — only those need saving
 const playerKeys = (list) => list.map((p) => saveKey.player(p.id));
 function changedPlayers(before, after) {
@@ -54,7 +55,7 @@ function changedPlayers(before, after) {
 // position de défilement. history.state = { vt: index, prev: page d'avant } permet de
 // retrouver la page précédente même après une actualisation.
 function useAppNavigation(scrollPositions) {
-  const [view, setViewState] = useState(() => hashToView(window.location.hash) || { name: "leaderboard" });
+  const [view, setViewState] = useState(() => hashToView(window.location.hash) || { name: "home" });
   const [initialNav] = useState(() => {
     const st = window.history.state;
     const idx = typeof st?.vt === "number" ? st.vt : 0;
@@ -121,7 +122,7 @@ function useAppNavigation(scrollPositions) {
     if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
     const onNavigate = () => {
       const n = nav.current;
-      const next = hashToView(window.location.hash) || { name: "leaderboard" };
+      const next = hashToView(window.location.hash) || { name: "home" };
       const st = window.history.state;
       // popstate puis hashchange pour le même déplacement : déjà traité
       if (st?.vt === n.idx && n.entries[n.idx] && viewToHash(n.entries[n.idx].view) === viewToHash(next)) return;
@@ -174,7 +175,7 @@ export default function App() {
   const [saveError, setSaveError] = useState("");
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!supabase);
-  const scrollPositions = useRef({ leaderboard: 0, tournaments: 0, records: 0, teams: 0, agents: 0, maps: 0 });
+  const scrollPositions = useRef({ home: 0, leaderboard: 0, tournaments: 0, records: 0, teams: 0, agents: 0, maps: 0 });
   // la page affichée vient de l'adresse (#/joueur/…, #/equipe/…) : actualiser la garde
   const { view, setView, patchView, previousView } = useAppNavigation(scrollPositions);
   const [query, setQuery] = useState("");
@@ -822,7 +823,7 @@ export default function App() {
   const closeMatchEditor = () => { setModal(null); setEditingMatch(null); setFixSession(null); };
   // Nom d'une page pour le bouton retour : « Nova Esports · Matchs », « Masters 2024 »…
   const viewTitle = (v) => {
-    const lists = { leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique" };
+    const lists = { home: "Accueil", leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique" };
     let title = lists[v.name] || "";
     if (v.name === "quality" && v.id) title = `Qualité · ${tournaments.find((t) => t.id === v.id)?.name || "tournoi"}`;
     if (v.name === "player") title = players.find((p) => p.id === v.id)?.name || "Joueur";
@@ -907,6 +908,7 @@ export default function App() {
         {/* menu principal : défile horizontalement sur petit écran au lieu de déborder */}
         <nav className="vt-nav vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 22, overflowX: "auto", paddingBottom: 2 }}>
           {[
+            ["home", ["home"], <House key="i" size={14} />, "Accueil", () => setView({ name: "home" })],
             ["leaderboard", ["leaderboard", "player", "eloHistory"], <Award key="i" size={14} />, "Classement", backToLeaderboard],
             ["tournaments", ["tournaments", "tournament", "match", "quality"], <Trophy key="i" size={14} />, "Tournois", backToTournaments],
             ["records", ["records"], <Flame key="i" size={14} />, "Records", () => setView({ name: "records" })],
@@ -935,6 +937,7 @@ export default function App() {
           <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Cette page a besoin de l'historique (tournois, matchs), qui n'a pas pu être chargé.</div>
         )}
         {(historyLoaded || view.name === "leaderboard") && (<>
+        {view.name === "home" && <Home tournaments={tournaments} players={players} organizations={organizations} hiddenTeams={hiddenTeams} teamLogos={teamLogos} />}
         {view.name === "records" && <RecordsView tournaments={tournaments} players={players} organizations={organizations} filters={dataFilters} onFiltersChange={setDataFilters} />}
         {view.name === "teams" && <TeamsLeaderboard tournaments={tournaments} players={players} organizations={organizations} teamLogos={teamLogos} hiddenTeams={hiddenTeams} onToggleHidden={toggleHiddenTeam} onOpenTeam={openTeam} />}
         {view.name === "agents" && (
