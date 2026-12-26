@@ -7,10 +7,10 @@ import { downloadText } from "./download.js";
 export function ExportButton({ name, columns, rows, label = "Exporter", style }) {
   if (!rows?.length) return null;
   return (
-    <button type="button" className="vt-btn vt-cut-sm" title="Télécharger ce tableau (CSV, s'ouvre avec Excel ou LibreOffice)"
+    <button type="button" className="vt-btn vt-cut-sm" aria-label={label || "Exporter"} title="Télécharger ce tableau (CSV, s'ouvre avec Excel ou LibreOffice)"
       style={{ padding: "5px 10px", fontSize: 11, ...style }}
       onClick={() => downloadText(exportFileName(name, "csv"), toCsv(columns, rows), "text/csv")}>
-      <Download size={13} /> {label}
+      <Download size={13} />{label ? ` ${label}` : ""}
     </button>
   );
 }

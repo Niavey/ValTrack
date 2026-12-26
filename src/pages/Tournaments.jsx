@@ -214,7 +214,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
   const canEdit = useCanEdit();
   const [requestedTab, setTab] = usePageTab("tournament");
   const bracket = useMemo(() => buildBracket(tournament), [tournament]);
-  const groups = useMemo(() => buildGroupStandings(tournament), [tournament]);
+  const groups = useMemo(() => buildGroupStandings(tournament, players), [tournament, players]);
   // onglet Phases seulement s'il y a des matchs de poule ou de phase finale
   const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || bracket.count > 0 || groups.length > 0);
   const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
