@@ -24,7 +24,14 @@ npm run dev
 
 ```
 src/
-  App.jsx             interface (vues, modales, état de l'appli)
+  App.jsx             état de l'appli : chargement, sauvegarde Supabase, navigation
+  pages/              une page par fichier (classement, joueur, équipe, tournois, match…)
+  components/         pièces d'interface partagées
+    common.jsx        petits composants réutilisés (liens, badges, cartes, historique)
+    format.js         utilitaires d'affichage
+    context.jsx       droits d'édition, navigation, onglet et période de la page
+    modals.jsx        fenêtres de saisie (joueur, profil, connexion, import, équipe)
+    MatchEditor.jsx   saisie d'un match
   valtrackDb.js       lecture / écriture Supabase
   supabaseClient.js   connexion Supabase
   domain/             calculs purs, testés

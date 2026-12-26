@@ -1,0 +1,553 @@
+// Liste des tournois et page d'un tournoi.
+import { useState, useMemo } from "react";
+import { Crown, Trophy, Crosshair, ListPlus, Users, Flame, Shield, Map as MapIcon, ArrowUp, ArrowDown, Pencil } from "lucide-react";
+import { collectMatchRecords } from "../domain/records.js";
+import { chronologicalTournaments, isDraw, isForfeit, isWalkover } from "../domain/elo.js";
+import { ROLES, getMaps } from "../domain/valorant.js";
+import { computeMapOverview } from "../domain/maps.js";
+import { roleLabel, computeAgentOverview } from "../domain/agents.js";
+import { isPlayedMap, substitutionSummary } from "../domain/participation.js";
+import { canMoveMatch } from "../domain/matchOrder.js";
+import { ModalShell, Field } from "../components/ui.jsx";
+import DataTable from "../components/DataTable.jsx";
+import { signColor } from "../domain/tableSort.js";
+import { computeDataQuality } from "../domain/dataQuality.js";
+import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
+import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
+import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
+import { BackButton, MatchLink, IglBadge, InfoTip, AgentTable, MapNameLink, RecordCard } from "../components/common.jsx";
+import { averageCoverage, coverageColor, ratingFmt, signed } from "../components/format.js";
+
+export function CreateTournamentModal({ onClose, onSave }) {
+  const [name, setName] = useState("");
+  const [type, setType] = useState(TROPHY_TYPES[0]);
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [groups, setGroups] = useState(false);
+  const [doubleElim, setDoubleElim] = useState(false);
+
+  return (
+    <ModalShell title="Nouveau tournoi" onClose={onClose}>
+      <Field label="Nom du tournoi *">
+        <input className="vt-input" style={{ width: "100%" }} value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="ex : Champions 2026" />
+      </Field>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="Type">
+          <select className="vt-select" style={{ width: "100%" }} value={type} onChange={(e) => setType(e.target.value)}>
+            {TROPHY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
+        <Field label="Date">
+          <input type="date" className="vt-input" style={{ width: "100%" }} value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      </div>
+      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Format</div>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }}>
+        <input type="checkbox" checked={groups} onChange={(e) => setGroups(e.target.checked)} />
+        <span style={{ fontSize: 14 }}>Phase de poules</span>
+      </label>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+        <input type="checkbox" checked={doubleElim} onChange={(e) => setDoubleElim(e.target.checked)} />
+        <span style={{ fontSize: 14 }}>Play-offs à double élimination</span>
+      </label>
+      <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8 }}>
+        Ces cases sont juste des étiquettes affichées sur le tournoi — tu ajoutes ensuite les matchs
+        toi-même, poules comme play-offs, avec l'étiquette de ton choix. La date sert à classer les
+        tournois dans la liste, même ajoutés dans le désordre.
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+        <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
+        <button
+          className="vt-btn vt-btn-primary vt-cut-sm"
+          onClick={() => { if (name.trim()) onSave({ id: uid(), name: name.trim(), type, date, format: { groups, doubleElim }, teams: [], matches: [], winnerTeamId: null, finished: false }); }}
+        >
+          Créer
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+export function EditTournamentModal({ tournament, onClose, onSave }) {
+  const [name, setName] = useState(tournament.name);
+  const [type, setType] = useState(tournament.type);
+  const [date, setDate] = useState(tournament.date || "");
+  const [groups, setGroups] = useState(tournament.format.groups);
+  const [doubleElim, setDoubleElim] = useState(tournament.format.doubleElim);
+  const [winnerTeamId, setWinnerTeamId] = useState(tournament.winnerTeamId || "");
+
+  return (
+    <ModalShell title={`Modifier — ${tournament.name}`} onClose={onClose}>
+      <Field label="Nom du tournoi *">
+        <input className="vt-input" style={{ width: "100%" }} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      </Field>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="Type">
+          <select className="vt-select" style={{ width: "100%" }} value={type} onChange={(e) => setType(e.target.value)}>
+            {TROPHY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
+        <Field label="Date">
+          <input type="date" className="vt-input" style={{ width: "100%" }} value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      </div>
+      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Format</div>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }}>
+        <input type="checkbox" checked={groups} onChange={(e) => setGroups(e.target.checked)} />
+        <span style={{ fontSize: 14 }}>Phase de poules</span>
+      </label>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+        <input type="checkbox" checked={doubleElim} onChange={(e) => setDoubleElim(e.target.checked)} />
+        <span style={{ fontSize: 14 }}>Play-offs à double élimination</span>
+      </label>
+
+      {tournament.finished && (
+        <Field label="Équipe gagnante">
+          <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
+            {tournament.teams.filter((t) => !t.eliminated || t.id === winnerTeamId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+          <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
+            Changer le vainqueur met à jour automatiquement les trophées des joueurs concernés.
+          </div>
+        </Field>
+      )}
+
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+        <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
+        <button
+          className="vt-btn vt-btn-primary vt-cut-sm"
+          onClick={() => {
+            if (!name.trim()) return;
+            onSave({ name: name.trim(), type, date, format: { groups, doubleElim }, ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) });
+          }}
+        >
+          Enregistrer
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+export function FinishTournamentModal({ tournament, onClose, onSave }) {
+  const [winnerTeamId, setWinnerTeamId] = useState("");
+  return (
+    <ModalShell title={`Terminer — ${tournament.name}`} onClose={onClose}>
+      <Field label="Équipe gagnante *">
+        <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
+          <option value="">— Choisir —</option>
+          {tournament.teams.filter((t) => !t.eliminated || t.id === winnerTeamId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </Field>
+      <div style={{ fontSize: 13, color: "var(--text-dim)" }}>
+        Chaque joueur de l'équipe gagnante recevra automatiquement un trophée
+        « {tournament.type} — {tournament.name} » sur son profil.
+      </div>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+        <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
+        <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => { if (winnerTeamId) onSave(winnerTeamId); }}>
+          <Crown size={14} /> Valider le vainqueur
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+export function TournamentsList({ tournaments, onOpen, teamLogos }) {
+  if (tournaments.length === 0) {
+    return (
+      <div className="vt-panel vt-cut" style={{ padding: 48, textAlign: "center", color: "var(--text-dim)" }}>
+        <Trophy size={28} style={{ marginBottom: 10, opacity: 0.6 }} />
+        <div className="vt-display" style={{ fontSize: 20, color: "var(--text)", marginBottom: 6 }}>Aucun tournoi pour le moment</div>
+        <div style={{ fontSize: 14 }}>Crée un tournoi pour suivre poules, play-offs et stats en direct.</div>
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {[...chronologicalTournaments(tournaments)].reverse().map((t) => {
+        const winner = t.teams.find((x) => x.id === t.winnerTeamId);
+        const logo = winner ? getLogo(teamLogos, winner.name) : null;
+        return (
+          <div key={t.id} className="vt-panel vt-cut vt-row" style={{ padding: "16px 18px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }} onClick={() => onOpen(t.id)}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <Trophy size={20} color={t.finished ? "#E8B95E" : "#7FA1C4"} />
+              <div>
+                <div className="vt-display" style={{ fontSize: 17, fontWeight: 700 }}>{t.name}</div>
+                <div style={{ fontSize: 12, color: "var(--text-dim)" }}>
+                  {t.date && <>{t.date} · </>}<span style={{ color: TROPHY_COLOR[t.type] || TROPHY_COLOR.Autre, fontWeight: 600 }}>{t.type}</span> · {t.teams.length} équipe{t.teams.length > 1 ? "s" : ""} · {t.matches.length} match{t.matches.length > 1 ? "s" : ""}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {t.finished && winner ? (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--gold)" }}>
+                  {logo && <img src={logo} className="vt-logo" alt="" />}
+                  <Crown size={14} /> {winner.name}
+                </span>
+              ) : (
+                <span className="vt-label" style={{ color: "var(--steel)" }}>En cours</span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+const TOURNAMENT_TABS = [
+  ["overview", "Aperçu", Trophy],
+  ["matches", "Matchs", ListPlus],
+  ["players", "Joueurs", Users],
+  ["teams", "Équipes", Shield],
+  ["agents", "Agents", Crosshair],
+  ["maps", "Maps", MapIcon],
+  ["records", "Records", Flame],
+];
+export function TournamentDetail({ tournament, tournaments, players, agentPlays = [], teamLogos, onBack, onOpenPlayer, onOpenTeam, onOpenQuality, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated, onMoveMatch }) {
+  const canEdit = useCanEdit();
+  const [tab, setTab] = usePageTab("tournament");
+  const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
+  const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
+  const completeness = averageCoverage(quality);
+  const toComplete = new Set(quality.issues.map((i) => i.matchId)).size;
+  return (
+    <div>
+      <BackButton fallbackLabel="Tournois" onFallback={onBack} style={{ marginBottom: 16 }} />
+
+      <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 16 }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h1 className="vt-display" style={{ fontSize: 30, fontWeight: 700, textTransform: "uppercase" }}>{tournament.name}</h1>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
+              {tournament.date && <span className="vt-mono" style={{ color: "var(--text-dim)", fontSize: 13 }}>{tournament.date}</span>}
+              <span className="vt-display" style={{ color: typeColor, fontSize: 14, fontWeight: 700 }}>{tournament.type}</span>
+              {tournament.format.groups && <span className="vt-label">Poules</span>}
+              {tournament.format.doubleElim && <span className="vt-label">Double élim.</span>}
+              {tournament.finished ? (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--gold)", fontSize: 13 }}>
+                  <Crown size={13} /> Terminé — {tournament.teams.find((t) => t.id === tournament.winnerTeamId)?.name}
+                </span>
+              ) : (
+                <span className="vt-label" style={{ color: "var(--steel)" }}>En cours</span>
+              )}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            {canEdit && <button className="vt-btn vt-cut-sm" onClick={onEditInfo}><Pencil size={14} /> Modifier</button>}
+            {canEdit && !tournament.finished && (
+              <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onFinish} disabled={tournament.teams.length < 2}>
+                <Crown size={14} /> Terminer le tournoi
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+
+      <div className="vt-scroll" role="tablist" style={{ display: "flex", gap: 8, marginBottom: 18, overflowX: "auto" }}>
+        {TOURNAMENT_TABS.map(([id, label, Icon]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className="vt-btn vt-cut-sm" onClick={() => setTab(id)}
+            style={{ flexShrink: 0, background: tab === id ? "var(--panel-raised)" : "var(--panel)", borderColor: tab === id ? "var(--steel)" : "var(--line)" }}>
+            <Icon size={14} /> {label}{id === "matches" ? ` (${tournament.matches.length})` : ""}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" && (<>
+        <TournamentAwards tournament={tournament} players={players} agentPlays={agentPlays} teamLogos={teamLogos} onOpenPlayer={onOpenPlayer} />
+        <div className="vt-panel vt-cut-sm" style={{ padding: "12px 14px", marginBottom: 22, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span className="vt-label">Données du tournoi</span>
+          <span className="vt-mono" style={{ fontWeight: 700, color: coverageColor(completeness) }}>{completeness === null ? "—" : `${Math.round(completeness * 100)} % complètes`}</span>
+          <span style={{ fontSize: 13, color: "var(--text-dim)" }}>
+            {toComplete === 0 ? "Tous les matchs sont complets." : `${toComplete} match${toComplete > 1 ? "s" : ""} à compléter ou corriger.`}
+          </span>
+          {onOpenQuality && <button className="vt-btn vt-cut-sm" style={{ marginLeft: "auto", padding: "5px 10px", fontSize: 12 }} onClick={onOpenQuality}>Voir le détail</button>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+          <div className="vt-label">Équipes</div>
+          {canEdit && <button className="vt-btn vt-cut-sm" onClick={onAddTeam}><Users size={14} /> Ajouter une équipe</button>}
+        </div>
+        {tournament.teams.length === 0 ? (
+          <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucune équipe pour l'instant.</div>
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10, marginBottom: 22 }}>
+            {tournament.teams.map((team) => {
+              const logo = getLogo(teamLogos, team.name);
+              const isWinner = tournament.winnerTeamId === team.id;
+              return (
+                <div key={team.id} className="vt-panel vt-cut-sm" style={{ padding: 14, opacity: team.eliminated ? 0.55 : 1, border: isWinner ? "1px solid var(--gold)" : team.eliminated ? "1px solid var(--red)" : undefined }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }} onClick={() => canEdit && onEditTeam(team)}>
+                    {logo && <img src={logo} className="vt-logo" alt="" />}
+                    <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>{team.name}</span>
+                    {isWinner && <Crown size={14} color="#E8B95E" />}
+                    {team.eliminated && <span className="vt-label" style={{ color: "var(--red)" }}>Éliminée</span>}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.6, cursor: "pointer" }} onClick={() => canEdit && onEditTeam(team)}>
+                    {team.playerIds.map((id) => players.find((p) => p.id === id)?.name).filter(Boolean).join(", ") || "Aucun joueur"}
+                    {team.iglId && team.playerIds.includes(team.iglId) && (
+                      <div style={{ marginTop: 4, display: "flex", alignItems: "center" }}>
+                        <IglBadge title="IGL pour tout le tournoi (sauf si un autre IGL est coché dans un match)" />
+                        <span style={{ marginLeft: 6, color: "var(--text)" }}>{players.find((p) => p.id === team.iglId)?.name || "?"}</span>
+                      </div>
+                    )}
+                  </div>
+                  {canEdit && <button
+                    className="vt-btn vt-cut-sm"
+                    style={{ marginTop: 10, padding: "4px 8px", fontSize: 11 }}
+                    onClick={(e) => { e.stopPropagation(); onToggleEliminated(team.id); }}
+                  >
+                    {team.eliminated ? "Réintégrer" : "Marquer éliminée"}
+                  </button>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </>)}
+
+      {tab === "matches" && (<>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+          <div className="vt-label">Matchs</div>
+          {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onAddMatch} disabled={tournament.teams.length < 2}>
+            <ListPlus size={14} /> Ajouter un match
+          </button>}
+        </div>
+        {tournament.matches.length === 0 ? (
+          <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Aucun match pour l'instant.</div>
+        ) : (
+          <div className="vt-panel vt-cut" style={{ padding: 4 }}>
+            {[...tournament.matches].reverse().map((m, i, arr) => {
+              const teamA = tournament.teams.find((t) => t.id === m.teamAId);
+              const teamB = tournament.teams.find((t) => t.id === m.teamBId);
+              const winner = tournament.teams.find((t) => t.id === m.winnerTeamId && !isDraw(m));
+              const loser = isForfeit(m) ? (winner?.id === teamA?.id ? teamB : teamA) : null;
+              return (
+                <div key={m.id} style={{ padding: "12px 16px", borderBottom: i < arr.length - 1 ? "1px solid var(--line)" : "none", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <div>
+                    <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}>
+                      <MatchLink id={m.id}>{m.label}</MatchLink>
+                      {m.date && m.date !== tournament.date && <span className="vt-mono" style={{ marginLeft: 8, fontSize: 11 }}>{m.date}</span>}
+                    </div>
+                    <div style={{ fontSize: 14 }}>
+                      {teamA?.name || "?"} <span style={{ color: "var(--text-dim)" }}>vs</span> {teamB?.name || "?"}
+                      {winner && <span style={{ marginLeft: 10, color: "var(--gold)", fontSize: 12 }}><Crown size={11} style={{ display: "inline", marginRight: 3 }} />{winner.name}</span>}
+                      {isDraw(m) && <span style={{ marginLeft: 10, color: "var(--steel)", fontSize: 12 }}>Match nul</span>}
+                      {loser && <span style={{ marginLeft: 8, color: "var(--text-dim)", fontSize: 12 }}>· {isWalkover(m) ? "forfait" : "abandon"} de {loser.name}</span>}
+                    </div>
+                    {m.mapScores && m.mapScores.length > 0 && (
+                      <div className="vt-mono" style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 3 }}>
+                        {m.mapScores.filter((s) => s.a !== "" || s.b !== "").map((s) => `${s.map ? s.map + " " : ""}${s.a || 0}-${s.b || 0}`).join(" · ")}
+                      </div>
+                    )}
+                    {(() => {
+                      const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+                      const played = (m.mapScores || []).map((s, idx) => ({ s, idx })).filter(({ s }) => isPlayedMap(s));
+                      const subs = played.slice(1).map(({ s, idx }, k) => {
+                        const before = played[k].s;
+                        const text = [
+                          substitutionSummary(before.lineupA, s.lineupA, nameOf),
+                          substitutionSummary(before.lineupB, s.lineupB, nameOf),
+                        ].filter(Boolean).join(" · ");
+                        return text && Array.isArray(s.lineupA) && Array.isArray(before.lineupA) ? `Map ${idx + 1} : ${text}` : "";
+                      }).filter(Boolean);
+                      return subs.length > 0 && (
+                        <div style={{ fontSize: 11, color: "var(--gold)", marginTop: 3 }}>↺ {subs.join(" — ")}</div>
+                      );
+                    })()}
+                    <div style={{ marginTop: 4 }}>
+                      {m.appliedToStats ? (
+                        <span style={{ fontSize: 11, color: "var(--green)" }}>✓ Dans les statistiques carrière</span>
+                      ) : (
+                        <span style={{ fontSize: 11, color: "var(--text-dim)" }} title="Le match compte déjà pour l'Elo, les records et les statistiques historiques">Hors statistiques carrière</span>
+                      )}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                    {canEdit && onMoveMatch && arr.length > 1 && (
+                      <span style={{ display: "inline-flex", gap: 2 }}>
+                        {/* liste affichée du plus récent au plus ancien : monter = plus tard */}
+                        <button className="vt-btn vt-cut-sm" style={{ padding: "5px 6px" }} title="Plus tard (monter)" aria-label={`Placer ${m.label} plus tard`}
+                          disabled={!canMoveMatch(tournament, m.id, 1)} onClick={() => onMoveMatch(m.id, 1)}><ArrowUp size={12} /></button>
+                        <button className="vt-btn vt-cut-sm" style={{ padding: "5px 6px" }} title="Plus tôt (descendre)" aria-label={`Placer ${m.label} plus tôt`}
+                          disabled={!canMoveMatch(tournament, m.id, -1)} onClick={() => onMoveMatch(m.id, -1)}><ArrowDown size={12} /></button>
+                      </span>
+                    )}
+                    {canEdit && !m.appliedToStats && (
+                      <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onApplyMatch(m.id)}>
+                        Ajouter aux stats carrière
+                      </button>
+                    )}
+                    {canEdit && <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px" }} onClick={() => onEditMatch(m)}><Pencil size={12} /></button>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </>)}
+
+      {tab === "players" && <TournamentPlayersTab tournament={tournament} players={players} onOpenPlayer={onOpenPlayer} />}
+      {tab === "teams" && <TournamentTeamsTab tournament={tournament} tournaments={tournaments} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />}
+      {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
+      {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
+      {tab === "records" && <TournamentRecordsTab tournament={tournament} players={players} />}
+    </div>
+  );
+}
+// ---------- onglets de la page tournoi ----------
+const statText = (stats, key) => fmtStat(stats[key], STAT_FIELDS.find((f) => f.key === key) || { decimals: 2 });
+function TournamentAwards({ tournament, players, agentPlays, teamLogos, onOpenPlayer }) {
+  const rows = useMemo(() => computeTournamentPlayers(tournament), [tournament]);
+  const mvp = useMemo(() => tournamentMvp(tournament, rows), [tournament, rows]);
+  const allStar = useMemo(() => tournamentAllStar(tournament, agentPlays, rows), [tournament, agentPlays, rows]);
+  const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+  const winner = tournament.teams.find((t) => t.id === tournament.winnerTeamId);
+  const share = Math.round(TOURNAMENT_AWARDS_CONFIG.minShare * 100);
+  if (!rows.length) return null;
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "stretch" }}>
+        <div className={"vt-panel vt-cut-sm" + (mvp ? " vt-row" : "")} style={{ flex: "1 1 240px", maxWidth: 360, padding: 16, border: "1px solid var(--gold)", cursor: mvp ? "pointer" : "default" }}
+          onClick={() => mvp && onOpenPlayer(mvp.id)}>
+          <div className="vt-label" style={{ color: "var(--gold)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Crown size={13} /> MVP du tournoi</div>
+          {mvp ? (<>
+            <div className="vt-display" style={{ fontSize: 26, fontWeight: 700 }}>{nameOf(mvp.id)}</div>
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>{winner?.name} · {mvp.matches} match{mvp.matches > 1 ? "s" : ""}</div>
+            {[["Rating", "rating"], ["ACS", "acs"], ["KAST", "kast"]].map(([label, key]) => (
+              <div key={key} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span>{label}</span><strong className="vt-mono">{statText(mvp.stats, key)}</strong></div>
+            ))}
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span>K/D</span><strong className="vt-mono">{round(computeDerived(mvp.stats).kd, 2)}</strong></div>
+          </>) : (
+            <div style={{ color: "var(--text-dim)", fontSize: 13 }}>
+              {tournament.winnerTeamId ? "Aucun joueur du vainqueur n'a de Rating saisi sur assez de matchs." : "Désigné quand le tournoi a un vainqueur : le meilleur Rating de l'équipe qui gagne."}
+            </div>
+          )}
+        </div>
+        <div style={{ flex: "999 1 320px" }}>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Équipe-type du tournoi</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
+            {allStar.slots.map(({ slot, member }) => {
+              const info = ROLES[slot];
+              return (
+                <div key={slot} className={"vt-panel vt-cut-sm" + (member ? " vt-row" : "")} style={{ padding: 12, borderTop: `3px solid ${info.color}`, cursor: member ? "pointer" : "default" }}
+                  onClick={() => member && onOpenPlayer(member.id)}>
+                  <div className="vt-label" style={{ color: info.color, marginBottom: 6 }}>{info.label}</div>
+                  {member ? (<>
+                    <div className="vt-display" style={{ fontWeight: 700, fontSize: 17 }}>{nameOf(member.id)}</div>
+                    <div style={{ fontSize: 11, color: "var(--text-dim)", display: "flex", alignItems: "center", gap: 4, marginBottom: 6 }}>
+                      {getLogo(teamLogos, member.teamName) && <img src={getLogo(teamLogos, member.teamName)} className="vt-logo" alt="" style={{ width: 14, height: 14 }} />}
+                      {member.teamName}
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}><span>Rating</span><strong className="vt-mono">{member.rating.toFixed(2)}</strong></div>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}><span>Matchs</span><strong className="vt-mono">{member.matches}</strong></div>
+                    {member.role !== slot && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Rôle : {member.role ? roleLabel(member.role) : "inconnu"}</div>}
+                  </>) : <div style={{ color: "var(--text-dim)", fontSize: 12 }}>— Personne d'éligible</div>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      <InfoTip label="Comment sont choisis le MVP et l'équipe-type ?" style={{ marginTop: 8 }}>
+        Il faut avoir joué au moins {share} % des matchs de son équipe et avoir un Rating saisi sur au moins
+        {" "}{Math.round(TOURNAMENT_AWARDS_CONFIG.minRatingShare * 100)} % de ses matchs. MVP du tournoi : le
+        meilleur Rating de l'équipe qui gagne le tournoi. Équipe-type : le meilleur Rating du tournoi à chaque poste
+        (Smoker, Duelliste, Initiateur, Sentinelle, Flex). Le poste est déduit des agents joués pendant le tournoi,
+        sinon des agents joués jusqu'à la fin du tournoi.
+        {allStar.withoutRole > 0 && <> {allStar.withoutRole} joueur{allStar.withoutRole > 1 ? "s" : ""} sans rôle connu (agents non saisis).</>}
+      </InfoTip>
+    </div>
+  );
+}
+// valeur d'une stat cumulée, ou null si elle n'a jamais été saisie
+const statValue = (stats, key) => (hasStatValue(stats?.[key]) ? num(stats[key]) : null);
+function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
+  const rows = useMemo(() => computeTournamentPlayers(tournament).map((r) => {
+    const d = computeDerived(r.stats);
+    const has = r.statMatches > 0;
+    return {
+      ...r, name: players.find((p) => p.id === r.id)?.name || "?",
+      rating: statValue(r.stats, "rating"), acs: statValue(r.stats, "acs"), kast: statValue(r.stats, "kast") === null ? null : normPct(r.stats.kast),
+      kd: has ? d.kd : null, kill: has ? num(r.stats.kill) : null, fkDiff: has ? d.fkDiff : null,
+    };
+  }), [tournament, players]);
+  return (
+    <DataTable label="Joueurs du tournoi" rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={820}
+      initialSort={{ key: "rating", dir: "desc" }} empty="Aucun joueur aligné pour l'instant."
+      footer={rows.some((r) => r.statMatches < r.matches) ? "Les stats ne portent que sur les matchs où elles ont été saisies." : null}
+      columns={[
+        { key: "name", label: "Joueur", strong: true, defaultDir: "asc" },
+        { key: "teamName", label: "Équipe", align: "left", defaultDir: "asc", render: (r) => <span style={{ color: "var(--text-dim)", fontSize: 13 }}>{r.teamName}</span> },
+        { key: "matches", label: "Matchs" },
+        { key: "maps", label: "Maps" },
+        { key: "rating", label: "Rating", strong: true, format: ratingFmt },
+        { key: "acs", label: "ACS", format: Math.round },
+        { key: "kd", label: "K/D", format: ratingFmt, title: "Kills / deaths" },
+        { key: "kast", label: "KAST", format: (v) => `${Math.round(v)}%` },
+        { key: "kill", label: "K / D / A", title: "Kills / deaths / assists (trié par kills)", render: (r) => (r.kill === null ? <span style={{ color: "var(--text-dim)" }}>—</span> : `${num(r.stats.kill)} / ${num(r.stats.death)} / ${num(r.stats.assist)}`) },
+        { key: "fkDiff", label: "FK − FD", title: "First kills moins first deaths", format: (v) => signed(v), color: (r) => signColor(r.fkDiff) },
+      ]} />
+  );
+}
+function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam }) {
+  const rows = useMemo(() => computeTournamentTeams(tournament, tournaments).map((r, i) => ({ ...r, rank: i, maps: r.mapsWon - r.mapsLost })), [tournament, tournaments]);
+  return (
+    <DataTable label="Équipes du tournoi" rows={rows} rowKey={(r) => r.id} onRowClick={onOpenTeam ? (r) => onOpenTeam(r.orgKey) : undefined} minWidth={680}
+      empty="Aucune équipe pour l'instant." rowStyle={(r) => ({ opacity: r.eliminated && !r.winner ? 0.7 : 1 })}
+      columns={[
+        { key: "name", label: "Équipe", defaultDir: "asc", value: (r) => r.name, render: (r) => {
+          const logo = getLogo(teamLogos, r.name);
+          return (
+            <span className="vt-display" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
+              {logo && <img src={logo} className="vt-logo" alt="" />}{r.name}
+              {r.winner && <Crown size={13} color="#E8B95E" />}
+              {r.eliminated && <span className="vt-label" style={{ color: "var(--red)" }}>Éliminée</span>}
+            </span>
+          );
+        } },
+        { key: "wins", label: "Victoires", strong: true },
+        ...(rows.some((r) => r.draws) ? [{ key: "draws", label: "Nuls" }] : []),
+        { key: "losses", label: "Défaites" },
+        ...(rows.some((r) => r.forfeits) ? [{ key: "forfeits", label: "FF", title: "Matchs gagnés ou perdus par forfait (sans map jouée)", format: (v) => v || "—" }] : []),
+        { key: "maps", label: "Maps", title: "Maps gagnées - perdues (trié par différence)", render: (r) => `${r.mapsWon}-${r.mapsLost}` },
+        { key: "roundsFor", label: "Rounds", title: "Rounds gagnés - perdus", render: (r) => `${r.roundsFor}-${r.roundsAgainst}` },
+        { key: "roundDiff", label: "Diff.", title: "Différence de rounds", format: (v) => signed(v), color: (r) => signColor(r.roundDiff) },
+        { key: "eloChange", label: "Elo", title: "Elo gagné ou perdu pendant le tournoi", value: (r) => (r.matches ? r.eloChange : null), format: (v) => signed(v), color: (r) => signColor(r.eloChange) },
+      ]} />
+  );
+}
+function TournamentAgentsTab({ tournament, players, teamLogos }) {
+  const navigate = useNavigate();
+  const overview = useMemo(() => computeAgentOverview([tournament]), [tournament]);
+  const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+  return <AgentTable overview={overview} teamLogos={teamLogos} nameOf={nameOf} onOpen={(a) => navigate({ name: "agent", agent: a })}
+    footer={`Sur les ${overview.totalMaps} map${overview.totalMaps > 1 ? "s" : ""} du tournoi où les agents ont été saisis.`}
+    empty="Aucun agent saisi dans ce tournoi." />;
+}
+function TournamentMapsTab({ tournament }) {
+  const overview = useMemo(() => computeMapOverview([tournament], getMaps()), [tournament]);
+  const maps = overview.maps.filter((m) => m.played || m.picks || m.bans);
+  return (
+    <DataTable label="Maps du tournoi" rows={maps} rowKey={(m) => m.map} minWidth={620} initialSort={{ key: "played", dir: "desc" }}
+      empty="Aucune map saisie dans ce tournoi."
+      footer={`${overview.playedTotal} map${overview.playedTotal > 1 ? "s" : ""} jouée${overview.playedTotal > 1 ? "s" : ""} · picks et bans sur ${overview.vetoMatches} match${overview.vetoMatches > 1 ? "s" : ""} avec veto saisi.`}
+      columns={[
+        { key: "map", label: "Map", defaultDir: "asc", strong: true, render: (m) => <MapNameLink name={m.map} /> },
+        { key: "played", label: "Jouée", strong: true },
+        { key: "picks", label: "Pick" },
+        { key: "bans", label: "Ban" },
+        { key: "deciders", label: "Decider" },
+        { key: "avgRounds", label: "Rounds / map", value: (m) => (m.played ? m.avgRounds : null), format: (v) => v.toFixed(1) },
+      ]} />
+  );
+}
+function TournamentRecordsTab({ tournament, players }) {
+  const { BO3, BO5 } = useMemo(() => collectMatchRecords([tournament], players), [tournament, players]);
+  const sections = [["BO3", BO3], ["BO5", BO5]].filter(([, entries]) => entries.length);
+  if (!sections.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Aucune stat saisie dans ce tournoi.</div>;
+  return sections.map(([label, entries]) => (
+    <div key={label} style={{ marginBottom: 20 }}>
+      <div className="vt-label" style={{ marginBottom: 8 }}>Records sur un match · {label}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10 }}>
+        {RECORD_FIELDS.map((f) => <RecordCard key={f.key} field={f} entries={entries} />)}
+      </div>
+    </div>
+  ));
+}
