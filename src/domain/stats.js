@@ -368,7 +368,7 @@ export function migrateTournament(t) {
     name: t.name || "",
     type: t.type || TROPHY_TYPES[0],
     date: t.date || "",
-    format: { groups: !!t.format?.groups, doubleElim: !!t.format?.doubleElim, ...(t.format?.bracket ? { bracket: t.format.bracket } : {}) },
+    format: { groups: !!t.format?.groups, doubleElim: !!t.format?.doubleElim, ...(t.format?.bracket ? { bracket: t.format.bracket } : {}), ...(Array.isArray(t.format?.phases) ? { phases: t.format.phases } : {}) },
     teams: (t.teams || []).map((team) => ({ ...team, eliminated: !!team.eliminated })),
     matches: (t.matches || []).map((m) => ({ ...m, appliedToStats: m.appliedToStats !== undefined ? m.appliedToStats : true })),
     winnerTeamId: t.winnerTeamId || null,

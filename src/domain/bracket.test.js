@@ -5,7 +5,15 @@ const stage = (label) => parseStage(label).stage;
 
 describe("phase d'un match d'après son étiquette", () => {
   it("phases de groupes", () => {
-    ["Groupe — J1", "Poule A - J3", "Round 2", "Match 7", "", "Jour 2", "Swiss R1"].forEach((l) => expect(stage(l)).toBe("group"));
+    ["Groupe — J1", "Poule A - J3", "Round 2", "Match 7", "", "Jour 2"].forEach((l) => expect(stage(l)).toBe("group"));
+  });
+  it("phase suisse, avec le numéro de ronde", () => {
+    expect(parseStage("Swiss R1")).toMatchObject({ stage: "swiss", round: 1 });
+    expect(parseStage("Suisse — Ronde 3")).toMatchObject({ stage: "swiss", round: 3 });
+    expect(parseStage("Phase suisse")).toMatchObject({ stage: "swiss", round: null });
+    expect(stageLabel(parseStage("Suisse — Ronde 3"))).toBe("Phase suisse · Ronde 3");
+    expect(phaseOf("Suisse — Ronde 2")).toEqual({ id: "swiss", n: 2 });
+    expect(phaseLabel("swiss", 4)).toBe("Suisse — Ronde 4");
   });
   it("quarts, demies, finale, huitièmes, avec variantes", () => {
     ["Quart de finale 2", "quarts de finale", "QF3", "Quarter-final 1", "1/4 de finale"].forEach((l) => expect(stage(l)).toBe("qf"));
