@@ -1,6 +1,7 @@
 import { num, hasStatValue, normPct } from "./stats.js";
-import { computeParticipation, isPlayedMap } from "./participation.js";
-import { chronologicalMatches, computeEloState, matchResultFor, isForfeit, isWalkover, orgKeyOf } from "./elo.js";
+import { isPlayedMap } from "./participation.js";
+import { dataIndex } from "./dataIndex.js";
+import { computeEloState, matchResultFor, isForfeit, isWalkover, orgKeyOf } from "./elo.js";
 
 // Historique des matchs d'un joueur ou d'une équipe : une ligne par match, de la plus récente à
 // la plus ancienne (ordre réel des matchs : dates, puis ordre dans le tournoi).
@@ -31,11 +32,11 @@ export function playerMatchHistory(playerId, tournaments) {
   const elo = computeEloState(tournaments).players.get(playerId)?.history || [];
   const eloByMatch = new Map(elo.filter((h) => h.type === "match").map((h) => [h.matchId, h.delta]));
   const rows = [];
-  chronologicalMatches(tournaments).forEach(({ t, m }, seq) => {
-    const teamA = t.teams.find((x) => x.id === m.teamAId);
-    const teamB = t.teams.find((x) => x.id === m.teamBId);
-    const p = computeParticipation(m, teamA, teamB).get(playerId);
-    if (!p?.side) return;
+  // seulement les matchs du joueur (index central), dans l'ordre réel
+  const index = dataIndex(tournaments);
+  index.playerMatches(playerId).forEach(({ t, m, seq, participation: p }) => {
+    const teamA = index.teamOf(t, m.teamAId);
+    const teamB = index.teamOf(t, m.teamBId);
     const team = p.side === "A" ? teamA : teamB;
     const opponent = p.side === "A" ? teamB : teamA;
     // agents joués, dans l'ordre des maps, sans doublon
@@ -62,9 +63,11 @@ export function teamMatchHistory(teamKey, tournaments) {
   const elo = computeEloState(tournaments).teams.get(teamKey)?.history || [];
   const eloByMatch = new Map(elo.filter((h) => h.type === "match").map((h) => [h.matchId, h.delta]));
   const rows = [];
-  chronologicalMatches(tournaments).forEach(({ t, m }, seq) => {
-    const teamA = t.teams.find((x) => x.id === m.teamAId);
-    const teamB = t.teams.find((x) => x.id === m.teamBId);
+  // seulement les matchs de l'organisation (index central), dans l'ordre réel
+  const index = dataIndex(tournaments);
+  index.orgMatches(teamKey).forEach(({ t, m, seq }) => {
+    const teamA = index.teamOf(t, m.teamAId);
+    const teamB = index.teamOf(t, m.teamBId);
     const side = teamA && orgKeyOf(teamA) === teamKey ? "A" : teamB && orgKeyOf(teamB) === teamKey ? "B" : null;
     if (!side) return;
     const team = side === "A" ? teamA : teamB;

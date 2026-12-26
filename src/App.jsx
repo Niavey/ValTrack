@@ -17,6 +17,7 @@ import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "
 import { ConfirmHost } from "./components/ui.jsx";
 import MatchEditor from "./components/MatchEditor.jsx";
 import { findMatch } from "./domain/matchPage.js";
+import { dataIndex, byId } from "./domain/dataIndex.js";
 import { matchesToFix, nextMatchToFix } from "./domain/dataQuality.js";
 import { hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
 import { uid, normalizeHeader, COUNTRIES, STAT_FIELDS, computeDerived, emptyStats, currentTeam, transferPlayer, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
@@ -478,7 +479,7 @@ export default function App() {
   const updatePlayer = (p) => {
     // la fiche affichée contient des valeurs calculées (MVP, MJ, Elo) : on garde les stats
     // réellement enregistrées pour ne jamais les figer en base
-    const raw = players.find((x) => x.id === p.id);
+    const raw = byId(players).get(p.id);
     const next = raw ? { ...p, stats: raw.stats } : p;
     setPlayers((prev) => prev.map((x) => (x.id === p.id ? next : x)));
     persist(() => upsertPlayerDb(next), `la sauvegarde de ${p.name}`, [saveKey.player(p.id)]);
@@ -544,7 +545,7 @@ export default function App() {
 
   // le tournoi le plus récent (ou sans date) reflète les effectifs actuels
   const isCurrentTournament = (tournamentId) => {
-    const t = tournaments.find((x) => x.id === tournamentId);
+    const t = dataIndex(tournaments).tournament(tournamentId);
     if (!t) return false;
     if (!t.date) return true;
     return tournaments.every((x) => !x.date || x.date <= t.date);
@@ -572,7 +573,7 @@ export default function App() {
     // Tournoi actuel : chaque joueur inscrit est rattaché à cette équipe sur son profil.
     // Un joueur ne pouvant être que dans un club, son ancien club le perd automatiquement.
     if (isCurrentTournament(tournamentId)) {
-      const tournament = tournaments.find((t) => t.id === tournamentId);
+      const tournament = dataIndex(tournaments).tournament(tournamentId);
       const date = tournament?.date || new Date().toISOString().slice(0, 10);
       const names = orgNames(orgKeyOf(team), [...tournaments, { teams: [team] }], newOrganization || organizations.find((o) => o.id === team.organizationId));
       (extra.clubNames || []).forEach((n) => names.add(n));
@@ -605,7 +606,7 @@ export default function App() {
   };
 
   const saveTournamentMatch = (tournamentId, savedMatch, wasApplied) => {
-    const tournamentBefore = tournaments.find((t) => t.id === tournamentId);
+    const tournamentBefore = dataIndex(tournaments).tournament(tournamentId);
     const previousMatch = tournamentBefore?.matches.find((m) => m.id === savedMatch.id) || null;
     // un nouveau match se place après les autres (ordre réglable ensuite avec les flèches)
     const match = !previousMatch && matchOrderEnabled && !Number.isFinite(savedMatch.order)
@@ -658,7 +659,7 @@ export default function App() {
   };
 
   const applyTournamentMatchNow = (tournamentId, matchId) => {
-    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const tournament = dataIndex(tournaments).tournament(tournamentId);
     const match = tournament?.matches.find((m) => m.id === matchId);
     if (!match || match.appliedToStats) return;
 
@@ -682,7 +683,7 @@ export default function App() {
 
   // flèches de la liste des matchs : un cran plus tôt (-1) ou plus tard (+1) dans la journée
   const moveTournamentMatch = (tournamentId, matchId, dir) => {
-    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const tournament = dataIndex(tournaments).tournament(tournamentId);
     const next = tournament && moveMatch(tournament, matchId, dir);
     if (!next) return;
     const before = new Map(tournament.matches.map((m) => [m.id, m]));
@@ -693,7 +694,7 @@ export default function App() {
   };
 
   const finishTournament = (tournamentId, winnerTeamId) => {
-    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const tournament = dataIndex(tournaments).tournament(tournamentId);
     if (!tournament) return;
     const winnerTeam = tournament.teams.find((t) => t.id === winnerTeamId);
     const updatedTournament = { ...tournament, winnerTeamId, finished: true };
@@ -716,7 +717,7 @@ export default function App() {
 
   // attached : matchs dont l'identifiant de phase change (option « Rattacher les matchs aux phases »)
   const updateTournamentInfo = (tournamentId, updates, attached = []) => {
-    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const tournament = dataIndex(tournaments).tournament(tournamentId);
     if (!tournament) return;
     const oldWinnerId = tournament.winnerTeamId;
     const newWinnerId = updates.winnerTeamId !== undefined ? updates.winnerTeamId : oldWinnerId;
@@ -760,7 +761,7 @@ export default function App() {
   };
 
   const toggleTeamEliminated = (tournamentId, teamId) => {
-    const tournament = tournaments.find((t) => t.id === tournamentId);
+    const tournament = dataIndex(tournaments).tournament(tournamentId);
     const team = tournament?.teams.find((x) => x.id === teamId);
     if (!team) return;
     const updatedTeam = { ...team, eliminated: !team.eliminated };
@@ -795,7 +796,7 @@ export default function App() {
   const activePlayer = view.name === "player" ? displayPlayers.find((p) => p.id === view.id) : null;
   // the raw (non-overlaid) player — used for anything that can save, so the live MVP/MJ
   // snapshot never gets baked into real storage
-  const rawActivePlayer = view.name === "player" ? players.find((p) => p.id === view.id) : null;
+  const rawActivePlayer = view.name === "player" ? byId(players).get(view.id) : null;
   const activePlayerId = view.name === "player" ? view.id : null;
   // sans Supabase configuré, rien ne s'enregistre de toute façon : on ne bloque pas l'interface
   // pendant le chargement de l'historique, rien n'est modifiable (les calculs seraient incomplets)
@@ -809,10 +810,10 @@ export default function App() {
     () => (activePlayerId ? clubStatusesForPlayer(activePlayerId, tournaments, players, { organizations, playerElo }) : []),
     [activePlayerId, tournaments, players, organizations, playerElo],
   );
-  const activeTournament = view.name === "tournament" ? tournaments.find((t) => t.id === view.id) : null;
+  const activeTournament = view.name === "tournament" ? dataIndex(tournaments).tournament(view.id) : null;
   // tournoi du match ouvert dans la page Match (pour pouvoir le modifier depuis cette page)
   const matchTournament = view.name === "match" ? findMatch(tournaments, view.id)?.tournament || null : null;
-  const fixTournament = fixSession ? tournaments.find((t) => t.id === fixSession.tournamentId) || null : null;
+  const fixTournament = fixSession ? dataIndex(tournaments).tournament(fixSession.tournamentId) || null : null;
   const editTournament = activeTournament || matchTournament || fixTournament;
   // centre de correction : position dans la série, problèmes du match ouvert, match suivant
   const fixQueue = useMemo(() => {
@@ -825,7 +826,8 @@ export default function App() {
     return { position: visited + 1, total: visited + 1 + remaining, problems: current?.problems || [], nextId: next?.matchId || null };
   }, [fixTournament, editingMatch, fixSession]);
   const openFix = (tournamentId, matchId, visited = []) => {
-    const match = tournaments.find((t) => t.id === tournamentId)?.matches.find((m) => m.id === matchId);
+    const found = dataIndex(tournaments).match(matchId);
+    const match = found?.tournament.id === tournamentId ? found.match : null;
     if (!match) return;
     setFixSession({ tournamentId, visited });
     setEditingMatch(match);
@@ -836,23 +838,23 @@ export default function App() {
   const viewTitle = (v) => {
     const lists = { home: "Accueil", leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique" };
     let title = lists[v.name] || "";
-    if (v.name === "quality" && v.id) title = `Qualité · ${tournaments.find((t) => t.id === v.id)?.name || "tournoi"}`;
-    if (v.name === "player") title = players.find((p) => p.id === v.id)?.name || "Joueur";
-    if (v.name === "tournament") title = tournaments.find((t) => t.id === v.id)?.name || "Tournoi";
+    if (v.name === "quality" && v.id) title = `Qualité · ${dataIndex(tournaments).tournament(v.id)?.name || "tournoi"}`;
+    if (v.name === "player") title = byId(players).get(v.id)?.name || "Joueur";
+    if (v.name === "tournament") title = dataIndex(tournaments).tournament(v.id)?.name || "Tournoi";
     if (v.name === "agent") title = v.agent;
     if (v.name === "compare") {
-      const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
+      const nameOf = (id) => byId(players).get(id)?.name || "?";
       title = v.b ? `${nameOf(v.a)} vs ${nameOf(v.b)}` : `Comparer ${nameOf(v.a)}`;
     }
     if (v.name === "map") title = v.map;
     if (v.name === "team") {
       let name = organizations.find((o) => o.id === v.key)?.name || "";
-      if (!name) tournaments.forEach((t) => t.teams.forEach((team) => { if (orgKeyOf(team) === v.key) name = team.name; }));
+      if (!name) name = dataIndex(tournaments).orgName(v.key);
       title = name || "Équipe";
     }
     if (v.name === "match") {
       const found = findMatch(tournaments, v.id);
-      const teamName = (id) => found?.tournament.teams.find((x) => x.id === id)?.name || "?";
+      const teamName = (id) => dataIndex(tournaments).teamOf(found?.tournament, id)?.name || "?";
       title = found ? `${teamName(found.match.teamAId)} vs ${teamName(found.match.teamBId)}` : "Match";
     }
     const tab = v.tab ? tabLabel(v.name, v.tab) : "";
