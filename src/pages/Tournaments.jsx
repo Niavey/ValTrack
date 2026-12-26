@@ -2,7 +2,7 @@
 import { useState, useMemo } from "react";
 import { Crown, Trophy, Crosshair, ListPlus, GitBranch, Users, Flame, Shield, Map as MapIcon, ArrowUp, ArrowDown, Pencil } from "lucide-react";
 import { collectMatchRecords } from "../domain/records.js";
-import { chronologicalTournaments, isDraw, isForfeit, isWalkover } from "../domain/elo.js";
+import { chronologicalTournaments, isDraw, isForfeit, isWalkover, orgKeyOf } from "../domain/elo.js";
 import { ROLES, getMaps } from "../domain/valorant.js";
 import { computeMapOverview } from "../domain/maps.js";
 import { roleLabel, computeAgentOverview } from "../domain/agents.js";
@@ -14,6 +14,8 @@ import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
 import { buildBracket, parseStage, stageLabel, BRACKET_FORMATS, BRACKET_FORMAT_TAG, bracketFormatOf } from "../domain/bracket.js";
 import { Bracket } from "../components/Bracket.jsx";
+import { buildGroupStandings } from "../domain/groups.js";
+import { GroupStandings } from "../components/GroupStandings.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
 import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
@@ -201,7 +203,7 @@ export function TournamentsList({ tournaments, onOpen, teamLogos }) {
 const TOURNAMENT_TABS = [
   ["overview", "Aperçu", Trophy],
   ["matches", "Matchs", ListPlus],
-  ["bracket", "Phase finale", GitBranch],
+  ["bracket", "Phases", GitBranch],
   ["players", "Joueurs", Users],
   ["teams", "Équipes", Shield],
   ["agents", "Agents", Crosshair],
@@ -212,8 +214,9 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
   const canEdit = useCanEdit();
   const [requestedTab, setTab] = usePageTab("tournament");
   const bracket = useMemo(() => buildBracket(tournament), [tournament]);
-  // onglet Phase finale seulement s'il y a des matchs de phase finale
-  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || bracket.count > 0);
+  const groups = useMemo(() => buildGroupStandings(tournament), [tournament]);
+  // onglet Phases seulement s'il y a des matchs de poule ou de phase finale
+  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || bracket.count > 0 || groups.length > 0);
   const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
@@ -403,7 +406,18 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "teams" && <TournamentTeamsTab tournament={tournament} tournaments={tournaments} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />}
       {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
-      {tab === "bracket" && <Bracket bracket={bracket} teamLogos={teamLogos} />}
+      {tab === "bracket" && (<>
+        {groups.length > 0 && (
+          <GroupStandings groups={groups} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
+            const team = tournament.teams.find((x) => x.id === teamId);
+            if (team) onOpenTeam(orgKeyOf(team));
+          } : undefined} />
+        )}
+        {bracket.count > 0 && (<>
+          {groups.length > 0 && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
+          <Bracket bracket={bracket} teamLogos={teamLogos} />
+        </>)}
+      </>)}
       {tab === "records" && <TournamentRecordsTab tournament={tournament} players={players} />}
     </div>
   );
