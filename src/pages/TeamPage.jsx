@@ -378,7 +378,7 @@ function MemberTable({ rows, active, onOpenPlayer, detailed, exportName }) {
   });
   return (
     <div style={{ marginBottom: 22 }}>
-      <DataTable label="Joueurs de l'équipe" exportName={exportName} rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={detailed ? 1150 : 860}
+      <DataTable label="Joueurs de l'équipe" columnsId="equipe-joueurs" exportName={exportName} rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={detailed ? 1150 : 860}
         columns={[
           { key: "name", label: "Joueur", defaultDir: "asc", value: (r) => r.player?.name || "", render: (r) => (<>
             <span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{r.player?.name || "?"}</span>

@@ -1,10 +1,12 @@
 // Page Classement des joueurs.
-import { useEffect, useRef, useState, useMemo, useDeferredValue } from "react";
+import { useState, useMemo, useDeferredValue } from "react";
 import { ArrowUp, ArrowDown, Crosshair, Globe } from "lucide-react";
 import { STAT_FIELDS, num, fmtStat, evolutionColor, currentTeam, isFreeAgent, statCompareAsc, getLogo, countryLabel } from "../domain/stats.js";
 import { CountryFlag, FreeAgentIcon } from "../components/common.jsx";
 import { ExportButton } from "../components/ExportButton.jsx";
 import { statExportValue } from "../domain/exports.js";
+import { ColumnPicker } from "../components/ColumnPicker.jsx";
+import { orderedKeys, visibleKeys as visibleColumnKeys, toggleKey, moveKey } from "../domain/columnPrefs.js";
 
 function SortHeader({ field, sortKey, sortDir, onClick, align = "right" }) {
   const active = sortKey === field.key;
@@ -32,37 +34,25 @@ function readLeaderboardPref() {
   } catch { /* stockage indisponible : vue par défaut */ }
   return { preset: "essentiel", keys: null };
 }
-function ColumnPicker({ visibleKeys, onChange, onClose }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
-    const esc = (e) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
-  }, [onClose]);
-  const toggle = (key) => onChange(visibleKeys.includes(key) ? visibleKeys.filter((k) => k !== key) : STAT_FIELDS.map((f) => f.key).filter((k) => k === key || visibleKeys.includes(k)));
-  return (
-    <div ref={ref} className="vt-panel vt-cut-sm" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 20, padding: 10, width: 280, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px", boxShadow: "0 10px 30px rgba(0,0,0,0.45)" }}>
-      {STAT_FIELDS.map((f) => (
-        <label key={f.key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
-          <input type="checkbox" checked={visibleKeys.includes(f.key)} onChange={() => toggle(f.key)} />
-          {f.label}
-        </label>
-      ))}
-    </div>
-  );
-}
 export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, onSort, teamLogos, showEvolution = true }) {
   const deferredQuery = useDeferredValue(query);
   const [pref, setPref] = useState(readLeaderboardPref);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const savePref = (next) => {
     setPref(next);
     try { localStorage.setItem(LEADERBOARD_PREF_KEY, JSON.stringify(next)); } catch { /* préférence non mémorisée */ }
   };
-  const visibleKeys = pref.preset === "perso" ? pref.keys : (LEADERBOARD_PRESETS[pref.preset].keys || STAT_FIELDS.map((f) => f.key));
-  const columns = STAT_FIELDS.filter((f) => visibleKeys.includes(f.key));
+  const allKeys = STAT_FIELDS.map((f) => f.key);
+  const visibleKeys = pref.preset === "perso" ? pref.keys.filter((k) => allKeys.includes(k)) : (LEADERBOARD_PRESETS[pref.preset].keys || allKeys);
+  // réglage des colonnes (liste commune) : ordre choisi + colonnes masquées
+  const colPref = pref.preset === "perso"
+    ? { order: [...visibleKeys, ...(pref.order || allKeys).filter((k) => allKeys.includes(k) && !visibleKeys.includes(k))], hidden: allKeys.filter((k) => !visibleKeys.includes(k)) }
+    : { order: [...visibleKeys, ...allKeys.filter((k) => !visibleKeys.includes(k))], hidden: allKeys.filter((k) => !visibleKeys.includes(k)) };
+  const saveCols = (next) => {
+    const order = orderedKeys(allKeys, next);
+    savePref({ preset: "perso", keys: visibleColumnKeys(allKeys, next), order });
+  };
+  const fieldOf = new Map(STAT_FIELDS.map((f) => [f.key, f]));
+  const columns = visibleKeys.map((k) => fieldOf.get(k));
 
   const rows = useMemo(() => {
     const normalizedQuery = deferredQuery.trim().toLowerCase();
@@ -107,11 +97,10 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
           <button key={id} className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11, borderColor: pref.preset === id ? "var(--steel)" : undefined, background: pref.preset === id ? "var(--panel-raised)" : "var(--panel)" }}
             onClick={() => savePref({ preset: id, keys: null })}>{p.label}</button>
         ))}
-        <div style={{ position: "relative" }}>
-          <button className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11, borderColor: pref.preset === "perso" ? "var(--steel)" : undefined, background: pref.preset === "perso" ? "var(--panel-raised)" : "var(--panel)" }}
-            onClick={() => setPickerOpen((o) => !o)}>Colonnes{pref.preset === "perso" ? ` (${visibleKeys.length})` : ""}</button>
-          {pickerOpen && <ColumnPicker visibleKeys={visibleKeys} onChange={(keys) => savePref({ preset: "perso", keys })} onClose={() => setPickerOpen(false)} />}
-        </div>
+        <ColumnPicker items={orderedKeys(allKeys, colPref).map((k) => fieldOf.get(k))} hidden={new Set(colPref.hidden)} changed={pref.preset === "perso"}
+          onToggle={(key) => saveCols(toggleKey(allKeys, colPref, key) || { order: allKeys, hidden: [] })}
+          onMove={(key, dir) => saveCols(moveKey(allKeys, colPref, key, dir) || { order: allKeys, hidden: [] })}
+          onReset={() => savePref({ preset: "essentiel", keys: null })} />
         {hiddenSort && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>Trié par {hiddenSort.label} (colonne masquée)</span>}
         <ExportButton name="classement" rows={rows} style={{ marginLeft: "auto" }} columns={[
           { label: "Rang", value: (p) => rows.indexOf(p) + 1 },

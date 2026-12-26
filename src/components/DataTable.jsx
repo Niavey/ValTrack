@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { sortRows, nextSort, isMissing } from "../domain/tableSort.js";
 import { ExportButton } from "./ExportButton.jsx";
 import { pct } from "./format.js";
+import { ColumnPicker } from "./ColumnPicker.jsx";
+import { orderedKeys, visibleKeys, toggleKey, moveKey, readColumnPref, writeColumnPref } from "../domain/columnPrefs.js";
 
 // Tableau commun : tri au clic sur les en-têtes (valeurs absentes toujours en bas), « — » pour
 // une valeur absente, en-tête fixe et première colonne fixe quand le tableau défile.
@@ -15,15 +17,27 @@ import { pct } from "./format.js";
 // exportName : affiche un bouton « Exporter » (CSV des lignes, dans l'ordre affiché) ; une colonne
 // peut préciser exportLabel / exportValue(row), sinon son libellé et sa valeur triée sont utilisés ;
 // exportPct (ou format pct) : part 0–1 exportée en pourcentage ; export: false ou libellé vide : non exportée.
+// columnsId : bouton « Colonnes » (masquer / réordonner, réglage retenu sur l'appareil sous cet identifiant) ;
+// la première colonne reste toujours visible et en tête.
 const LONG_TABLE = 25; // au-delà, le tableau défile dans son cadre et garde son en-tête visible
 
-export default function DataTable({ columns, rows, rowKey, initialSort = null, onRowClick, empty = "Aucune donnée.", minWidth = 600, footer = null, rowStyle, label, exportName = null }) {
+export default function DataTable({ columns: allColumns, rows, rowKey, initialSort = null, onRowClick, empty = "Aucune donnée.", minWidth = 600, footer = null, rowStyle, label, exportName = null, columnsId = null }) {
   const [sort, setSort] = useState(initialSort);
+  // colonnes choisies et ordonnées par l'utilisateur
+  const [pref, setPref] = useState(() => (columnsId ? readColumnPref(columnsId) : null));
+  const defaultKeys = allColumns.map((c) => c.key);
+  const locked = defaultKeys.slice(0, 1);
+  const updatePref = (next) => { setPref(next); writeColumnPref(columnsId, next); };
+  const byKey = new Map(allColumns.map((c) => [c.key, c]));
+  const columns = columnsId ? visibleKeys(defaultKeys, pref, locked).map((k) => byKey.get(k)) : allColumns;
+  const hiddenSet = new Set(columnsId ? defaultKeys.filter((k) => !columns.includes(byKey.get(k))) : []);
+  const sortHidden = sort && hiddenSet.has(sort.key) ? byKey.get(sort.key) : null;
   const valueOf = (col) => col.value || ((row) => row[col.key]);
   const sorted = useMemo(() => {
-    const col = sort && columns.find((c) => c.key === sort.key);
+    // tri possible sur une colonne masquée (tri d'origine, ex. ordre des matchs)
+    const col = sort && allColumns.find((c) => c.key === sort.key);
     return col ? sortRows(rows, valueOf(col), sort.dir) : rows;
-  }, [rows, sort, columns]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, sort, allColumns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rows.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>{empty}</div>;
 
@@ -98,11 +112,18 @@ export default function DataTable({ columns, rows, rowKey, initialSort = null, o
       {footer && <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "8px 12px" }}>{footer}</div>}
     </div>
   );
-  if (!exportName) return table;
+  if (!exportName && !columnsId) return table;
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
-        <ExportButton name={exportName} columns={exportColumns} rows={sorted} />
+      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
+        {sortHidden && <span style={{ fontSize: 12, color: "var(--text-dim)", marginRight: "auto" }}>Trié par {typeof sortHidden.label === "string" && sortHidden.label ? sortHidden.label : sortHidden.title || sortHidden.key} (colonne masquée)</span>}
+        {columnsId && (
+          <ColumnPicker items={orderedKeys(defaultKeys, pref, locked).map((k) => byKey.get(k))} hidden={hiddenSet} locked={locked} changed={!!pref}
+            onToggle={(key) => updatePref(toggleKey(defaultKeys, pref, key, locked))}
+            onMove={(key, dir) => updatePref(moveKey(defaultKeys, pref, key, dir, locked))}
+            onReset={() => updatePref(null)} />
+        )}
+        {exportName && <ExportButton name={exportName} columns={exportColumns} rows={sorted} />}
       </div>
       {table}
     </div>
