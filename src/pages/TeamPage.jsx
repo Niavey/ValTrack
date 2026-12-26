@@ -20,9 +20,9 @@ import { MatchHistoryTab, ResultMark, MapNameLink, InfoTip, IglBadge, BackButton
 import { winColor, signed, thStyle, tdStyle, formatPeriod, eloBarPercent } from "../components/format.js";
 import { LineChart } from "../components/charts.jsx";
 
-function TeamMatchesTab({ teamKey, tournaments, teamLogos, matchIds = null }) {
+function TeamMatchesTab({ teamKey, tournaments, teamLogos, matchIds = null, exportName }) {
   const rows = useMemo(() => teamMatchHistory(teamKey, tournaments).filter((r) => !matchIds || matchIds.has(r.matchId)), [teamKey, tournaments, matchIds]);
-  return <MatchHistoryTab rows={rows} mode="team" teamLogos={teamLogos} />;
+  return <MatchHistoryTab rows={rows} mode="team" teamLogos={teamLogos} exportName={exportName} />;
 }
 // ---------- face-à-face entre deux équipes ----------
 function HeadToHeadModal({ teamKey, tournaments, players, organizations, teamLogos, onClose }) {
@@ -370,7 +370,7 @@ function LegendBadge({ level, title }) {
     </span>
   );
 }
-function MemberTable({ rows, active, onOpenPlayer, detailed }) {
+function MemberTable({ rows, active, onOpenPlayer, detailed, exportName }) {
   const extra = detailed ? [
     { key: "fk", label: "FK / FD", value: (r) => num(r.stats.fk) - num(r.stats.fd), title: "First kills / first deaths (trié par différence)", render: (r) => `${num(r.stats.fk)} / ${num(r.stats.fd)}` },
     { key: "clutch", label: "Clutch", value: (r) => num(r.stats.clutch) },
@@ -386,7 +386,7 @@ function MemberTable({ rows, active, onOpenPlayer, detailed }) {
   });
   return (
     <div style={{ marginBottom: 22 }}>
-      <DataTable label="Joueurs de l'équipe" rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={detailed ? 1150 : 860}
+      <DataTable label="Joueurs de l'équipe" exportName={exportName} rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={detailed ? 1150 : 860}
         columns={[
           { key: "name", label: "Joueur", defaultDir: "asc", value: (r) => r.player?.name || "", render: (r) => (<>
             <span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{r.player?.name || "?"}</span>
@@ -395,10 +395,10 @@ function MemberTable({ rows, active, onOpenPlayer, detailed }) {
             <LegendBadge level={r.legend?.level} title={r.legend?.reasons.join(" · ")} />
           </>) },
           { key: "elo", label: "Elo", strong: true, format: Math.round },
-          { key: "since", label: active ? "Arrivée" : "Période", align: "left", render: (r) => <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{formatPeriod(r.since, r.until, active)}</span> },
+          { key: "since", label: active ? "Arrivée" : "Période", align: "left", exportValue: (r) => formatPeriod(r.since, r.until, active), render: (r) => <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{formatPeriod(r.since, r.until, active)}</span> },
           ...MEMBER_COLUMNS.map(statCol),
           ...extra,
-          { key: "trophies", label: "Trophées", align: "left", value: (r) => r.trophies.length, render: (r) => (r.trophies.length === 0 ? <span style={{ color: "var(--text-dim)" }}>—</span> : r.trophies.map((t, i) => (
+          { key: "trophies", label: "Trophées", align: "left", value: (r) => r.trophies.length, exportValue: (r) => r.trophies.length, render: (r) => (r.trophies.length === 0 ? <span style={{ color: "var(--text-dim)" }}>—</span> : r.trophies.map((t, i) => (
             <span key={i} title={`${t.type} — ${t.tournamentName}`} style={{ marginRight: 4 }}><Trophy size={13} color={TROPHY_COLOR[t.type] || TROPHY_COLOR.Autre} /></span>
           ))) },
         ]} />
@@ -672,7 +672,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
       </div>
       {active.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun joueur.</div>
-      ) : <MemberTable rows={active} active onOpenPlayer={onOpenPlayer} />}
+      ) : <MemberTable rows={active} active onOpenPlayer={onOpenPlayer} exportName={`${entry.name} roster`} />}
 
       <div className="vt-label" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
       <InfoTip label="D'où viennent ces stats ?" style={{ marginBottom: 8 }}>
@@ -680,7 +680,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
       </InfoTip>
       {former.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun ancien joueur.</div>
-      ) : <MemberTable rows={former} detailed onOpenPlayer={onOpenPlayer} />}
+      ) : <MemberTable rows={former} detailed onOpenPlayer={onOpenPlayer} exportName={`${entry.name} anciens joueurs`} />}
 
       </>)}
 
@@ -785,7 +785,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
 
       </>)}
 
-      {tab === "matches" && <TeamMatchesTab teamKey={teamKey} tournaments={tournaments} teamLogos={teamLogos} matchIds={ids} />}
+      {tab === "matches" && <TeamMatchesTab teamKey={teamKey} tournaments={tournaments} teamLogos={teamLogos} matchIds={ids} exportName={`${entry.name} matchs`} />}
 
       {tab === "best" && (
         <BestFiveSection teamKey={teamKey} members={data.members} agentPlays={agentPlays} teamLogos={teamLogos} onOpenPlayer={onOpenPlayer} />
