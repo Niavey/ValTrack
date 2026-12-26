@@ -10,7 +10,8 @@ import { computeParticipation, playedMaps } from "./participation.js";
 export const ELO_CONFIG = {
   start: 1000,          // Elo d'un nouveau joueur
   min: 0,
-  max: 2000,
+  max: Infinity,        // pas de plafond : un joueur au sommet continue de gagner (le calcul limite déjà
+                        // les gains face à des adversaires plus faibles)
   k: 48,                // amplitude d'un match "normal"
   scale: 400,           // écart d'Elo pour lequel le favori a ~91 % de chances
   stompWeight: 0.65,    // 13-0 partout → gain/perte x1,65
