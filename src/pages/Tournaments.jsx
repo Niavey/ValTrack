@@ -12,7 +12,7 @@ import { ModalShell, Field } from "../components/ui.jsx";
 import DataTable from "../components/DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
-import { buildBracket, BRACKET_FORMATS, BRACKET_FORMAT_TAG, bracketFormatOf } from "../domain/bracket.js";
+import { buildBracket, parseStage, stageLabel, BRACKET_FORMATS, BRACKET_FORMAT_TAG, bracketFormatOf } from "../domain/bracket.js";
 import { Bracket } from "../components/Bracket.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
@@ -335,6 +335,10 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
                   <div>
                     <div className="vt-display" style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 2 }}>
                       <MatchLink id={m.id}>{m.label}</MatchLink>
+                      {parseStage(m.label).stage !== "group" && (
+                        <span className="vt-label" title="Phase reconnue dans l'arbre de la phase finale"
+                          style={{ marginLeft: 8, padding: "1px 6px", border: "1px solid var(--line)", color: "var(--steel)", fontSize: 10 }}>{stageLabel(parseStage(m.label))}</span>
+                      )}
                       {m.date && m.date !== tournament.date && <span className="vt-mono" style={{ marginLeft: 8, fontSize: 11 }}>{m.date}</span>}
                     </div>
                     <div style={{ fontSize: 14 }}>

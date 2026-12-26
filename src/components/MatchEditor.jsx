@@ -8,7 +8,7 @@ import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } 
 import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { draftKey, readDraft, writeDraft, clearDraft } from "../domain/matchDraft.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
-import { parseStage, stageLabel } from "../domain/bracket.js";
+import { parseStage, stageLabel, phaseOptions, phaseLabel, phaseOf, bracketFormatOf } from "../domain/bracket.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
 const TOURNAMENT_PLAYER_FIELDS = MATCH_INPUT_FIELDS.filter((k) => k !== "maps" && k !== "round");
@@ -358,10 +358,29 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     </select>
   );
 
+  // phase du match (menu) : déduite de l'étiquette, selon le format de phase finale du tournoi
+  const phaseOptionList = phaseOptions(bracketFormatOf(tournament));
+  const phase = phaseOf(label);
+  const phaseOption = phaseOptionList.find((o) => o.id === phase.id);
   // ---------- étape 1 : match ----------
   const matchStep = (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+        <div style={{ gridColumn: "1 / -1" }}><Field label="Phase">
+          <div style={{ display: "flex", gap: 6, maxWidth: 420 }}>
+            <select className="vt-select" style={{ flex: 1, minWidth: 0 }} value={phaseOptionList.some((o) => o.id === phase.id) ? phase.id : ""}
+              onChange={(e) => { if (e.target.value) setLabel(phaseLabel(e.target.value, phase.id === e.target.value ? phase.n : null)); }}>
+              <option value="">{label.trim() ? "Autre (étiquette libre)" : "Choisir…"}</option>
+              {phaseOptionList.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+            </select>
+            {phaseOption?.numbered && (
+              <input className="vt-input" type="number" min="1" style={{ width: 64 }} aria-label={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match"}
+                title={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match (facultatif)"} placeholder={phaseOption.numbered === "round" ? "Tour" : "N°"}
+                value={phase.n ?? ""} onChange={(e) => setLabel(phaseLabel(phase.id, e.target.value))} />
+            )}
+          </div>
+          <Note style={{ marginTop: 4 }}>Remplit l'étiquette ; tu peux aussi l'écrire à la main.</Note>
+        </Field></div>
         <Field label="Étiquette *">
           <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => setLabel(e.target.value)} autoFocus={!isEdit} />
           {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{stageLabel(parseStage(label))}</span></div>}
