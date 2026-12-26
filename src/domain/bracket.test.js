@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseStage, stageLabel, buildBracket, bracketFormatOf } from "./bracket.js";
+import { parseStage, stageLabel, buildBracket, bracketFormatOf, phaseOptions, phaseLabel, phaseOf } from "./bracket.js";
 
 const stage = (label) => parseStage(label).stage;
 
@@ -140,5 +140,36 @@ describe("arbre d'un tournoi", () => {
 
   it("aucun match de phase finale", () => {
     expect(buildBracket({ id: "t", teams, matches: [m("g", "Groupe — J1", "her", "ef", W)] }).count).toBe(0);
+  });
+});
+
+describe("choix de la phase dans l'éditeur", () => {
+  it("phases proposées selon le format", () => {
+    const ids = (f) => phaseOptions(f).map((o) => o.id);
+    expect(ids("single")).toEqual(["group", "r16", "qf", "sf", "final", "third"]);
+    expect(ids("double")).toContain("lower-round");
+    expect(ids("double")).not.toContain("middle-round");
+    expect(ids("triple")).toContain("middle-final");
+    expect(ids("auto")).toContain("qf");
+    expect(ids("auto")).toContain("lower-final");
+  });
+  it("étiquette produite, reconnue ensuite par l'arbre", () => {
+    expect(phaseLabel("sf", 2)).toBe("Demi-finale 2");
+    expect(phaseLabel("sf", "")).toBe("Demi-finale");
+    expect(phaseLabel("upper-round", null)).toBe("Upper Round 1");
+    expect(phaseLabel("lower-round", 3)).toBe("Lower Round 3");
+    expect(phaseLabel("group", 4)).toBe("Groupe — J4");
+    expect(phaseLabel("inconnu", 1)).toBe("");
+    for (const o of phaseOptions("auto")) {
+      [null, 2].forEach((n) => expect(phaseOf(phaseLabel(o.id, n)).id).toBe(o.id));
+    }
+  });
+  it("phase et numéro retrouvés depuis une étiquette existante", () => {
+    expect(phaseOf("Demi-finale 2")).toEqual({ id: "sf", n: 2 });
+    expect(phaseOf("Lower Round 3")).toEqual({ id: "lower-round", n: 3 });
+    expect(phaseOf("Grand Final")).toEqual({ id: "grand", n: null });
+    expect(phaseOf("Groupe — J5")).toEqual({ id: "group", n: 5 });
+    expect(phaseOf("Poule A")).toEqual({ id: "group", n: null });
+    expect(phaseOf("Lower Quarterfinal 1")).toEqual({ id: null, n: null });
   });
 });

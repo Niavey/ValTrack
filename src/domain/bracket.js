@@ -181,3 +181,57 @@ export function layoutSection(section) {
   const height = Math.max(1, ...Object.values(pos).map((p) => p.y + 1));
   return { ...section, columns, links, pos, height };
 }
+
+// ---------- choix de la phase dans l'éditeur de match ----------
+// id → { title (menu), numbered: "round" (n° de tour, obligatoire) | "match" (n° du match, facultatif) | null, make(n) }
+const PHASES = {
+  group: { title: "Phase de groupes", numbered: "match", make: (n) => (n ? `Groupe — J${n}` : "Groupe") },
+  r16: { title: "Huitièmes de finale", numbered: "match", make: (n) => `Huitième de finale${n ? ` ${n}` : ""}` },
+  qf: { title: "Quarts de finale", numbered: "match", make: (n) => `Quart de finale${n ? ` ${n}` : ""}` },
+  sf: { title: "Demi-finales", numbered: "match", make: (n) => `Demi-finale${n ? ` ${n}` : ""}` },
+  final: { title: "Finale", numbered: null, make: () => "Finale" },
+  third: { title: "Petite finale (3e place)", numbered: null, make: () => "Petite finale" },
+  "upper-round": { title: "Haut de tableau · Tour", numbered: "round", make: (n) => `Upper Round ${n || 1}` },
+  "upper-sf": { title: "Haut de tableau · Demi-finales", numbered: "match", make: (n) => `Upper Semifinal${n ? ` ${n}` : ""}` },
+  "upper-final": { title: "Haut de tableau · Finale", numbered: null, make: () => "Upper Final" },
+  "middle-round": { title: "Milieu de tableau · Tour", numbered: "round", make: (n) => `Middle Round ${n || 1}` },
+  "middle-final": { title: "Milieu de tableau · Finale", numbered: null, make: () => "Middle Final" },
+  "lower-round": { title: "Bas de tableau · Tour", numbered: "round", make: (n) => `Lower Round ${n || 1}` },
+  "lower-final": { title: "Bas de tableau · Finale", numbered: null, make: () => "Lower Final" },
+  grand: { title: "Grande finale", numbered: null, make: () => "Grande finale" },
+};
+const SINGLE_PHASES = ["group", "r16", "qf", "sf", "final", "third"];
+const DOUBLE_PHASES = ["group", "upper-round", "upper-sf", "upper-final", "lower-round", "lower-final", "grand", "third"];
+const TRIPLE_PHASES = ["group", "upper-round", "upper-sf", "upper-final", "middle-round", "middle-final", "lower-round", "lower-final", "grand", "third"];
+const AUTO_PHASES = ["group", "r16", "qf", "sf", "final", "third", "upper-round", "upper-sf", "upper-final", "middle-round", "middle-final", "lower-round", "lower-final", "grand"];
+
+// phases proposées dans le menu selon le format du tournoi : [{ id, title, numbered }]
+export function phaseOptions(format) {
+  const ids = format === "single" ? SINGLE_PHASES : format === "double" ? DOUBLE_PHASES : format === "triple" ? TRIPLE_PHASES : AUTO_PHASES;
+  return ids.map((id) => ({ id, title: PHASES[id].title, numbered: PHASES[id].numbered }));
+}
+
+// étiquette produite par une phase et un numéro
+export function phaseLabel(id, n) {
+  const num = Number(n) > 0 ? Math.floor(Number(n)) : null;
+  return PHASES[id] ? PHASES[id].make(num) : "";
+}
+
+// phase du menu correspondant à une étiquette : { id, n } — id null si aucune phase du menu ne correspond
+export function phaseOf(label) {
+  const p = parseStage(label);
+  if (p.stage === "group") {
+    const day = normalize(label).match(/\bj(?:our)?\s?(\d+)\b/);
+    return { id: "group", n: day ? Number(day[1]) : null };
+  }
+  if (p.stage === "third") return { id: "third", n: null };
+  if (p.grand) return { id: "grand", n: null };
+  if (p.side) {
+    if (p.stage === "round") return { id: `${p.side}-round`, n: p.round };
+    if (p.stage === "final") return { id: `${p.side}-final`, n: null };
+    if (p.stage === "sf" && p.side === "upper") return { id: "upper-sf", n: p.index };
+    return { id: null, n: null };
+  }
+  if (p.stage === "round") return { id: null, n: null };
+  return { id: p.stage, n: p.stage === "final" ? null : p.index };
+}
