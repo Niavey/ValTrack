@@ -408,7 +408,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
       {tab === "bracket" && (<>
         {groups.length > 0 && (
-          <GroupStandings groups={groups} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
+          <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam ? (teamId) => {
             const team = tournament.teams.find((x) => x.id === teamId);
             if (team) onOpenTeam(orgKeyOf(team));
           } : undefined} />
@@ -500,7 +500,7 @@ function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
     };
   }), [tournament, players]);
   return (
-    <DataTable label="Joueurs du tournoi" rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={820}
+    <DataTable label="Joueurs du tournoi" exportName={`${tournament.name} joueurs`} rows={rows} rowKey={(r) => r.id} onRowClick={(r) => onOpenPlayer(r.id)} minWidth={820}
       initialSort={{ key: "rating", dir: "desc" }} empty="Aucun joueur aligné pour l'instant."
       footer={rows.some((r) => r.statMatches < r.matches) ? "Les stats ne portent que sur les matchs où elles ont été saisies." : null}
       columns={[
@@ -512,7 +512,7 @@ function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
         { key: "acs", label: "ACS", format: Math.round },
         { key: "kd", label: "K/D", format: ratingFmt, title: "Kills / deaths" },
         { key: "kast", label: "KAST", format: (v) => `${Math.round(v)}%` },
-        { key: "kill", label: "K / D / A", title: "Kills / deaths / assists (trié par kills)", render: (r) => (r.kill === null ? <span style={{ color: "var(--text-dim)" }}>—</span> : `${num(r.stats.kill)} / ${num(r.stats.death)} / ${num(r.stats.assist)}`) },
+        { key: "kill", label: "K / D / A", title: "Kills / deaths / assists (trié par kills)", exportValue: (r) => (r.kill === null ? "" : `${num(r.stats.kill)} / ${num(r.stats.death)} / ${num(r.stats.assist)}`), render: (r) => (r.kill === null ? <span style={{ color: "var(--text-dim)" }}>—</span> : `${num(r.stats.kill)} / ${num(r.stats.death)} / ${num(r.stats.assist)}`) },
         { key: "fkDiff", label: "FK − FD", title: "First kills moins first deaths", format: (v) => signed(v), color: (r) => signColor(r.fkDiff) },
       ]} />
   );
@@ -520,7 +520,7 @@ function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
 function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam }) {
   const rows = useMemo(() => computeTournamentTeams(tournament, tournaments).map((r, i) => ({ ...r, rank: i, maps: r.mapsWon - r.mapsLost })), [tournament, tournaments]);
   return (
-    <DataTable label="Équipes du tournoi" rows={rows} rowKey={(r) => r.id} onRowClick={onOpenTeam ? (r) => onOpenTeam(r.orgKey) : undefined} minWidth={680}
+    <DataTable label="Équipes du tournoi" exportName={`${tournament.name} équipes`} rows={rows} rowKey={(r) => r.id} onRowClick={onOpenTeam ? (r) => onOpenTeam(r.orgKey) : undefined} minWidth={680}
       empty="Aucune équipe pour l'instant." rowStyle={(r) => ({ opacity: r.eliminated && !r.winner ? 0.7 : 1 })}
       columns={[
         { key: "name", label: "Équipe", defaultDir: "asc", value: (r) => r.name, render: (r) => {
@@ -537,8 +537,8 @@ function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam }) 
         ...(rows.some((r) => r.draws) ? [{ key: "draws", label: "Nuls" }] : []),
         { key: "losses", label: "Défaites" },
         ...(rows.some((r) => r.forfeits) ? [{ key: "forfeits", label: "FF", title: "Matchs gagnés ou perdus par forfait (sans map jouée)", format: (v) => v || "—" }] : []),
-        { key: "maps", label: "Maps", title: "Maps gagnées - perdues (trié par différence)", render: (r) => `${r.mapsWon}-${r.mapsLost}` },
-        { key: "roundsFor", label: "Rounds", title: "Rounds gagnés - perdus", render: (r) => `${r.roundsFor}-${r.roundsAgainst}` },
+        { key: "maps", label: "Maps", title: "Maps gagnées - perdues (trié par différence)", exportValue: (r) => `${r.mapsWon}–${r.mapsLost}`, render: (r) => `${r.mapsWon}-${r.mapsLost}` },
+        { key: "roundsFor", label: "Rounds", title: "Rounds gagnés - perdus", exportValue: (r) => `${r.roundsFor}–${r.roundsAgainst}`, render: (r) => `${r.roundsFor}-${r.roundsAgainst}` },
         { key: "roundDiff", label: "Diff.", title: "Différence de rounds", format: (v) => signed(v), color: (r) => signColor(r.roundDiff) },
         { key: "eloChange", label: "Elo", title: "Elo gagné ou perdu pendant le tournoi", value: (r) => (r.matches ? r.eloChange : null), format: (v) => signed(v), color: (r) => signColor(r.eloChange) },
       ]} />
@@ -548,7 +548,7 @@ function TournamentAgentsTab({ tournament, players, teamLogos }) {
   const navigate = useNavigate();
   const overview = useMemo(() => computeAgentOverview([tournament]), [tournament]);
   const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
-  return <AgentTable overview={overview} teamLogos={teamLogos} nameOf={nameOf} onOpen={(a) => navigate({ name: "agent", agent: a })}
+  return <AgentTable overview={overview} teamLogos={teamLogos} nameOf={nameOf} onOpen={(a) => navigate({ name: "agent", agent: a })} exportName={`${tournament.name} agents`}
     footer={`Sur les ${overview.totalMaps} map${overview.totalMaps > 1 ? "s" : ""} du tournoi où les agents ont été saisis.`}
     empty="Aucun agent saisi dans ce tournoi." />;
 }
@@ -556,7 +556,7 @@ function TournamentMapsTab({ tournament }) {
   const overview = useMemo(() => computeMapOverview([tournament], getMaps()), [tournament]);
   const maps = overview.maps.filter((m) => m.played || m.picks || m.bans);
   return (
-    <DataTable label="Maps du tournoi" rows={maps} rowKey={(m) => m.map} minWidth={620} initialSort={{ key: "played", dir: "desc" }}
+    <DataTable label="Maps du tournoi" exportName={`${tournament.name} maps`} rows={maps} rowKey={(m) => m.map} minWidth={620} initialSort={{ key: "played", dir: "desc" }}
       empty="Aucune map saisie dans ce tournoi."
       footer={`${overview.playedTotal} map${overview.playedTotal > 1 ? "s" : ""} jouée${overview.playedTotal > 1 ? "s" : ""} · picks et bans sur ${overview.vetoMatches} match${overview.vetoMatches > 1 ? "s" : ""} avec veto saisi.`}
       columns={[

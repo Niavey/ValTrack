@@ -1,11 +1,27 @@
 // Tables de la phase de groupes d'un tournoi (une par poule).
 import { getLogo } from "../domain/stats.js";
 import { GROUP_POINTS } from "../domain/groups.js";
+import { ExportButton } from "./ExportButton.jsx";
 
 const signed = (v) => (v > 0 ? `+${v}` : String(v));
 const diffColor = (v) => (v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text-dim)");
 
-function GroupTable({ group, teamLogos, onOpenTeam }) {
+const EXPORT_COLUMNS = [
+  { label: "Rang", value: (r) => r.rank },
+  { label: "Équipe", value: (r) => r.name },
+  { label: "Joués", value: (r) => r.played },
+  { label: "Victoires", value: (r) => r.wins },
+  { label: "Nuls", value: (r) => r.draws },
+  { label: "Défaites", value: (r) => r.losses },
+  { label: "Points", value: (r) => r.points },
+  { label: "Maps gagnées", value: (r) => r.mapsW },
+  { label: "Maps perdues", value: (r) => r.mapsL },
+  { label: "Diff. maps", value: (r) => r.mapDiff },
+  { label: "Diff. rounds", value: (r) => r.roundDiff },
+  { label: "Éliminée", value: (r) => Boolean(r.eliminated) },
+];
+
+function GroupTable({ group, teamLogos, onOpenTeam, exportName }) {
   const th = (label, title, align = "right") => (
     <th className="vt-th" title={title} style={{ padding: "7px 8px", textAlign: align, whiteSpace: "nowrap" }}>{label}</th>
   );
@@ -13,7 +29,10 @@ function GroupTable({ group, teamLogos, onOpenTeam }) {
     <div className="vt-panel vt-cut-sm">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "10px 12px 6px" }}>
         <span className="vt-display" style={{ fontWeight: 700, fontSize: 16, textTransform: "uppercase" }}>{group.title}</span>
-        <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{group.matches} match{group.matches > 1 ? "s" : ""}</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{group.matches} match{group.matches > 1 ? "s" : ""}</span>
+          {exportName && <ExportButton name={`${exportName} ${group.title}`} columns={EXPORT_COLUMNS} rows={group.rows} style={{ padding: "3px 8px", fontSize: 10 }} />}
+        </span>
       </div>
       <div className="vt-scroll" style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 440 }}>
@@ -60,12 +79,12 @@ function GroupTable({ group, teamLogos, onOpenTeam }) {
   );
 }
 
-export function GroupStandings({ groups, teamLogos = {}, onOpenTeam }) {
+export function GroupStandings({ groups, teamLogos = {}, onOpenTeam, exportName = null }) {
   return (
     <div style={{ marginBottom: 24 }}>
       <div className="vt-label" style={{ marginBottom: 8 }}>Phase de groupes</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 480px), 1fr))", gap: 14 }}>
-        {groups.map((g) => <GroupTable key={g.pool || "all"} group={g} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />)}
+        {groups.map((g) => <GroupTable key={g.pool || "all"} group={g} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={exportName} />)}
       </div>
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8 }}>
         Classement aux points, puis à la différence de maps, de rounds, puis au face-à-face. Poules lues dans l'étiquette des matchs (« Poule A — J1 »…).

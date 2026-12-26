@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { sortRows, nextSort, isMissing } from "../domain/tableSort.js";
+import { ExportButton } from "./ExportButton.jsx";
+import { pct } from "./format.js";
 
 // Tableau commun : tri au clic sur les en-têtes (valeurs absentes toujours en bas), « — » pour
 // une valeur absente, en-tête fixe et première colonne fixe quand le tableau défile.
@@ -10,9 +12,12 @@ import { sortRows, nextSort, isMissing } from "../domain/tableSort.js";
 //              format?(v) → texte d'une valeur présente, sortable? (true), defaultDir? ("desc"),
 //              strong?, color?(row) }]
 // La première colonne reste visible quand on fait défiler le tableau sur le côté.
+// exportName : affiche un bouton « Exporter » (CSV des lignes, dans l'ordre affiché) ; une colonne
+// peut préciser exportLabel / exportValue(row), sinon son libellé et sa valeur triée sont utilisés ;
+// exportPct (ou format pct) : part 0–1 exportée en pourcentage ; export: false ou libellé vide : non exportée.
 const LONG_TABLE = 25; // au-delà, le tableau défile dans son cadre et garde son en-tête visible
 
-export default function DataTable({ columns, rows, rowKey, initialSort = null, onRowClick, empty = "Aucune donnée.", minWidth = 600, footer = null, rowStyle, label }) {
+export default function DataTable({ columns, rows, rowKey, initialSort = null, onRowClick, empty = "Aucune donnée.", minWidth = 600, footer = null, rowStyle, label, exportName = null }) {
   const [sort, setSort] = useState(initialSort);
   const valueOf = (col) => col.value || ((row) => row[col.key]);
   const sorted = useMemo(() => {
@@ -29,7 +34,27 @@ export default function DataTable({ columns, rows, rowKey, initialSort = null, o
     return col.format ? col.format(v) : v;
   };
   const long = rows.length > LONG_TABLE;
-  return (
+  const exportColumns = columns.filter((col) => col.export !== false && (col.exportLabel || col.label)).map((col) => {
+    const isShare = col.exportPct || col.format === pct; // part 0–1 → pourcentage
+    // un nombre est exporté tel qu'il est affiché (même arrondi) : « 1.27 », « 287 », « 82% », « +41 »
+    const shown = (v) => {
+      if (typeof v !== "number" || !col.format || isShare || isMissing(v)) return v;
+      const t = String(col.format(v)).replace(/[\s\u202f%]/g, "").replace(",", ".");
+      return /^[+-]?\d+(\.\d+)?$/.test(t) ? Number(t) : v;
+    };
+    const sample = !isShare && col.format && rows.map(valueOf(col)).find((v) => typeof v === "number" && !isMissing(v));
+    const isPctText = sample !== undefined && sample !== false && /%\s*$/.test(String(col.format(sample)));
+    const label = col.exportLabel || (typeof col.label === "string" ? col.label : col.title || col.key);
+    return {
+      label: (isShare || isPctText) && !String(label).includes("%") ? `${label} (%)` : label,
+      value: (row) => {
+        const v = col.exportValue ? col.exportValue(row) : valueOf(col)(row);
+        if (v && typeof v === "object" && !Array.isArray(v)) return ""; // contenu affiché seulement (élément) : ignoré
+        return isShare && typeof v === "number" ? Math.round(v * 1000) / 10 : shown(v);
+      },
+    };
+  });
+  const table = (
     <div className="vt-panel vt-cut vt-scroll vt-dt" style={{ overflow: "auto", maxHeight: long ? "75vh" : undefined }}>
       <table aria-label={label} style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth }}>
         <thead>
@@ -71,6 +96,15 @@ export default function DataTable({ columns, rows, rowKey, initialSort = null, o
         </tbody>
       </table>
       {footer && <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "8px 12px" }}>{footer}</div>}
+    </div>
+  );
+  if (!exportName) return table;
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
+        <ExportButton name={exportName} columns={exportColumns} rows={sorted} />
+      </div>
+      {table}
     </div>
   );
 }

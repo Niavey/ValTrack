@@ -233,7 +233,7 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
 
       {(tab === "matches" || tab === "performance") && period.bar("L'Elo reste celui calculé sur tout l'historique.")}
       {tab === "matches" ? (
-        <PlayerMatchesTab playerId={player.id} tournaments={tournaments} teamLogos={teamLogos} matchIds={period.ids} />
+        <PlayerMatchesTab playerId={player.id} tournaments={tournaments} teamLogos={teamLogos} matchIds={period.ids} exportName={`${player.name} matchs`} />
       ) : tab === "performance" ? (
         <PlayerPerformance player={player} tournaments={tournaments} eloHistory={eloHistory} matchIds={period.ids} onOpenTeam={onOpenTeam} />
       ) : tab === "records" ? (
@@ -333,9 +333,9 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
     </div>
   );
 }
-function PlayerMatchesTab({ playerId, tournaments, teamLogos, matchIds = null }) {
+function PlayerMatchesTab({ playerId, tournaments, teamLogos, matchIds = null, exportName }) {
   const rows = useMemo(() => playerMatchHistory(playerId, tournaments).filter((r) => !matchIds || matchIds.has(r.matchId)), [playerId, tournaments, matchIds]);
-  return <MatchHistoryTab rows={rows} mode="player" teamLogos={teamLogos} />;
+  return <MatchHistoryTab rows={rows} mode="player" teamLogos={teamLogos} exportName={exportName} />;
 }
 function PersonalRecordCard({ field, entries }) {
   const validEntries = validRecordEntries(entries, field);

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity } from "lucide-react";
+import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
@@ -28,6 +28,8 @@ import { PlayerDetail } from "./pages/PlayerPage.jsx";
 import { PlayerCompare } from "./pages/PlayerCompare.jsx";
 import { Leaderboard } from "./pages/Leaderboard.jsx";
 import { GlobalSearch } from "./components/GlobalSearch.jsx";
+import { buildBackup, exportFileName } from "./domain/exports.js";
+import { downloadText } from "./components/download.js";
 import { CreateTournamentModal, EditTournamentModal, FinishTournamentModal, TournamentsList, TournamentDetail } from "./pages/Tournaments.jsx";
 import { TeamProfile } from "./pages/TeamPage.jsx";
 import { Home } from "./pages/Home.jsx";
@@ -879,6 +881,14 @@ export default function App() {
             {supabase && (session ? (
               <>
                 <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{session.user?.email}</span>
+                {canEdit && (
+                  <button className="vt-btn vt-cut-sm" style={{ padding: "6px 10px", fontSize: 11 }}
+                    title="Télécharger une copie complète des données (joueurs, tournois, matchs, logos, réglages) en JSON"
+                    onClick={() => downloadText(exportFileName("sauvegarde", "json"),
+                      JSON.stringify(buildBackup({ players, tournaments, teamLogos, organizations, hiddenTeams, gameSettings }), null, 2), "application/json")}>
+                    <Download size={13} /> Sauvegarde
+                  </button>
+                )}
                 <button className="vt-btn vt-cut-sm" style={{ padding: "6px 10px", fontSize: 11 }} onClick={() => supabase.auth.signOut()}>Déconnexion</button>
               </>
             ) : (

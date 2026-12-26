@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useMemo, useDeferredValue } from "react";
 import { ArrowUp, ArrowDown, Crosshair, Globe } from "lucide-react";
 import { STAT_FIELDS, num, fmtStat, evolutionColor, currentTeam, isFreeAgent, statCompareAsc, getLogo, countryLabel } from "../domain/stats.js";
 import { CountryFlag, FreeAgentIcon } from "../components/common.jsx";
+import { ExportButton } from "../components/ExportButton.jsx";
+import { statExportValue } from "../domain/exports.js";
 
 function SortHeader({ field, sortKey, sortDir, onClick, align = "right" }) {
   const active = sortKey === field.key;
@@ -111,6 +113,13 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
           {pickerOpen && <ColumnPicker visibleKeys={visibleKeys} onChange={(keys) => savePref({ preset: "perso", keys })} onClose={() => setPickerOpen(false)} />}
         </div>
         {hiddenSort && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>Trié par {hiddenSort.label} (colonne masquée)</span>}
+        <ExportButton name="classement" rows={rows} style={{ marginLeft: "auto" }} columns={[
+          { label: "Rang", value: (p) => rows.indexOf(p) + 1 },
+          { label: "Joueur", value: (p) => p.name },
+          { label: "Équipe", value: (p) => currentTeam(p) || (isFreeAgent(p) ? "Agent libre" : "") },
+          { label: "Pays", value: (p) => countryLabel(p.nationality) || "" },
+          ...columns.map((f) => ({ label: f.suffix === "%" && !f.label.includes("%") ? `${f.label} (%)` : f.label, value: (p) => statExportValue(p.stats[f.key], f) })),
+        ]} />
       </div>
 
       <div className="vt-panel vt-cut vt-scroll vt-board" style={{ overflow: "auto", maxHeight: "calc(100vh - 160px)" }}>

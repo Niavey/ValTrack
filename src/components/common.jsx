@@ -227,9 +227,9 @@ export function RoleBadge({ role }) {
   );
 }
 // Tableau des agents (page Agents et onglet Agents d'un tournoi)
-export function AgentTable({ overview, rows = overview.agents, teamLogos, nameOf, onOpen, footer, empty, nameExtra, rowStyle, face }) {
+export function AgentTable({ overview, rows = overview.agents, teamLogos, nameOf, onOpen, footer, empty, nameExtra, rowStyle, face, exportName = "agents" }) {
   return (
-    <DataTable label="Agents" rows={rows} rowKey={(a) => a.agent} onRowClick={(a) => onOpen(a.agent)} minWidth={760}
+    <DataTable label="Agents" exportName={exportName} rows={rows} rowKey={(a) => a.agent} onRowClick={(a) => onOpen(a.agent)} minWidth={760}
       initialSort={{ key: "pickRate", dir: "desc" }} footer={footer} empty={empty} rowStyle={rowStyle}
       columns={[
         { key: "agent", label: "Agent", defaultDir: "asc", render: (a) => (
@@ -239,12 +239,12 @@ export function AgentTable({ overview, rows = overview.agents, teamLogos, nameOf
             {nameExtra && nameExtra(a)}
           </span>
         ) },
-        { key: "role", label: "Rôle", align: "left", defaultDir: "asc", render: (a) => <RoleBadge role={a.role} /> },
+        { key: "role", label: "Rôle", align: "left", defaultDir: "asc", exportValue: (a) => (a.role ? ROLES[a.role]?.label : ""), render: (a) => <RoleBadge role={a.role} /> },
         { key: "pickRate", label: "Pick rate", strong: true, title: "Part des maps où au moins une équipe a pris l'agent", format: pct },
         { key: "maps", label: "Maps" },
         { key: "winRate", label: "Victoires", value: (a) => (a.maps ? a.winRate : null), format: pct },
         { key: "rating", label: "Rating", format: ratingFmt },
-        { key: "best", label: "Meilleur joueur", align: "left", sortable: false, render: (a) => (a.bestPlayer?.ranked
+        { key: "best", label: "Meilleur joueur", align: "left", sortable: false, exportValue: (a) => (a.bestPlayer?.ranked ? `${nameOf(a.bestPlayer.playerId)} (${fixed(a.bestPlayer.rating).replace(".", ",")})` : ""), render: (a) => (a.bestPlayer?.ranked
           ? <span style={{ fontSize: 13 }}>{nameOf(a.bestPlayer.playerId)} <span className="vt-mono" style={{ color: "var(--text-dim)" }}>{fixed(a.bestPlayer.rating)}</span></span>
           : <span style={{ color: "var(--text-dim)" }}>—</span>) },
       ]} />
@@ -260,7 +260,9 @@ export function ResultMark({ result, forfeit = null, style }) {
     </span>
   );
 }
-export function MatchHistoryTab({ rows, mode, teamLogos }) {
+// résultat lisible dans un tableur (« Victoire 2–1 », « Défaite (forfait) »)
+const resultText = (r) => `${RESULT_WORD[r.result] || ""}${r.forfeit === "walkover" ? " (forfait)" : ` ${r.mapsWon}–${r.mapsLost}`}${r.forfeit === "abandon" ? " (abandon)" : ""}`.trim();
+export function MatchHistoryTab({ rows, mode, teamLogos, exportName = null }) {
   const navigate = useNavigate();
   const [filters, setFilters] = useState({ tournamentId: "", agent: "", opponentKey: "", result: "" });
   const options = useMemo(() => matchHistoryOptions(rows), [rows]);
@@ -289,28 +291,28 @@ export function MatchHistoryTab({ rows, mode, teamLogos }) {
     return <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{logo && <img src={logo} className="vt-logo" alt="" style={{ width: 18, height: 18 }} />}{r.opponentName}</span>;
   };
   const common = [
-    { key: "seq", label: "Date", title: "Ordre réel des matchs", render: (r) => <span className="vt-mono" style={{ fontSize: 12 }}>{r.date || "—"}</span> },
-    { key: "tournamentName", label: "Tournoi", align: "left", defaultDir: "asc", render: (r) => <span style={{ fontSize: 13 }}>{r.tournamentName} <span style={{ color: "var(--text-dim)" }}>· {r.label}</span></span> },
+    { key: "seq", label: "Date", title: "Ordre réel des matchs", exportValue: (r) => r.date, render: (r) => <span className="vt-mono" style={{ fontSize: 12 }}>{r.date || "—"}</span> },
+    { key: "tournamentName", label: "Tournoi", align: "left", defaultDir: "asc", exportValue: (r) => `${r.tournamentName} · ${r.label}`, render: (r) => <span style={{ fontSize: 13 }}>{r.tournamentName} <span style={{ color: "var(--text-dim)" }}>· {r.label}</span></span> },
   ];
   const columns = mode === "player" ? [
     ...common,
     { key: "teamName", label: "Équipe", align: "left", defaultDir: "asc", render: (r) => <span style={{ fontSize: 13, color: "var(--text-dim)" }}>{r.teamName}</span> },
     { key: "opponentName", label: "Adversaire", align: "left", defaultDir: "asc", render: opponentCell },
-    { key: "result", label: "Résultat", align: "left", value: resultSortValue, render: resultCell },
+    { key: "result", label: "Résultat", align: "left", value: resultSortValue, exportValue: resultText, render: resultCell },
     { key: "agents", label: "Agents", align: "left", sortable: false, render: (r) => (r.agents.length
       ? <span style={{ display: "inline-flex", gap: 3 }}>{r.agents.map((a) => <AgentFace key={a} agent={a} teamLogos={teamLogos} size={22} />)}</span>
       : <span style={{ color: "var(--text-dim)" }}>—</span>) },
     { key: "rating", label: "Rating", strong: true, format: (v) => v.toFixed(2) },
     { key: "acs", label: "ACS", format: Math.round },
-    { key: "kill", label: "K / D / A", title: "Trié par kills", render: (r) => (r.kill === null ? <span style={{ color: "var(--text-dim)" }}>—</span> : `${r.kill} / ${r.death ?? "—"} / ${r.assist ?? "—"}`) },
+    { key: "kill", label: "K / D / A", title: "Trié par kills", exportValue: (r) => (r.kill === null ? "" : `${r.kill} / ${r.death ?? "—"} / ${r.assist ?? "—"}`), render: (r) => (r.kill === null ? <span style={{ color: "var(--text-dim)" }}>—</span> : `${r.kill} / ${r.death ?? "—"} / ${r.assist ?? "—"}`) },
     { key: "kast", label: "KAST", format: (v) => `${Math.round(v)}%` },
     { key: "eloDelta", label: "Elo", title: "Elo gagné ou perdu sur ce match", format: (v) => signed(v), color: (r) => signColor(r.eloDelta) },
   ] : [
     ...common,
     { key: "opponentName", label: "Adversaire", align: "left", defaultDir: "asc", render: opponentCell },
-    { key: "result", label: "Résultat", align: "left", value: resultSortValue, render: resultCell },
-    { key: "mapNames", label: "Maps", align: "left", sortable: false, render: (r) => <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{r.mapNames.join(", ") || "—"}</span> },
-    { key: "roundDiff", label: "Rounds", title: "Rounds gagnés - perdus (trié par différence)", value: (r) => (r.forfeit === "walkover" ? null : r.roundDiff), render: (r) => (r.forfeit === "walkover" ? <span style={{ color: "var(--text-dim)" }}>—</span> : <span style={{ color: signColor(r.roundDiff) }}>{r.roundsFor}-{r.roundsAgainst}</span>) },
+    { key: "result", label: "Résultat", align: "left", value: resultSortValue, exportValue: resultText, render: resultCell },
+    { key: "mapNames", label: "Maps", align: "left", sortable: false, exportValue: (r) => r.mapNames, render: (r) => <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{r.mapNames.join(", ") || "—"}</span> },
+    { key: "roundDiff", label: "Rounds", title: "Rounds gagnés - perdus (trié par différence)", value: (r) => (r.forfeit === "walkover" ? null : r.roundDiff), exportValue: (r) => (r.forfeit === "walkover" ? "" : `${r.roundsFor}–${r.roundsAgainst}`), render: (r) => (r.forfeit === "walkover" ? <span style={{ color: "var(--text-dim)" }}>—</span> : <span style={{ color: signColor(r.roundDiff) }}>{r.roundsFor}-{r.roundsAgainst}</span>) },
     { key: "eloDelta", label: "Elo", title: "Elo de l'équipe gagné ou perdu sur ce match", format: (v) => signed(v), color: (r) => signColor(r.eloDelta) },
   ];
   if (!rows.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Aucun match enregistré dans les tournois.</div>;
@@ -325,7 +327,7 @@ export function MatchHistoryTab({ rows, mode, teamLogos }) {
           {shown.length} match{shown.length > 1 ? "s" : ""}{record.wins + record.draws + record.losses ? ` · ${recordText(record)}${winRate !== null ? ` (${Math.round(winRate * 100)} %)` : ""}` : ""}
         </span>
       </div>
-      <DataTable label="Historique des matchs" rows={shown} rowKey={(r) => r.matchId} initialSort={{ key: "seq", dir: "desc" }}
+      <DataTable label="Historique des matchs" exportName={exportName || "historique-matchs"} rows={shown} rowKey={(r) => r.matchId} initialSort={{ key: "seq", dir: "desc" }}
         onRowClick={(r) => navigate({ name: "match", id: r.matchId })} minWidth={mode === "player" ? 1100 : 900}
         empty="Aucun match ne correspond à ces filtres." columns={columns} />
     </div>
