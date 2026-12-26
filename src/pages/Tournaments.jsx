@@ -13,7 +13,7 @@ import DataTable from "../components/DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
 import { buildBracket, parseStage, stageLabel } from "../domain/bracket.js";
-import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags } from "../domain/phases.js";
+import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags, withPhaseIds, attachMatchesToPhases } from "../domain/phases.js";
 import { buildPhaseViews, legacyCoverage } from "../domain/phaseViews.js";
 import { Collapsible, MatchList } from "../components/MatchList.jsx";
 import { GslGroups, Gauntlet } from "../components/PhaseViews.jsx";
@@ -69,11 +69,16 @@ export function CreateTournamentModal({ onClose, onSave }) {
     </ModalShell>
   );
 }
-export function EditTournamentModal({ tournament, onClose, onSave }) {
+export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onClose, onSave }) {
   const [name, setName] = useState(tournament.name);
   const [type, setType] = useState(tournament.type);
   const [date, setDate] = useState(tournament.date || "");
-  const [phases, setPhases] = useState(() => phasesOf(tournament));
+  // chaque phase a son identifiant dès l'ouverture : la phase n° i du tournoi enregistré garde
+  // l'id initialIds[i], même si elle est renommée ou déplacée dans l'éditeur
+  const [initialIds] = useState(() => withPhaseIds(phasesOf(tournament)).map((p) => p.id));
+  const [phases, setPhases] = useState(() => phasesOf(tournament).map((p, i) => ({ ...p, id: initialIds[i] })));
+  const toAttach = useMemo(() => (phaseLinkEnabled ? attachMatchesToPhases(tournament, initialIds) : []), [phaseLinkEnabled, tournament, initialIds]);
+  const [attach, setAttach] = useState(true);
   const [winnerTeamId, setWinnerTeamId] = useState(tournament.winnerTeamId || "");
 
   return (
@@ -96,6 +101,17 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
       {!hasConfiguredPhases(tournament) && (
         <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 6 }}>Phases pré-remplies d'après l'ancien format du tournoi : ajuste-les puis enregistre.</div>
       )}
+      {toAttach.length > 0 && (
+        <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginTop: 10, cursor: "pointer" }}>
+          <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            Rattacher les matchs aux phases ({toAttach.length} match{toAttach.length > 1 ? "s" : ""})
+            <span style={{ display: "block", fontSize: 12, color: "var(--text-dim)" }}>
+              Enregistre la phase actuelle de chaque match : ils restent ensuite à leur place même si tu renommes ou déplaces une phase.
+            </span>
+          </span>
+        </label>
+      )}
       <div style={{ height: 12 }} />
 
       {tournament.finished && (
@@ -115,7 +131,8 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
           className="vt-btn vt-btn-primary vt-cut-sm"
           onClick={() => {
             if (!name.trim()) return;
-            onSave({ name: name.trim(), type, date, format: formatFromPhases(phases), ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) });
+            onSave({ name: name.trim(), type, date, format: formatFromPhases(phases), ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) },
+              attach ? toAttach : []);
           }}
         >
           Enregistrer
@@ -530,7 +547,7 @@ function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, t
     <section className="vt-panel vt-cut-sm" style={{ padding: "12px 14px", marginBottom: 18, borderColor: "var(--gold)" }}>
       <div role="alert" style={{ fontSize: 13, color: "var(--gold)", marginBottom: 6 }}>
         ⚠ {coverage.unclassified.length} match{coverage.unclassified.length > 1 ? "s" : ""} n'apparai{coverage.unclassified.length > 1 ? "ssent" : "t"} dans aucune phase :
-        leur étiquette n'est pas reconnue (ou le groupe en a déjà un pour ce rôle). Corrige-la depuis la page du match.
+        étiquette non reconnue, rôle déjà pris dans un groupe, ou phase supprimée. Corrige le match depuis sa page (menu « Phase »).
       </div>
       <div className="vt-label" style={{ marginBottom: 2 }}>Matchs non classés ({coverage.unclassified.length})</div>
       <MatchList games={coverage.unclassified} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />

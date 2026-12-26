@@ -9,7 +9,7 @@ import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { draftKey, readDraft, writeDraft, clearDraft } from "../domain/matchDraft.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
 import { parseStage, stageLabel } from "../domain/bracket.js";
-import { matchPhaseMenu, resolveMatchPhase, matchLabelFor, poolChoices, bestOfFor, mapsToWin } from "../domain/phases.js";
+import { matchPhaseMenu, resolveMatchPhase, matchLabelFor, poolChoices, bestOfFor, mapsToWin, phaseIdAt, phasesOf, matchPhaseOf } from "../domain/phases.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
 const TOURNAMENT_PLAYER_FIELDS = MATCH_INPUT_FIELDS.filter((k) => k !== "maps" && k !== "round");
@@ -128,7 +128,7 @@ function RecapRow({ label: rowLabel, children, onEdit }) {
 
 // Saisie d'un match de tournoi, en 5 étapes : Match → Maps → Compos & agents → Stats → Récap.
 // On peut passer d'une étape à l'autre librement et enregistrer depuis n'importe laquelle.
-export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, outcomeEnabled = false, fixQueue = null, onClose, onSave }) {
+export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, outcomeEnabled = false, phaseLinkEnabled = false, fixQueue = null, onClose, onSave }) {
   const confirm = useConfirm();
   const isEdit = !!existingMatch;
   const wasApplied = existingMatch?.appliedToStats || false;
@@ -142,6 +142,8 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const [winnerTeamId, setWinnerTeamId] = useState(existingMatch?.winnerTeamId || "");
   // "" normal · "draw" match nul · "forfeit" forfait ou abandon (winnerTeamId = l'équipe qui reste)
   const [outcome, setOutcome] = useState(existingMatch?.outcome || "");
+  // identifiant de la phase du match (colonne matches.phase_id) : choisi avec le menu « Phase »
+  const [phaseId, setPhaseId] = useState(existingMatch?.phaseId || null);
   const [applyToStats, setApplyToStats] = useState(isEdit ? wasApplied : true);
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -183,7 +185,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   });
 
   // ---------- brouillon local ----------
-  const snapshot = { label, date, teamAId, teamBId, winnerTeamId, outcome, applyToStats, startersA, startersB, mapScores, bans, unplayedDecider, igl, rows };
+  const snapshot = { label, phaseId, date, teamAId, teamBId, winnerTeamId, outcome, applyToStats, startersA, startersB, mapScores, bans, unplayedDecider, igl, rows };
   const serialized = JSON.stringify(snapshot);
   const [initialSerialized] = useState(serialized);
   const dirty = serialized !== initialSerialized;
@@ -202,7 +204,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const restoreDraft = () => {
     const d = pendingDraft.data;
     if (!existingMatch && d.matchId) setMatchId(d.matchId);
-    setLabel(d.label ?? ""); setDate(d.date ?? ""); setTeamAId(d.teamAId ?? ""); setTeamBId(d.teamBId ?? "");
+    setLabel(d.label ?? ""); setPhaseId(d.phaseId ?? existingMatch?.phaseId ?? null); setDate(d.date ?? ""); setTeamAId(d.teamAId ?? ""); setTeamBId(d.teamBId ?? "");
     setWinnerTeamId(d.winnerTeamId ?? ""); setOutcome(d.outcome ?? ""); setApplyToStats(d.applyToStats ?? true);
     setStartersA(d.startersA || []); setStartersB(d.startersB || []); setMapScores(d.mapScores?.length ? d.mapScores : [{ a: "", b: "" }]);
     setBans(d.bans || []); setUnplayedDecider(d.unplayedDecider || ""); setIgl(d.igl || { A: null, B: null }); setRows(d.rows || {});
@@ -222,7 +224,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   };
 
   const form = {
-    id: existingMatch?.id || "", label, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, outcome, startersA, startersB, mapScores,
+    id: existingMatch?.id || "", label, phaseId: phaseLinkEnabled ? phaseId : existingMatch?.phaseId || null, date, order: existingMatch?.order ?? null, teamA, teamB, winnerTeamId, outcome, startersA, startersB, mapScores,
     bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied,
   };
   const derived = deriveMatchForm(form);
@@ -362,18 +364,33 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   // phase du match (menu) : déduite de l'étiquette, parmi les phases du tournoi
   const phaseMenu = matchPhaseMenu(tournament);
   const phaseOptionList = phaseMenu.flatMap((g) => g.options);
-  const phase = resolveMatchPhase(tournament, label);
+  const linkedId = phaseLinkEnabled ? phaseId : existingMatch?.phaseId || null;
+  const phase = resolveMatchPhase(tournament, label, linkedId);
   const pools = poolChoices(tournament, phase.index);
-  const writeLabel = (index, id, n, pool) => applyLabel(matchLabelFor(tournament, index, id, n, pool));
+  // choix dans le menu : étiquette de l'étape (sans nom de phase si l'identifiant est enregistré)
+  const writeLabel = (index, id, n, pool) => {
+    const pid = phaseLinkEnabled ? phaseIdAt(tournament, index) : null;
+    if (phaseLinkEnabled) setPhaseId(pid);
+    applyLabel(matchLabelFor(tournament, index, id, n, pool, !!pid), pid);
+  };
   const pooled = phase.id === "group" || String(phase.id || "").startsWith("gsl-");
-  const bestOf = bestOfFor(tournament, label);
+  const bestOf = bestOfFor(tournament, label, linkedId);
   // nouveau match encore vide : autant de lignes de map que de maps gagnantes du format (2 pour un Bo3)
-  const applyLabel = (next) => {
+  const applyLabel = (next, pid = linkedId) => {
     setLabel(next);
-    const bo = bestOfFor(tournament, next);
+    const bo = bestOfFor(tournament, next, pid);
     if (!isEdit && bo && mapScores.every((m) => m.a === "" && m.b === "" && !m.map)) {
       setMapScores(Array.from({ length: mapsToWin(bo) }, () => ({ a: "", b: "" })));
     }
+  };
+  // étiquette écrite à la main : un nom de phase en tête (« Phase 1 — Finale ») choisit cette phase
+  const typeLabel = (next) => {
+    let pid = linkedId;
+    if (phaseLinkEnabled) {
+      const byName = matchPhaseOf(phasesOf(tournament), next);
+      if (byName.prefixed) { pid = phaseIdAt(tournament, byName.index); setPhaseId(pid); }
+    }
+    applyLabel(next, pid);
   };
   const phaseOption = phaseOptionList.find((o) => o.value === phase.value);
   const phaseGroup = phaseMenu.find((g) => g.index === phase.index && g.label);
@@ -413,7 +430,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
           <Note style={{ marginTop: 4 }}>Remplit l'étiquette ; tu peux aussi l'écrire à la main.</Note>
         </Field></div>
         <Field label="Étiquette *">
-          <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => applyLabel(e.target.value)} autoFocus={!isEdit} />
+          <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => typeLabel(e.target.value)} autoFocus={!isEdit} />
           {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{recognized}</span>{bestOf ? <> · format <span style={{ color: "var(--text)" }}>Bo{bestOf}</span></> : null}</div>}
         </Field>
         {matchOrderEnabled && (

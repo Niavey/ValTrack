@@ -269,6 +269,17 @@ async function detectMatchOutcome() {
   if (error) console.info("[ValTrack] Match nul et forfait désactivés (script etape-nul-forfait.sql non exécuté) :", error.message);
 }
 
+// Phase d'un match : colonne matches.phase_id (script etape-phases.sql).
+// Tant qu'elle n'existe pas, on ne l'envoie jamais (les matchs restent rattachés par l'étiquette).
+let matchPhaseEnabled = false;
+export const hasMatchPhase = () => matchPhaseEnabled;
+
+async function detectMatchPhase() {
+  const { error } = await limited(() => supabase.from("matches").select("phase_id").limit(1));
+  matchPhaseEnabled = !error;
+  if (error) console.info("[ValTrack] Phase des matchs par identifiant désactivée (script etape-phases.sql non exécuté) :", error.message);
+}
+
 const teamToRow = (tournamentId, team) => ({
   id: team.id,
   tournament_id: tournamentId,
@@ -342,6 +353,7 @@ const matchToRow = (tournamentId, match) => ({
   applied_to_stats: Boolean(match.appliedToStats),
   ...(matchOrderEnabled ? { match_date: match.date || null, sort_order: Number.isFinite(match.order) ? match.order : null } : {}),
   ...(matchOutcomeEnabled ? { outcome: match.outcome || null } : {}),
+  ...(matchPhaseEnabled ? { phase_id: match.phaseId || null } : {}),
   updated_at: new Date().toISOString(),
 });
 
@@ -363,7 +375,7 @@ export async function loadValtrackData({ onEssential } = {}) {
   const started = performance.now();
 
   const essential = Promise.all([
-    fetchAll("players"), fetchAll("hidden_teams"), loadOrganizations(), loadGameSettings(), detectTeamIgl(), detectMatchOrder(), detectMatchOutcome(),
+    fetchAll("players"), fetchAll("hidden_teams"), loadOrganizations(), loadGameSettings(), detectTeamIgl(), detectMatchOrder(), detectMatchOutcome(), detectMatchPhase(),
   ]);
   const history = Promise.all([
     fetchAll("tournaments"), fetchAll("tournament_teams"), fetchAll("matches"), fetchAll("match_player_stats"),
@@ -386,7 +398,7 @@ export async function loadValtrackData({ onEssential } = {}) {
   }));
 
   const hiddenTeams = hiddenRows.map((r) => r.team_key);
-  const flags = { organizationsEnabled, teamIglEnabled, matchOrderEnabled, matchOutcomeEnabled, gameSettingsEnabled };
+  const flags = { organizationsEnabled, teamIglEnabled, matchOrderEnabled, matchOutcomeEnabled, matchPhaseEnabled, gameSettingsEnabled };
   console.info(`[ValTrack] Essentiel chargé en ${Math.round(performance.now() - started)} ms`);
   if (typeof onEssential === "function") onEssential({ players, hiddenTeams, organizations, gameSettings, ...flags });
 
@@ -432,6 +444,7 @@ export async function loadValtrackData({ onEssential } = {}) {
       appliedToStats: Boolean(row.applied_to_stats),
       date: row.match_date || "",
       order: Number.isFinite(row.sort_order) ? row.sort_order : null,
+      phaseId: row.phase_id || null,
     });
   }
 
