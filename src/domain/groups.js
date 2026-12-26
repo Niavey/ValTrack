@@ -82,8 +82,35 @@ function rank(rows, matches) {
   return out.map((r, i) => ({ ...r, rank: i + 1, mapDiff: r.mapsW - r.mapsL, roundDiff: r.roundsW - r.roundsL }));
 }
 
+// pays d'une équipe : celui de la majorité (au moins 60 %) de ses joueurs dont la nationalité est connue
+export function teamCountry(team, playersById) {
+  const counts = new Map();
+  let known = 0;
+  (team.playerIds || []).forEach((id) => {
+    const code = playersById.get(id)?.nationality;
+    if (!code) return;
+    known += 1;
+    counts.set(code, (counts.get(code) || 0) + 1);
+  });
+  const [code, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] || [];
+  return code && n / known >= 0.6 ? code : null;
+}
+
+// statut d'une équipe à l'issue des poules : « qualified » si elle joue un match de phase finale,
+// « eliminated » si elle est marquée éliminée sans avoir joué la phase finale, sinon null
+function poolStatus(team, playoffTeams) {
+  if (playoffTeams.has(team.id)) return "qualified";
+  return team.eliminated ? "eliminated" : null;
+}
+
 // tables des poules d'un tournoi : [{ pool, title, rows, matches }], poules dans l'ordre alphabétique
-export function buildGroupStandings(t) {
+// chaque ligne : stats, rang, status (qualified | eliminated | null), country (code ou null)
+export function buildGroupStandings(t, players = []) {
+  const playersById = new Map(players.map((p) => [p.id, p]));
+  const playoffTeams = new Set();
+  (t.matches || []).forEach((m) => {
+    if (parseStage(m.label).stage !== "group") [m.teamAId, m.teamBId].forEach((id) => id && playoffTeams.add(id));
+  });
   const pools = new Map();
   (t.matches || []).forEach((m) => {
     const pool = groupOf(m.label);
@@ -95,7 +122,7 @@ export function buildGroupStandings(t) {
     const rows = new Map();
     matches.forEach((m) => [m.teamAId, m.teamBId].forEach((id) => {
       const team = t.teams.find((x) => x.id === id);
-      if (team && !rows.has(id)) rows.set(id, emptyRow(team));
+      if (team && !rows.has(id)) rows.set(id, { ...emptyRow(team), status: poolStatus(team, playoffTeams), country: teamCountry(team, playersById) });
     }));
     matches.forEach((m) => addLine(rows, m, matchLine(m)));
     return { pool, title: pool ? `Poule ${pool}` : "Phase de groupes", rows: rank([...rows.values()], matches), matches: matches.length };

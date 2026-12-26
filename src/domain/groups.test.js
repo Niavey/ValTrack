@@ -71,3 +71,20 @@ describe("classement des poules", () => {
     expect(buildGroupStandings({ id: "t", teams, matches: [m("1", "Finale", "a", "b", [[13, 2]])] })).toEqual([]);
   });
 });
+
+describe("statut et pays des équipes de poule", () => {
+  it("qualifiée si elle joue la phase finale, éliminée sinon si marquée ; pays majoritaire", async () => {
+    const { buildGroupStandings } = await import("./groups.js");
+    const team = (id, playerIds, eliminated = false) => ({ id, name: id.toUpperCase(), playerIds, eliminated });
+    const m = (id, label, a, b, sa, sb) => ({ id, label, teamAId: a, teamBId: b, mapScores: [{ a: sa, b: sb, map: "Bind" }], winnerTeamId: sa > sb ? a : b, outcome: "" });
+    const t = {
+      teams: [team("a", ["p1", "p2", "p3"], true), team("b", ["p4", "p5"]), team("c", ["p6"], true)],
+      matches: [m("1", "Groupe — J1", "a", "b", 13, 5), m("2", "Groupe — J2", "b", "c", 13, 5), m("3", "Groupe — J3", "a", "c", 13, 5), m("4", "Finale", "a", "b", 13, 9)],
+    };
+    const players = [{ id: "p1", nationality: "FR" }, { id: "p2", nationality: "FR" }, { id: "p3", nationality: "BE" }, { id: "p4", nationality: "ES" }, { id: "p5", nationality: "PT" }, { id: "p6" }];
+    const [g] = buildGroupStandings(t, players);
+    const by = Object.fromEntries(g.rows.map((r) => [r.teamId, r]));
+    expect([by.a.status, by.b.status, by.c.status]).toEqual(["qualified", "qualified", "eliminated"]);
+    expect([by.a.country, by.b.country, by.c.country]).toEqual(["FR", null, null]);
+  });
+});
