@@ -10,19 +10,11 @@ const signed = (v) => (v > 0 ? `+${v}` : String(v));
 const diffColor = (v) => (v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text-dim)");
 const STATUS_COLOR = { qualified: "var(--green)", eliminated: "var(--red)" };
 
-// case de match (format de l'arbre) : équipes, score, vainqueur
-const toBox = (b) => ({
-  matchId: b.matchId, label: b.label, date: "",
-  teamA: { ...b.a, winner: !!b.winnerId && b.winnerId === b.a.id },
-  teamB: { ...b.b, winner: !!b.winnerId && b.winnerId === b.b.id },
-  outcome: null,
-});
-
 function Slot({ title, box, teamLogos, onOpenTeam }) {
   return (
     <div style={{ width: 206 }}>
       <div className="vt-label" style={{ marginBottom: 6, fontSize: 10 }}>{title}</div>
-      {box ? <MatchBox match={toBox(box)} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative" }} />
+      {box ? <MatchBox match={box.card} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative" }} />
         : <div style={{ height: 61, border: "1px dashed var(--line)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: "var(--text-dim)" }}>À jouer</div>}
     </div>
   );
@@ -46,9 +38,9 @@ function GslGroup({ group, teamLogos, onOpenTeam }) {
           <Slot title="Match décisif → 2e / 3e" box={slots.decider} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
         </div>
       </div>
-      {slots.extra.length > 0 && (
-        <div style={{ fontSize: 11, color: "var(--gold)", marginBottom: 8 }}>
-          {slots.extra.length} match{slots.extra.length > 1 ? "s" : ""} en trop dans ce groupe (un groupe GSL en compte 5) : vérifie leur étiquette.
+      {group.issues.length > 0 && (
+        <div role="alert" style={{ fontSize: 12, color: "var(--gold)", marginBottom: 8, display: "grid", gap: 3 }}>
+          {group.issues.map((text) => <span key={text}>⚠ {text}</span>)}
         </div>
       )}
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -116,7 +108,7 @@ export function Gauntlet({ gauntlet, teamLogos = {}, onOpenTeam }) {
           {steps.map((s, i) => (
             <div key={s.matchId} style={{ marginBottom: i * 22 }}>
               <div className="vt-label" style={{ marginBottom: 6, fontSize: 10 }}>Match {s.step}</div>
-              <MatchBox match={toBox(s)} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative" }} />
+              <MatchBox match={s.card} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative" }} />
             </div>
           ))}
           {champion && (

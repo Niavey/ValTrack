@@ -4,7 +4,7 @@ import { getLogo } from "../domain/stats.js";
 import { GROUP_POINTS } from "../domain/groups.js";
 import { ExportButton } from "./ExportButton.jsx";
 import { TeamNation } from "./TeamNation.jsx";
-import { useNavigate } from "./context.jsx";
+import { Collapsible, MatchList } from "./MatchList.jsx";
 
 const signed = (v) => (v > 0 ? `+${v}` : String(v));
 const diffColor = (v) => (v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text-dim)");
@@ -33,42 +33,7 @@ const EXPORT_COLUMNS = [
 const sep = "1px solid var(--line)";
 const statCell = { padding: "10px clamp(6px, 1.6vw, 12px)", textAlign: "center", whiteSpace: "nowrap", borderLeft: sep };
 
-// menu dépliable « Matchs (N) » sous une poule : le nom ouvre l'équipe, le score ouvre le match
-function PoolGames({ games, teamLogos, onOpenTeam }) {
-  const navigate = useNavigate();
-  if (!games?.length) return null;
-  const team = (side, won, align) => {
-    const logo = getLogo(teamLogos, side.name);
-    const inner = (<>
-      {align === "right" && <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{side.name}</span>}
-      {logo ? <img src={logo} className="vt-logo" alt="" style={{ width: 18, height: 18, flexShrink: 0 }} /> : null}
-      {align !== "right" && <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{side.name}</span>}
-    </>);
-    const style = { display: "flex", alignItems: "center", gap: 6, justifyContent: align === "right" ? "flex-end" : "flex-start", minWidth: 0, fontSize: 13, fontWeight: won ? 700 : 400, color: won ? "var(--text)" : "var(--text-dim)" };
-    return onOpenTeam && side.id
-      ? <button type="button" className="vt-link" onClick={() => onOpenTeam(side.id)} title={`${side.name} — voir l'équipe`} style={{ ...style, background: "none", border: "none", padding: 0, cursor: "pointer", font: "inherit", fontSize: 13 }}>{inner}</button>
-      : <span style={style}>{inner}</span>;
-  };
-  return (
-    <details className="vt-pool-games" style={{ borderTop: sep }}>
-      <summary className="vt-label" style={{ padding: "10px 12px", cursor: "pointer", userSelect: "none" }}>Matchs ({games.length})</summary>
-      <div style={{ padding: "0 12px 10px" }}>
-        {games.map((g) => (
-          <div key={g.matchId} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", gap: 10, padding: "6px 0", borderBottom: sep }}>
-            {team(g.a, g.winnerId === g.a.id, "right")}
-            <button type="button" className="vt-mono vt-score-link" onClick={() => navigate({ name: "match", id: g.matchId })} title={`${g.label} — voir le match`}
-              style={{ padding: "3px 10px", minWidth: 58, background: "rgba(255,255,255,0.05)", border: sep, color: "var(--text)", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
-              {g.walkover ? (g.winnerId === g.a.id ? "V – FF" : "FF – V") : `${g.a.score} – ${g.b.score}`}
-            </button>
-            {team(g.b, g.winnerId === g.b.id, "left")}
-          </div>
-        ))}
-      </div>
-    </details>
-  );
-}
-
-function GroupTable({ group, teamLogos, onOpenTeam, exportName }) {
+function GroupTable({ group, teamLogos, onOpenTeam, exportName, storageKey }) {
   const hasDraws = group.rows.some((r) => r.draws);
   const th = (label, title) => (
     <th className="vt-th" title={title} style={{ ...statCell, width: 1 }}>{label}</th>
@@ -122,18 +87,22 @@ function GroupTable({ group, teamLogos, onOpenTeam, exportName }) {
           </tbody>
         </table>
       </div>
-      <PoolGames games={group.games} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
+      {group.games?.length > 0 && (
+        <Collapsible storageKey={storageKey ? `${storageKey}:${group.pool}` : null} title={`Matchs (${group.games.length})`} style={{ borderTop: "1px solid var(--line)" }}>
+          <div style={{ padding: "0 12px 10px" }}><MatchList games={group.games} teamLogos={teamLogos} onOpenTeam={onOpenTeam} showLabel={false} /></div>
+        </Collapsible>
+      )}
     </div>
   );
 }
 
-export function GroupStandings({ groups, teamLogos = {}, onOpenTeam, exportName = null, heading = "Phase de groupes" }) {
+export function GroupStandings({ groups, teamLogos = {}, onOpenTeam, exportName = null, heading = "Phase de groupes", storageKey = null }) {
   const qualifiers = groups[0]?.qualifiers;
   return (
     <div style={{ marginBottom: 24 }}>
       {heading && <div className="vt-label" style={{ margin: "18px 0 8px" }}>{heading}</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: 14, alignItems: "start" }}>
-        {groups.map((g) => <GroupTable key={g.pool || "all"} group={g} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={exportName} />)}
+        {groups.map((g) => <GroupTable key={g.pool || "all"} group={g} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={exportName} storageKey={storageKey} />)}
       </div>
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8, display: "flex", gap: 14, flexWrap: "wrap" }}>
         <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--green)", marginRight: 6, verticalAlign: "middle" }} />{qualifiers ? `Qualifiée (${qualifiers} premier${qualifiers > 1 ? "s" : ""} de chaque poule)` : "Qualifiée (joue la phase finale)"}</span>

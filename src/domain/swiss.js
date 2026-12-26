@@ -3,6 +3,7 @@
 // numéro, la ronde est déduite de l'ordre des matchs de chaque équipe.
 import { parseStage } from "./bracket.js";
 import { sortTournamentMatches } from "./matchOrder.js";
+import { matchCardData } from "./matchCard.js";
 import { matchLine } from "./groups.js";
 import { swissPhaseOf } from "./phases.js";
 import { teamNation } from "./teamNation.js";
@@ -63,7 +64,7 @@ export function buildSwissStandings(t, players = [], opts = {}) {
     const buckets = rounds.get(round);
     if (!buckets.has(before)) buckets.set(before, []);
     const resA = line.draw ? "D" : line.winner === m.teamAId ? "W" : line.winner === m.teamBId ? "L" : null;
-    buckets.get(before).push({ matchId: m.id, a: a.teamId, b: b.teamId, aName: a.name, bName: b.name, scoreA: line.mapsA, scoreB: line.mapsB, winnerId: line.winner || null, draw: line.draw });
+    buckets.get(before).push({ matchId: m.id, a: a.teamId, b: b.teamId, aName: a.name, bName: b.name, scoreA: line.mapsA, scoreB: line.mapsB, winnerId: line.winner || null, draw: line.draw, card: matchCardData(t, m) });
     if (!resA) return; // résultat inconnu : pas compté dans les bilans
     const resB = resA === "W" ? "L" : resA === "L" ? "W" : "D";
     const apply = (row, opp, res, mapsW, mapsL, roundsW, roundsL) => {

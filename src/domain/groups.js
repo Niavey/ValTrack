@@ -5,6 +5,7 @@ import { parseStage, poolLetter, GROUP_WORDS } from "./bracket.js";
 import { groupsPhaseOf } from "./phases.js";
 import { teamNation } from "./teamNation.js";
 import { sortTournamentMatches } from "./matchOrder.js";
+import { matchCardData } from "./matchCard.js";
 
 // Classement de la phase de groupes, déduit de l'étiquette des matchs :
 //   « Poule A — J1 », « Groupe B », « Group C » → poule A, B, C
@@ -144,16 +145,7 @@ export function buildGroupStandings(t, players = [], opts = {}) {
   });
 }
 
-// matchs d'une poule, du plus récent au plus ancien : équipes, score en maps, vainqueur
+// matchs d'une poule, du plus récent au plus ancien (données de case de match)
 function poolGames(t, matches) {
-  const name = (id) => t.teams.find((x) => x.id === id)?.name || "?";
-  return sortTournamentMatches(matches, t.date).reverse().map((m) => {
-    const line = matchLine(m);
-    return {
-      matchId: m.id, label: m.fullLabel || m.label, date: m.date || "", winnerId: line.winner || null,
-      draw: line.draw, walkover: isWalkover(m),
-      a: { id: m.teamAId, name: name(m.teamAId), score: line.mapsA },
-      b: { id: m.teamBId, name: name(m.teamBId), score: line.mapsB },
-    };
-  });
+  return sortTournamentMatches(matches, t.date).reverse().map((m) => matchCardData(t, m));
 }

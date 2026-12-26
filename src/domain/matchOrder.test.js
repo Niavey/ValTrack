@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sortTournamentMatches, moveMatch, nextMatchOrder, canMoveMatch } from "./matchOrder.js";
+import { sortTournamentMatches, moveMatch, nextMatchOrder, canMoveMatch, moveAbility } from "./matchOrder.js";
 
 const t = (matches) => ({ id: "t", date: "2025-02-01", matches });
 
@@ -29,5 +29,18 @@ describe("ordre des matchs", () => {
   it("un nouveau match passe après les autres", () => {
     expect(nextMatchOrder([{ order: 0 }, { order: 4 }])).toBe(5);
     expect(nextMatchOrder([{}, {}])).toBe(2);
+  });
+});
+
+describe("déplacements possibles calculés en un seul tri", () => {
+  it("mêmes réponses que canMoveMatch pour chaque match et chaque sens", () => {
+    const dates = ["2025-01-01", "2025-01-02", ""];
+    const matches = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, date: dates[(i * 7) % 3], order: i % 5 === 0 ? undefined : (i * 13) % 17 }));
+    const tour = { date: "2025-01-02", matches };
+    const moves = moveAbility(tour);
+    matches.forEach((m) => {
+      expect(moves.get(m.id).later).toBe(canMoveMatch(tour, m.id, 1));
+      expect(moves.get(m.id).earlier).toBe(canMoveMatch(tour, m.id, -1));
+    });
   });
 });

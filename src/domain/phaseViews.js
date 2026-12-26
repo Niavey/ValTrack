@@ -7,6 +7,31 @@ import { buildSwissStandings } from "./swiss.js";
 import { buildBracket } from "./bracket.js";
 import { buildGslGroups } from "./gsl.js";
 import { buildGauntlet } from "./gauntlet.js";
+import { matchCardData } from "./matchCard.js";
+import { sortTournamentMatches } from "./matchOrder.js";
+
+// identifiants des matchs réellement affichés par une vue (les matchs en trop d'un groupe GSL
+// et les étiquettes non reconnues par l'arbre n'y sont pas)
+export function shownMatchIds(kind, data) {
+  if (!data) return [];
+  if (kind === "groups") return data.flatMap((g) => (g.games || []).map((x) => x.matchId));
+  if (kind === "swiss") return data.rounds.flatMap((r) => r.buckets.flatMap((b) => b.matches.map((x) => x.matchId)));
+  if (kind === "gsl") return data.flatMap((g) => [...g.slots.opening, g.slots.winners, g.slots.elimination, g.slots.decider].filter(Boolean).map((x) => x.matchId));
+  if (kind === "gauntlet") return data.steps.map((x) => x.matchId);
+  return [...(data.sections || []).flatMap((sec) => sec.columns.flatMap((c) => c.matches.map((x) => x.matchId))), ...(data.third || []).map((x) => x.matchId)];
+}
+
+// tous les matchs du tournoi, du plus récent au plus ancien, et ceux qu'aucune vue n'affiche
+export function matchCoverage(t, shown) {
+  const ids = new Set(shown);
+  const all = sortTournamentMatches(t.matches || [], t.date).reverse().map((m) => matchCardData(t, m));
+  return { all, unclassified: all.filter((c) => !ids.has(c.matchId)) };
+}
+
+// tournoi sans phases réglées : vues poules / suisse / arbre d'après les étiquettes
+export const legacyCoverage = (t, { groups, swiss, bracket }) => matchCoverage(t, [
+  ...shownMatchIds("groups", groups), ...shownMatchIds("swiss", swiss), ...shownMatchIds("bracket", bracket),
+]);
 
 const teamsIn = (matches) => {
   const ids = new Set();
@@ -14,7 +39,8 @@ const teamsIn = (matches) => {
   return ids;
 };
 
-// { phases: [{ index, phase, heading, detail, kind, data, matchCount }], orphans: { groups, swiss, bracket } }
+// { phases: [{ index, phase, heading, detail, kind, data, matchCount }], orphans: { groups, swiss, bracket },
+//   all: tous les matchs (cases, du plus récent), unclassified: matchs affichés par aucune vue }
 export function buildPhaseViews(t, players = []) {
   const { phases, byPhase, orphans } = splitMatchesByPhase(t);
   const views = phases.map((phase, index) => {
@@ -36,12 +62,14 @@ export function buildPhaseViews(t, players = []) {
   });
   const of = (type) => orphans.filter((m) => labelType(m.label) === type);
   const orphanT = (type) => ({ ...t, matches: of(type) });
-  return {
-    phases: views,
-    orphans: {
-      groups: of("groups").length ? buildGroupStandings(orphanT("groups"), players) : [],
-      swiss: of("swiss").length ? buildSwissStandings(orphanT("swiss"), players) : null,
-      bracket: of("bracket").length ? buildBracket(orphanT("bracket")) : { count: 0 },
-    },
+  const orphanViews = {
+    groups: of("groups").length ? buildGroupStandings(orphanT("groups"), players) : [],
+    swiss: of("swiss").length ? buildSwissStandings(orphanT("swiss"), players) : null,
+    bracket: of("bracket").length ? buildBracket(orphanT("bracket")) : { count: 0 },
   };
+  const shown = [
+    ...views.flatMap((v) => shownMatchIds(v.kind, v.data)),
+    ...shownMatchIds("groups", orphanViews.groups), ...shownMatchIds("swiss", orphanViews.swiss), ...shownMatchIds("bracket", orphanViews.bracket),
+  ];
+  return { phases: views, orphans: orphanViews, ...matchCoverage(t, shown) };
 }

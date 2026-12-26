@@ -160,3 +160,61 @@ describe("onglet Phases : un tableau par phase", () => {
     expect(buildGroupStandings({ ...t, matches: t.matches.slice(0, 4) }, [], { scoped: true, nextTeams: new Set() })[0].rows.every((r) => r.status === null)).toBe(true);
   });
 });
+
+describe("contrôle des groupes GSL", () => {
+  it("rôle en double : le second match n'efface pas le premier, avertissements", () => {
+    const t = { teams: ["a", "b", "c", "d"].map(team), matches: [
+      m("1", "Groupe — Ouverture 1", "a", "b", 13, 5), m("2", "Groupe — Ouverture 2", "c", "d", 13, 5),
+      m("3", "Groupe — Match des gagnants", "a", "c", 13, 5), m("4", "Groupe — Match des gagnants", "b", "d", 13, 5),
+    ] };
+    const [g] = buildGslGroups(t);
+    expect(g.slots.winners.matchId).toBe("3");
+    expect(g.slots.extra.map((x) => x.matchId)).toEqual(["4"]);
+    expect(g.issues).toEqual(["1 match en trop (B – D) : vérifie leur étiquette."]);
+  });
+  it("match des gagnants entre de mauvaises équipes, groupe incomplet", () => {
+    const t = { teams: ["a", "b", "c", "d", "e"].map(team), matches: [
+      m("1", "Groupe — Ouverture 1", "a", "b", 13, 5), m("2", "Groupe — Ouverture 2", "c", "d", 13, 5),
+      m("3", "Groupe — Match des gagnants", "a", "e", 13, 5),
+    ] };
+    const [g] = buildGslGroups(t);
+    expect(g.issues).toEqual(["5 équipes dans ce groupe (un groupe GSL en compte 4).", "Le match des gagnants (A – E) n'oppose pas les vainqueurs des ouvertures."]);
+  });
+});
+
+describe("case de match commune", () => {
+  it("match sans résultat : score « – », nul, abandon, maps", async () => {
+    const { matchCardData } = await import("./matchCard.js");
+    const t = { teams: ["a", "b"].map(team) };
+    const pending = matchCardData(t, { id: "1", label: "Finale", teamAId: "a", teamBId: "b", mapScores: [{ a: "", b: "" }], winnerTeamId: null, outcome: "" });
+    expect([pending.pending, pending.teamA.score, pending.teamB.score]).toEqual([true, "–", "–"]);
+    const draw = matchCardData(t, { id: "2", teamAId: "a", teamBId: "b", mapScores: [{ a: 13, b: 7 }, { a: 5, b: 13 }], winnerTeamId: null, outcome: "draw" });
+    expect([draw.outcome, draw.teamA.score, draw.teamB.score, draw.maps]).toEqual(["draw", 1, 1, ["13–7", "5–13"]]);
+    const ab = matchCardData(t, { id: "3", teamAId: "a", teamBId: "b", mapScores: [{ a: 13, b: 7 }], winnerTeamId: "b", outcome: "forfeit" });
+    expect([ab.outcome, ab.teamB.winner, ab.teamA.score]).toEqual(["abandon", true, 1]);
+  });
+});
+
+describe("aucun match invisible", () => {
+  it("matchs non reconnus par leur phase et matchs en trop d'un groupe GSL : non classés", () => {
+    const t = withPhases([{ ...defaultPhase("groups"), mode: "gsl", pools: 1, name: "Play-in" }, bracket({ name: "Phase 1" }), bracket({ name: "Phase 2" })], {
+      teams: ["a", "b", "c", "d"].map(team),
+      matches: [
+        m("1", "Play-in — Groupe — Ouverture 1", "a", "b", 13, 5), m("2", "Play-in — Groupe — Match des gagnants", "a", "c", 13, 5),
+        m("3", "Play-in — Groupe — Match des gagnants", "b", "d", 13, 5),
+        m("4", "Phase 2 — Match 1", "a", "b", 13, 5), m("5", "Phase 1 — Finale", "a", "c", 13, 5),
+      ],
+    });
+    const v = buildPhaseViews(t);
+    expect(v.all).toHaveLength(5);
+    expect(v.unclassified.map((c) => c.matchId).sort()).toEqual(["3", "4"]);
+  });
+  it("tournoi sans phases réglées : « Match 1 » (ni poule ni arbre) repéré comme non classé", async () => {
+    const { legacyCoverage } = await import("./phaseViews.js");
+    const { buildBracket } = await import("./bracket.js");
+    const t = { teams: ["a", "b", "c"].map(team), format: { groups: true }, matches: [m("1", "Match 1", "a", "b", 13, 5), m("2", "Poule A — J1", "a", "c", 13, 5), m("3", "Finale", "a", "b", 13, 5)] };
+    const cov = legacyCoverage(t, { groups: buildGroupStandings(t), swiss: null, bracket: buildBracket(t) });
+    expect(cov.unclassified.map((c) => c.matchId)).toEqual(["1"]);
+    expect(cov.all).toHaveLength(3);
+  });
+});

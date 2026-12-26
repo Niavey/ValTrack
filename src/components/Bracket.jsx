@@ -15,6 +15,8 @@ const WIN_BG = "rgba(74, 222, 128, 0.16)";
 const WIN_SCORE_BG = "rgba(74, 222, 128, 0.32)";
 const LINE = "rgba(255, 255, 255, 0.28)";
 
+// Case de match commune à tout le site (arbre, groupes GSL, gauntlet, rondes suisses) :
+// données de domain/matchCard.js ; nom d'équipe → page de l'équipe, score → match.
 // ligne d'équipe : le nom ouvre la page de l'équipe (sinon le match), le score ouvre le match
 function TeamRow({ side, teamLogos, draw, last, onOpenTeam, onOpenMatch, label }) {
   const logo = getLogo(teamLogos, side.name);
@@ -40,7 +42,7 @@ function TeamRow({ side, teamLogos, draw, last, onOpenTeam, onOpenMatch, label }
 export function MatchBox({ match, teamLogos, style, onOpenTeam }) {
   const navigate = useNavigate();
   const draw = match.outcome === "draw";
-  const note = draw ? "Match nul" : match.outcome === "abandon" ? "Abandon" : match.outcome === "walkover" ? "Forfait" : "";
+  const note = match.pending ? "À jouer" : draw ? "Match nul" : match.outcome === "abandon" ? "Abandon" : match.outcome === "walkover" ? "Forfait" : "";
   const onOpenMatch = () => navigate({ name: "match", id: match.matchId });
   const row = { teamLogos, draw, onOpenTeam, onOpenMatch, label: match.label };
   return (

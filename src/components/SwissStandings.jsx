@@ -3,6 +3,7 @@ import { getLogo } from "../domain/stats.js";
 import { ExportButton } from "./ExportButton.jsx";
 import { TeamNation } from "./TeamNation.jsx";
 import { useNavigate } from "./context.jsx";
+import { MatchBox } from "./Bracket.jsx";
 
 const signed = (v) => (v > 0 ? `+${v}` : String(v));
 const diffColor = (v) => (v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text-dim)");
@@ -111,15 +112,7 @@ function SwissTable({ swiss, teamLogos, onOpenTeam, exportName }) {
   );
 }
 
-function SwissRounds({ swiss, teamLogos }) {
-  const navigate = useNavigate();
-  const side = (id, name, score, won, lost) => (
-    <span style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", background: won ? "rgba(74,222,128,0.12)" : undefined, opacity: lost ? 0.6 : 1 }}>
-      <Logo teamLogos={teamLogos} name={name} size={16} />
-      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: won ? 700 : 500 }}>{name}</span>
-      <span className="vt-mono" style={{ fontWeight: 700, color: won ? "var(--green)" : "var(--text-dim)" }}>{score}</span>
-    </span>
-  );
+function SwissRounds({ swiss, teamLogos, onOpenTeam }) {
   return (
     <div>
       <div className="vt-label" style={{ marginBottom: 8 }}>Par ronde (la plus récente d'abord)</div>
@@ -131,13 +124,7 @@ function SwissRounds({ swiss, teamLogos }) {
               <div key={bucket.record} style={{ marginBottom: 12 }}>
                 <div className="vt-label" style={{ color: "var(--text-dim)", marginBottom: 5 }}>Bilan {bucket.record}</div>
                 {bucket.matches.map((mm) => (
-                  <button key={mm.matchId} type="button" className="vt-row" onClick={() => navigate({ name: "match", id: mm.matchId })}
-                    title={`${mm.aName} – ${mm.bName} : voir le match`}
-                    style={{ display: "block", width: "100%", textAlign: "left", padding: 0, marginBottom: 6, background: "var(--panel)", border: sep, cursor: "pointer", fontSize: 13, color: "var(--text)" }}>
-                    {side(mm.a, mm.aName, mm.scoreA, mm.winnerId === mm.a, mm.winnerId === mm.b)}
-                    <span style={{ display: "block", borderTop: sep }} />
-                    {side(mm.b, mm.bName, mm.scoreB, mm.winnerId === mm.b, mm.winnerId === mm.a)}
-                  </button>
+                  <MatchBox key={mm.matchId} match={mm.card} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative", marginBottom: 8 }} />
                 ))}
               </div>
             ))}
@@ -152,7 +139,7 @@ export function SwissStandings({ swiss, teamLogos = {}, onOpenTeam, exportName =
   return (
     <div style={{ marginBottom: 24 }}>
       <SwissTable swiss={swiss} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={exportName} />
-      <SwissRounds swiss={swiss} teamLogos={teamLogos} />
+      <SwissRounds swiss={swiss} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8, display: "flex", gap: 14, flexWrap: "wrap" }}>
         <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--green)", marginRight: 6, verticalAlign: "middle" }} />Qualifiée ({swiss.wins} victoire{swiss.wins > 1 ? "s" : ""})</span>
         <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--red)", marginRight: 6, verticalAlign: "middle" }} />Éliminée ({swiss.losses} défaite{swiss.losses > 1 ? "s" : ""})</span>

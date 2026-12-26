@@ -37,3 +37,14 @@ export function moveMatch(tournament, matchId, dir) {
 }
 
 export const canMoveMatch = (tournament, matchId, dir) => moveMatch(tournament, matchId, dir) !== null;
+
+// Déplacements possibles de tous les matchs, calculés en un seul tri (liste des matchs) :
+// Map id → { earlier, later } (earlier = dir -1, later = dir +1), mêmes règles que moveMatch
+export function moveAbility(tournament) {
+  const list = sortTournamentMatches(tournament.matches, tournament.date);
+  const day = list.map((m) => matchDate(m, tournament));
+  return new Map(list.map((m, i) => [m.id, {
+    earlier: i > 0 && day[i - 1] === day[i],
+    later: i < list.length - 1 && day[i + 1] === day[i],
+  }]));
+}
