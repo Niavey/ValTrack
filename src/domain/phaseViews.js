@@ -124,3 +124,32 @@ export function pickPhaseChoice(choices, stored) {
   if (stored === "all" || choices.some((c) => c.key === stored)) return stored;
   return (choices.find((c) => c.matchCount > 0) || choices[0])?.key || "all";
 }
+
+// ---------- stats par phase (onglets Joueurs, Équipes, Agents, Maps, Records d'un tournoi) ----------
+// périmètres possibles, la phase la plus récente d'abord : [{ key, label, detail, matchIds, matchCount }]
+// phases réglées : rangement de l'onglet Phases (identifiant de phase, sinon étiquette) ; sinon d'après
+// les étiquettes (phase finale, poules, phase suisse). Les matchs non classés ne sont dans aucune phase.
+export function phaseScopes(t) {
+  const ids = (list) => new Set(list.map((m) => m.id));
+  if (hasConfiguredPhases(t)) {
+    const { phases, byPhase } = splitMatchesByPhase(t);
+    return phases.map((phase, index) => ({
+      key: phase.id || `n${index}`, label: phaseName(phase, index), detail: phaseTitle(phase),
+      matchIds: ids(byPhase[index]), matchCount: byPhase[index].length,
+    })).filter((s) => s.matchCount > 0).reverse();
+  }
+  const of = (type) => (t.matches || []).filter((m) => labelType(m.label) === type);
+  return [
+    { key: "bracket", label: "Phase finale", detail: "Élimination", list: of("bracket") },
+    { key: "groups", label: "Poules", detail: "Groupes", list: of("groups") },
+    { key: "swiss", label: "Phase suisse", detail: "Suisse", list: of("swiss") },
+  ].filter((s) => s.list.length).map(({ list, ...s }) => ({ ...s, matchIds: ids(list), matchCount: list.length }));
+}
+
+// tournoi réduit aux matchs d'un périmètre (« all » ou inconnu : tout le tournoi) ; le vainqueur du
+// tournoi n'a pas de sens pour une phase seule
+export function scopeTournament(t, scopes, key) {
+  const scope = key && key !== "all" ? scopes.find((s) => s.key === key) : null;
+  if (!scope) return t;
+  return { ...t, winnerTeamId: null, matches: (t.matches || []).filter((m) => scope.matchIds.has(m.id)) };
+}

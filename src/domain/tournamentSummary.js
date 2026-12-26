@@ -75,6 +75,7 @@ export function tournamentAllStar(t, plays, players = computeTournamentPlayers(t
 // Bilan des équipes : matchs, maps, rounds, Elo gagné ou perdu pendant le tournoi
 export function computeTournamentTeams(t, tournaments) {
   const elo = computeEloState(tournaments);
+  const matchIds = new Set((t.matches || []).map((m) => m.id));
   return t.teams.map((team) => {
     const r = { id: team.id, name: team.name, orgKey: orgKeyOf(team), matches: 0, wins: 0, draws: 0, losses: 0, forfeits: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0, eliminated: Boolean(team.eliminated), winner: t.winnerTeamId === team.id };
     (t.matches || []).forEach((m) => {
@@ -94,7 +95,8 @@ export function computeTournamentTeams(t, tournaments) {
       });
     });
     const history = elo.teams.get(r.orgKey)?.history || [];
-    r.eloChange = history.filter((h) => h.tournamentId === t.id && h.type === "match").reduce((s, h) => s + num(h.delta), 0);
+    // Elo gagné ou perdu sur les matchs reçus (tout le tournoi, ou une phase seule)
+    r.eloChange = history.filter((h) => h.tournamentId === t.id && h.type === "match" && matchIds.has(h.matchId)).reduce((s, h) => s + num(h.delta), 0);
     return { ...r, roundDiff: r.roundsFor - r.roundsAgainst };
   }).sort((a, b) => Number(b.winner) - Number(a.winner) || b.wins - a.wins || b.draws - a.draws || (b.mapsWon - b.mapsLost) - (a.mapsWon - a.mapsLost) || b.roundDiff - a.roundDiff);
 }
