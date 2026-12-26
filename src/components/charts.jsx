@@ -100,3 +100,94 @@ export function LineChart({ points, format = (v) => String(v), color = "var(--re
     </div>
   );
 }
+
+// Plusieurs courbes sur le même axe du temps (ex. Elo de deux joueurs). series : [{ name, color, points }]
+// Les points sont placés selon leur date ; survol : valeur de chaque série à cette date.
+export function MultiLineChart({ series, format = (v) => String(v), height = 230, reference = null, emptyText = "Pas encore assez de matchs pour tracer les courbes." }) {
+  const wrapRef = useRef(null);
+  const [width, setWidth] = useState(640);
+  const [hover, setHover] = useState(null);
+  const clean = series.map((s) => ({ ...s, points: s.points.filter((p) => p.date) }));
+  const dates = [...new Set(clean.flatMap((s) => s.points.map((p) => p.date)))].sort();
+  const enough = dates.length >= 2 && clean.some((s) => s.points.length >= 2);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return undefined;
+    const update = () => setWidth(Math.max(260, el.clientWidth));
+    update();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [enough]);
+  if (!enough) return <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13 }}>{emptyText}</div>;
+
+  const pad = { left: 46, right: 14, top: 14, bottom: 26 };
+  const values = clean.flatMap((s) => s.points.map((p) => p.value));
+  if (reference !== null) values.push(reference);
+  let min = Math.min(...values), max = Math.max(...values);
+  const margin = (max - min || Math.abs(max) * 0.1 || 1) * 0.08;
+  min -= margin; max += margin;
+  const ticks = niceTicks(min, max, 4).filter((v) => v >= min && v <= max);
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const dateIndex = new Map(dates.map((d, i) => [d, i]));
+  // plusieurs points le même jour : répartis entre ce jour et le suivant
+  const xOf = (s) => {
+    const seen = new Map();
+    const counts = new Map();
+    s.points.forEach((p) => counts.set(p.date, (counts.get(p.date) || 0) + 1));
+    return s.points.map((p) => {
+      const k = seen.get(p.date) || 0;
+      seen.set(p.date, k + 1);
+      const pos = dateIndex.get(p.date) + (counts.get(p.date) > 1 ? (k / counts.get(p.date)) * 0.9 : 0);
+      return pad.left + (pos / Math.max(1, dates.length - 1)) * plotW;
+    });
+  };
+  const y = (v) => pad.top + (1 - (v - min) / (max - min)) * plotH;
+  const hoverDate = hover !== null ? dates[hover] : dates[dates.length - 1];
+  // valeur de chaque série à la date survolée (dernier point jusqu'à cette date)
+  const at = (s) => [...s.points].reverse().find((p) => p.date <= hoverDate) || null;
+  const onMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * width;
+    const i = Math.round(((px - pad.left) / plotW) * (dates.length - 1));
+    setHover(Math.max(0, Math.min(dates.length - 1, i)));
+  };
+  const hx = pad.left + ((hover ?? 0) / Math.max(1, dates.length - 1)) * plotW;
+  return (
+    <div ref={wrapRef} className="vt-panel vt-cut-sm" style={{ position: "relative", padding: "6px 4px 2px" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap", minHeight: 22, padding: "2px 12px 0", fontSize: 12 }}>
+        {clean.map((s) => {
+          const p = at(s);
+          return (
+            <span key={s.name} style={{ display: "inline-flex", alignItems: "baseline", gap: 6 }}>
+              <span style={{ width: 10, height: 3, background: s.color, display: "inline-block", alignSelf: "center" }} />
+              <span>{s.name}</span>
+              <span className="vt-mono" style={{ fontWeight: 700 }}>{p ? format(p.value) : "—"}</span>
+            </span>
+          );
+        })}
+        <span style={{ color: "var(--text-dim)", marginLeft: "auto" }}>{hover !== null ? hoverDate : "dernières valeurs — survole les courbes"}</span>
+      </div>
+      <svg width={width - 8} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Courbes : ${clean.map((s) => s.name).join(", ")}`}
+        style={{ display: "block" }} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,0.06)" />
+            <text x={pad.left - 8} y={y(v) + 4} textAnchor="end" fontSize="11" fill="var(--text-dim)" fontFamily="'JetBrains Mono', monospace">{format(v)}</text>
+          </g>
+        ))}
+        {reference !== null && <line x1={pad.left} x2={width - pad.right} y1={y(reference)} y2={y(reference)} stroke="var(--text-dim)" strokeDasharray="4 4" strokeOpacity="0.6" />}
+        {clean.map((s) => {
+          const xs = xOf(s);
+          const d = s.points.map((p, i) => `${i ? "L" : "M"}${xs[i].toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
+          return <path key={s.name} d={d} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />;
+        })}
+        {hover !== null && <line x1={hx} x2={hx} y1={pad.top} y2={pad.top + plotH} stroke="rgba(255,255,255,0.25)" />}
+        <text x={pad.left} y={height - 7} fontSize="11" fill="var(--text-dim)">{dates[0]}</text>
+        <text x={width - pad.right} y={height - 7} fontSize="11" fill="var(--text-dim)" textAnchor="end">{dates[dates.length - 1]}</text>
+      </svg>
+    </div>
+  );
+}

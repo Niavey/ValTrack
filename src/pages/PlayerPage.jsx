@@ -7,13 +7,12 @@ import { LEGEND_LEVELS } from "../domain/legends.js";
 import { agentLogoKey } from "../domain/valorant.js";
 import { isIgl, iglShare } from "../domain/igl.js";
 import { roleLabel } from "../domain/agents.js";
-import { ModalShell } from "../components/ui.jsx";
 import { useConfirm } from "../components/uiHelpers.js";
 import { historyInPeriod } from "../domain/period.js";
 import { playerMatchHistory } from "../domain/matchHistory.js";
 import { recentForm, playerEloSeries, playerRatingSeries, computePlayerSplits } from "../domain/insights.js";
-import { uid, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, num, STAT_FIELDS, HEADLINE_KEYS, fmtStat, currentTeam, isFreeAgent, teamPeriodLabel, getLogo, getRank, countryLabel, round, RANK_ASCENDING } from "../domain/stats.js";
-import { useCanEdit, usePageTab, usePeriod } from "../components/context.jsx";
+import { uid, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, num, STAT_FIELDS, HEADLINE_KEYS, fmtStat, currentTeam, isFreeAgent, teamPeriodLabel, getLogo, getRank, countryLabel, round } from "../domain/stats.js";
+import { useCanEdit, usePageTab, usePeriod, useNavigate } from "../components/context.jsx";
 import { AgentIcon, RoleBadge, MatchLink, ResultMark, BackButton, CountryFlag, RankBadge, StatCard, FreeAgentIcon, IglBadge, FreeAgentBadge, MatchHistoryTab, RecordsSection, InfoTip, FormStrip } from "../components/common.jsx";
 import { signed, winColor, thStyle, tdStyle, formatPeriod } from "../components/format.js";
 import { LineChart } from "../components/charts.jsx";
@@ -148,9 +147,9 @@ function EloHistory({ history }) {
 export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLogo, agentProfile, iglCount = null, eloHistory = [], clubStatuses = [], onOpenTeam, onAddMatch, onEditProfile, onCorrectStats, onDeletePlayer, onUpdate, onBack }) {
   const canEdit = useCanEdit();
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const [tab, setTab] = usePageTab("player");
   const period = usePeriod(tournaments, { playerId: player.id, allowLast: true });
-  const [compareOpen, setCompareOpen] = useState(false);
   const history = [...(player.teamHistory || [])].reverse();
   const logo = getLogo(teamLogos, currentTeam(player));
   return (
@@ -191,7 +190,7 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {canEdit && <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={onAddMatch}><ListPlus size={14} /> Ajouter un match</button>}
-            <button className="vt-btn vt-cut-sm" onClick={() => setCompareOpen(true)}><GitCompare size={14} /> Comparer</button>
+            <button className="vt-btn vt-cut-sm" onClick={() => navigate({ name: "compare", a: player.id })}><GitCompare size={14} /> Comparer</button>
             {canEdit && <button className="vt-btn vt-cut-sm" onClick={onEditProfile}><UserCog size={14} /> Profil</button>}
             {canEdit && <button className="vt-btn vt-cut-sm" onClick={onCorrectStats}><Pencil size={14} /> Corriger</button>}
             {canEdit && <button className="vt-btn vt-cut-sm" title="Supprimer le joueur" onClick={async () => {
@@ -331,7 +330,6 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
         </>
       )}
 
-      {compareOpen && <ComparePlayersModal basePlayer={player} players={players} onClose={() => setCompareOpen(false)} />}
     </div>
   );
 }
@@ -385,78 +383,6 @@ function PlayerRecordsSection({ player, tournaments, players }) {
       <RecordsSection title="BO3" entries={BO3} Card={PersonalRecordCard} emptyText="Aucun match BO3 enregistré pour ce joueur." />
       <RecordsSection title="BO5" entries={BO5} Card={PersonalRecordCard} emptyText="Aucun match BO5 enregistré pour ce joueur." />
     </div>
-  );
-}
-// green/red for a compared player's cell relative to the base player, for a given stat column
-function compareColor(baseVal, otherVal, field) {
-  const norm = (v) => {
-    let n = num(v);
-    if (field.suffix === "%" && n !== 0 && Math.abs(n) <= 1) n *= 100;
-    return round(n, field.decimals);
-  };
-  const b = norm(baseVal), o = norm(otherVal);
-  if (o === b) return null;
-  const better = RANK_ASCENDING.has(field.key) ? o < b : o > b;
-  return better ? "var(--green)" : "var(--red)";
-}
-function ComparePlayersModal({ basePlayer, players, onClose }) {
-  const [selected, setSelected] = useState([]);
-  const [search, setSearch] = useState("");
-
-  const toggle = (id) => setSelected((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
-  const others = players.filter((p) => p.id !== basePlayer.id && p.name.toLowerCase().includes(search.toLowerCase()));
-  const compared = [basePlayer, ...selected.map((id) => players.find((p) => p.id === id)).filter(Boolean)];
-
-  return (
-    <ModalShell title={`Comparer — ${basePlayer.name}`} onClose={onClose} wide>
-      <input className="vt-input" style={{ width: "100%", marginBottom: 8 }} placeholder="Rechercher un joueur à comparer…" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <div className="vt-panel vt-cut-sm vt-scroll" style={{ maxHeight: 160, overflowY: "auto", marginBottom: 16 }}>
-        {others.length === 0 && <div style={{ padding: 14, color: "var(--text-dim)", fontSize: 13 }}>Aucun autre joueur.</div>}
-        {others.map((p) => (
-          <label key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderBottom: "1px solid var(--line)", cursor: "pointer" }}>
-            <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />
-            <span className="vt-display" style={{ fontSize: 14 }}>{p.name}</span>
-            {currentTeam(p) ? <span style={{ fontSize: 12, color: "var(--text-dim)" }}>({currentTeam(p)})</span> : isFreeAgent(p) && <span style={{ fontSize: 12, color: "var(--gold)" }}>(agent libre)</span>}
-          </label>
-        ))}
-      </div>
-
-      {selected.length === 0 ? (
-        <div style={{ fontSize: 13, color: "var(--text-dim)" }}>Sélectionne au moins un joueur pour lancer la comparaison.</div>
-      ) : (
-        <div className="vt-panel vt-cut-sm vt-scroll" style={{ overflowX: "auto" }}>
-          <table style={{ borderCollapse: "collapse", minWidth: 160 + compared.length * 110 }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid var(--line)" }}>
-                <th className="vt-th" style={{ padding: "8px 10px", textAlign: "left" }}>Stat</th>
-                {compared.map((p) => (
-                  <th key={p.id} className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }}>{p.name}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {STAT_FIELDS.map((f) => (
-                <tr key={f.key} style={{ borderBottom: "1px solid var(--line)" }}>
-                  <td style={{ padding: "7px 10px", fontSize: 13, color: "var(--text-dim)", whiteSpace: "nowrap" }}>{f.label}</td>
-                  {compared.map((p, i) => {
-                    const color = i === 0 ? "var(--text)" : (compareColor(basePlayer.stats[f.key], p.stats[f.key], f) || "var(--text)");
-                    return (
-                      <td key={p.id} className="vt-mono" style={{ padding: "7px 10px", textAlign: "right", color }}>
-                        {fmtStat(p.stats[f.key], f)}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-        <button className="vt-btn vt-cut-sm" onClick={onClose}>Fermer</button>
-      </div>
-    </ModalShell>
   );
 }
 // Splits d'un joueur (par équipe ou par type de tournoi)

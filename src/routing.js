@@ -2,6 +2,7 @@
 //   #/accueil (page d'ouverture) · #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
 //   #/match/<id> · #/donnees[/<tournoi>] (qualité des données) · #/classement-historique
+//   #/comparer/<joueur>[/<joueur>] (comparateur de joueurs)
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
 // mettre une page en favori.
 //
@@ -25,7 +26,7 @@ export const PAGE_TABS = {
   tournament: [["overview", "apercu", "Aperçu"], ["matches", "matchs", "Matchs"], ["bracket", "phase-finale", "Phase finale"], ["players", "joueurs", "Joueurs"], ["teams", "equipes", "Équipes"], ["agents", "agents", "Agents"], ["maps", "maps", "Maps"], ["records", "records", "Records"]],
 };
 // Pages qui ont une période d'analyse
-export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team"]);
+export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team", "compare"]);
 
 export const defaultTab = (name) => PAGE_TABS[name]?.[0][0] || null;
 export const tabLabel = (name, tab) => PAGE_TABS[name]?.find(([id]) => id === tab)?.[2] || "";
@@ -36,6 +37,7 @@ const encodePeriod = (v) => encodeURIComponent(v).replace(/%3A/gi, ":");
 export function viewToHash(view) {
   let hash = "#/accueil";
   if (view?.name === "quality" && view.id) hash = `#/${LISTS.quality}/${encodeURIComponent(view.id)}`;
+  else if (view?.name === "compare" && view.a) hash = `#/comparer/${encodeURIComponent(view.a)}${view.b ? `/${encodeURIComponent(view.b)}` : ""}`;
   else if (LISTS[view?.name]) hash = `#/${LISTS[view.name]}`;
   else if (DETAILS[view?.name]) {
     const detail = DETAILS[view.name];
@@ -75,6 +77,8 @@ function pathToView(path) {
     try { id = decodeURIComponent(rawValue); } catch { /* prise telle quelle */ }
     return { name: "quality", id };
   }
+  // #/comparer/<a>[/<b>] : comparateur de joueurs
+  if (segment === "comparer" && rawValue) return { name: "compare", a: decode(rawValue), ...(rawTab ? { b: decode(rawTab) } : {}) };
   const detail = Object.entries(DETAILS).find(([, [s]]) => s === segment);
   if (detail && rawValue) {
     const view = { name: detail[0], [detail[1][1]]: decode(rawValue) };
