@@ -3,6 +3,7 @@ import { effectiveMatchIgl, getMatchIgl, IGL_UNKNOWN } from "./igl.js";
 import { chronologicalTournaments, matchWinnerTeamId, isDraw, isForfeit, isWalkover } from "./elo.js";
 import { getVeto } from "./maps.js";
 import { coherenceIssues } from "./matchRules.js";
+import { sortTournamentMatches } from "./matchOrder.js";
 
 const filled = (v) => v !== "" && v !== undefined && v !== null;
 
@@ -137,3 +138,25 @@ export const COHERENCE_LABELS = {
   iglNotPlayed: "IGL qui n'a joué aucune map",
   statOutOfRange: "Stats hors limites (Rating, KAST)",
 };
+
+// Matchs d'un tournoi à reprendre, dans l'ordre du tournoi, avec tous leurs problèmes
+// (centre de correction de la page Qualité des données)
+export function matchesToFix(tournament) {
+  if (!tournament) return [];
+  const byMatch = new Map();
+  computeDataQuality([tournament]).issues.forEach((i) => {
+    if (!byMatch.has(i.matchId)) byMatch.set(i.matchId, { ...i, problems: [] });
+    byMatch.get(i.matchId).problems.push({ kind: i.kind, label: COHERENCE_LABELS[i.kind] || ISSUE_LABELS[i.kind] || i.kind, detail: i.detail, coherence: Boolean(COHERENCE_LABELS[i.kind]) });
+  });
+  return sortTournamentMatches(tournament.matches || [], tournament.date).map((m) => byMatch.get(m.id)).filter(Boolean);
+}
+
+// Prochain match à reprendre après `currentId` : d'abord les suivants dans l'ordre du tournoi,
+// puis ceux d'avant ; jamais un match déjà ouvert pendant cette série de corrections (`visited`),
+// pour ne pas tourner en rond sur un match qui reste incomplet. null = plus rien à reprendre.
+export function nextMatchToFix(list, currentId, visited = []) {
+  const seen = new Set([...visited, currentId]);
+  const index = list.findIndex((m) => m.matchId === currentId);
+  const ordered = index === -1 ? list : [...list.slice(index + 1), ...list.slice(0, index)];
+  return ordered.find((m) => !seen.has(m.matchId)) || null;
+}
