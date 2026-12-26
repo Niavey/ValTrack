@@ -18,11 +18,11 @@ const toBox = (b) => ({
   outcome: null,
 });
 
-function Slot({ title, box, teamLogos }) {
+function Slot({ title, box, teamLogos, onOpenTeam }) {
   return (
     <div style={{ width: 206 }}>
       <div className="vt-label" style={{ marginBottom: 6, fontSize: 10 }}>{title}</div>
-      {box ? <MatchBox match={toBox(box)} teamLogos={teamLogos} style={{ position: "relative" }} />
+      {box ? <MatchBox match={toBox(box)} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative" }} />
         : <div style={{ height: 61, border: "1px dashed var(--line)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: "var(--text-dim)" }}>À jouer</div>}
     </div>
   );
@@ -36,14 +36,14 @@ function GslGroup({ group, teamLogos, onOpenTeam }) {
       <div style={{ overflowX: "auto", marginBottom: 12 }}>
         <div style={{ display: "flex", gap: 24, alignItems: "center", width: "max-content" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <Slot title="Ouverture 1" box={slots.opening[0]} teamLogos={teamLogos} />
-            <Slot title="Ouverture 2" box={slots.opening[1]} teamLogos={teamLogos} />
+            <Slot title="Ouverture 1" box={slots.opening[0]} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
+            <Slot title="Ouverture 2" box={slots.opening[1]} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <Slot title="Match des gagnants → 1er" box={slots.winners} teamLogos={teamLogos} />
-            <Slot title="Match d'élimination → 4e" box={slots.elimination} teamLogos={teamLogos} />
+            <Slot title="Match des gagnants → 1er" box={slots.winners} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
+            <Slot title="Match d'élimination → 4e" box={slots.elimination} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
           </div>
-          <Slot title="Match décisif → 2e / 3e" box={slots.decider} teamLogos={teamLogos} />
+          <Slot title="Match décisif → 2e / 3e" box={slots.decider} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
         </div>
       </div>
       {slots.extra.length > 0 && (
@@ -107,7 +107,7 @@ export function GslGroups({ groups, teamLogos = {}, onOpenTeam }) {
   );
 }
 
-export function Gauntlet({ gauntlet, teamLogos = {} }) {
+export function Gauntlet({ gauntlet, teamLogos = {}, onOpenTeam }) {
   const { steps, champion } = gauntlet;
   return (
     <div style={{ marginBottom: 24 }}>
@@ -116,7 +116,7 @@ export function Gauntlet({ gauntlet, teamLogos = {} }) {
           {steps.map((s, i) => (
             <div key={s.matchId} style={{ marginBottom: i * 22 }}>
               <div className="vt-label" style={{ marginBottom: 6, fontSize: 10 }}>Match {s.step}</div>
-              <MatchBox match={toBox(s)} teamLogos={teamLogos} style={{ position: "relative" }} />
+              <MatchBox match={toBox(s)} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ position: "relative" }} />
             </div>
           ))}
           {champion && (

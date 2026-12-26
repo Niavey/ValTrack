@@ -15,36 +15,45 @@ const WIN_BG = "rgba(74, 222, 128, 0.16)";
 const WIN_SCORE_BG = "rgba(74, 222, 128, 0.32)";
 const LINE = "rgba(255, 255, 255, 0.28)";
 
-function TeamRow({ side, teamLogos, draw, last }) {
+// ligne d'équipe : le nom ouvre la page de l'équipe (sinon le match), le score ouvre le match
+function TeamRow({ side, teamLogos, draw, last, onOpenTeam, onOpenMatch, label }) {
   const logo = getLogo(teamLogos, side.name);
+  const teamLink = onOpenTeam && side.id;
+  const plain = { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" };
   return (
     <div style={{ display: "flex", alignItems: "stretch", height: ROW, background: side.winner ? WIN_BG : "transparent", borderBottom: last ? "none" : "1px solid var(--line)" }}>
-      <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 7, padding: "0 8px" }}>
+      <button type="button" className="vt-row" onClick={() => (teamLink ? onOpenTeam(side.id) : onOpenMatch())}
+        title={teamLink ? `${side.name} — voir l'équipe` : `${label} — voir le match`}
+        style={{ ...plain, flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 7, padding: "0 8px", textAlign: "left" }}>
         {logo ? <img src={logo} className="vt-logo" alt="" style={{ width: 18, height: 18, flexShrink: 0 }} /> : <span style={{ width: 18, flexShrink: 0 }} />}
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 13, fontWeight: side.winner ? 700 : 400, color: side.winner || draw ? "var(--text)" : "var(--text-dim)" }}>{side.name}</span>
-      </div>
-      <div className="vt-mono" style={{ width: 32, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700,
-        background: side.winner ? WIN_SCORE_BG : "rgba(255,255,255,0.04)", borderLeft: "1px solid var(--line)", color: side.winner ? "var(--text)" : "var(--text-dim)" }}>
+      </button>
+      <button type="button" className="vt-mono vt-score-link" onClick={onOpenMatch} title={`${label} — voir le match`} aria-label={`Score ${side.name} : ${side.score} — voir le match`}
+        style={{ ...plain, width: 32, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700,
+          background: side.winner ? WIN_SCORE_BG : "rgba(255,255,255,0.04)", borderLeft: "1px solid var(--line)", color: side.winner ? "var(--text)" : "var(--text-dim)" }}>
         {side.score}
-      </div>
+      </button>
     </div>
   );
 }
 
-export function MatchBox({ match, teamLogos, style }) {
+export function MatchBox({ match, teamLogos, style, onOpenTeam }) {
   const navigate = useNavigate();
   const draw = match.outcome === "draw";
   const note = draw ? "Match nul" : match.outcome === "abandon" ? "Abandon" : match.outcome === "walkover" ? "Forfait" : "";
+  const onOpenMatch = () => navigate({ name: "match", id: match.matchId });
+  const row = { teamLogos, draw, onOpenTeam, onOpenMatch, label: match.label };
   return (
     <div style={{ position: "absolute", width: BOX_W, ...style }}>
-      <button type="button" className="vt-row" onClick={() => navigate({ name: "match", id: match.matchId })} title={`${match.label} — voir le match`}
-        style={{ display: "block", width: "100%", padding: 0, textAlign: "left", cursor: "pointer", color: "inherit", font: "inherit", background: "var(--panel)", border: "1px solid rgba(255,255,255,0.16)" }}>
-        <TeamRow side={match.teamA} teamLogos={teamLogos} draw={draw} />
-        <TeamRow side={match.teamB} teamLogos={teamLogos} draw={draw} last />
-      </button>
-      <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {match.date}{note && <span style={{ color: "var(--gold)" }}>{match.date ? " · " : ""}{note}</span>}
+      <div style={{ background: "var(--panel)", border: "1px solid rgba(255,255,255,0.16)" }}>
+        <TeamRow side={match.teamA} {...row} />
+        <TeamRow side={match.teamB} {...row} last />
       </div>
+      {(match.date || note) && (
+        <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          {match.date}{note && <span style={{ color: "var(--gold)" }}>{match.date ? " · " : ""}{note}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -65,7 +74,7 @@ const colX = (ci) => ci * (BOX_W + GAP_X);
 const boxTop = (y) => HEADER + y * UNIT;
 
 // un tableau (haut, milieu ou bas) dessiné en positions absolues, lignes en SVG
-function Section({ section, teamLogos, champion }) {
+function Section({ section, teamLogos, champion, onOpenTeam }) {
   const { columns, links, pos, height } = section;
   const lastCol = columns[columns.length - 1];
   const finalBox = champion && lastCol.matches.length === 1 ? lastCol.matches[0] : null;
@@ -94,7 +103,7 @@ function Section({ section, teamLogos, champion }) {
             <div key={c.key} className="vt-label" style={{ position: "absolute", left: colX(ci), top: 0, width: BOX_W, textAlign: "center", color: c.key === "grand" ? "var(--gold)" : undefined }}>{c.title}</div>
           ))}
           {columns.flatMap((c) => c.matches.map((m) => (
-            <MatchBox key={m.matchId} match={m} teamLogos={teamLogos} style={{ left: colX(pos[m.matchId].col), top: boxTop(pos[m.matchId].y) }} />
+            <MatchBox key={m.matchId} match={m} teamLogos={teamLogos} onOpenTeam={onOpenTeam} style={{ left: colX(pos[m.matchId].col), top: boxTop(pos[m.matchId].y) }} />
           )))}
           {finalBox && (
             <Champion champion={champion} teamLogos={teamLogos}
@@ -106,19 +115,20 @@ function Section({ section, teamLogos, champion }) {
   );
 }
 
-export function Bracket({ bracket, teamLogos = {} }) {
+export function Bracket({ bracket, teamLogos = {}, onOpenTeam }) {
   const { sections, third, champion } = bracket;
   return (
     <div>
-      {sections.map((s, i) => <Section key={s.key} section={s} teamLogos={teamLogos} champion={i === 0 ? champion : null} />)}
+      {sections.map((s, i) => <Section key={s.key} section={s} teamLogos={teamLogos} onOpenTeam={onOpenTeam} champion={i === 0 ? champion : null} />)}
       {third.length > 0 && (
-        <Section teamLogos={teamLogos} section={{
+        <Section teamLogos={teamLogos} onOpenTeam={onOpenTeam} section={{
           key: "third", title: "", links: [], height: third.length,
           columns: [{ key: "third", title: "Match pour la 3e place", matches: third }],
           pos: Object.fromEntries(third.map((m, i) => [m.matchId, { col: 0, y: i }])),
         }} />
       )}
       <div style={{ fontSize: 12, color: "var(--text-dim)", maxWidth: 820 }}>
+        Clique sur une équipe pour voir sa page, sur un score pour voir le match.
         L'arbre est construit d'après l'étiquette des matchs (« Upper Round 1 », « Demi-finale 1 », « Lower Final », « Middle Round 2 », « Grande finale », « Petite finale »…)
         et le format de phase finale choisi dans « Modifier » le tournoi. Un match qui n'y apparaît pas est compté dans la phase de groupes : il suffit de corriger son étiquette.
       </div>

@@ -91,6 +91,7 @@ export const Styles = () => (
     }
     .vt-th:hover { color: var(--text); }
     .vt-row:hover { background: rgba(255,255,255,0.03); }
+    .vt-score-link:hover { box-shadow: inset 0 0 0 1px var(--steel); filter: brightness(1.3); }
     .vt-link { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255,255,255,0.25); text-underline-offset: 2px; }
     .vt-link:hover { color: var(--text); text-decoration-color: var(--steel); }
     /* classement : en-tête et colonnes # / Joueur toujours visibles pendant le défilement */

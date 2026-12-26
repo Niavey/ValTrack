@@ -136,3 +136,15 @@ describe("départage des poules : points, face-à-face, puis maps et rounds", ()
     expect(buildGroupStandings(t)[0].rows.map((r) => r.teamId)).toEqual(["a", "c", "b", "d"]);
   });
 });
+
+describe("matchs d'une poule (menu dépliable)", () => {
+  it("du plus récent au plus ancien, avec score et forfait", () => {
+    const team = (id) => ({ id, name: id.toUpperCase(), playerIds: [] });
+    const t = { date: "2025-01-01", teams: ["a", "b", "c"].map(team), matches: [
+      { id: "1", label: "Poule A — J1", date: "2025-01-01", teamAId: "a", teamBId: "b", mapScores: [{ a: 13, b: 5 }, { a: 13, b: 7 }], winnerTeamId: "a", outcome: "" },
+      { id: "2", label: "Poule A — J2", date: "2025-01-02", teamAId: "b", teamBId: "c", mapScores: [], winnerTeamId: "c", outcome: "forfeit" },
+    ] };
+    const [g] = buildGroupStandings(t);
+    expect(g.games.map((x) => [x.matchId, x.a.score, x.b.score, x.walkover])).toEqual([["2", 0, 2, true], ["1", 2, 0, false]]);
+  });
+});
