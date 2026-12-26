@@ -7,6 +7,21 @@ import { sortTournamentMatches } from "./matchOrder.js";
 //   « Quart de finale 2 », « Demi-finale 1 », « Finale », « Petite finale »,
 //   « Upper — Demi-finale », « Lower round 2 », « Grande finale »…
 // Rien n'est stocké : renommer un match suffit à le placer ailleurs dans l'arbre.
+// Le format choisi sur le tournoi (format.bracket) décide quels tableaux existent.
+
+export const BRACKET_FORMATS = [
+  ["auto", "Automatique (d'après les étiquettes)"],
+  ["single", "Simple élimination"],
+  ["double", "Double élimination"],
+  ["triple", "Avec middle bracket (haut, milieu, bas)"],
+];
+export const BRACKET_FORMAT_TAG = { single: "Simple élim.", double: "Double élim.", triple: "Middle bracket" };
+// ancien champ doubleElim → format de phase finale
+export function bracketFormatOf(t) {
+  const f = t?.format?.bracket;
+  if (BRACKET_FORMATS.some(([id]) => id === f)) return f;
+  return t?.format?.doubleElim ? "double" : "auto";
+}
 
 // étapes de l'arbre, dans l'ordre (round = tour numéroté, surtout dans le bas de tableau)
 export const STAGES = {
@@ -16,16 +31,19 @@ export const STAGES = {
   final: { order: 4, label: "Finale", one: "Finale" },
 };
 
+export const SECTION_TITLES = { upper: "Haut de tableau", middle: "Milieu de tableau", lower: "Bas de tableau" };
+
 const normalize = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .replace(/[_—–-]+/g, " ").replace(/\s+/g, " ").trim();
 
-// { stage: "group" | "r16" | "qf" | "sf" | "final" | "third" | "round", side: "upper" | "lower" | null,
+// { stage: "group" | "r16" | "qf" | "sf" | "final" | "third" | "round", side: "upper" | "middle" | "lower" | null,
 //   grand: true pour la grande finale, round: n° de tour (stage "round"), index: n° du match }
 export function parseStage(label) {
   const s = normalize(label);
   const last = s.match(/(\d+)\s*$/);
   const index = last ? Number(last[1]) : null;
   const side = /\b(lower|losers?|lb|bas de tableau|tableau perdant|perdants?)\b/.test(s) ? "lower"
+    : /\b(middle|mid|mb|milieu de tableau|milieu)\b/.test(s) ? "middle"
     : /\b(upper|winners?|ub|haut de tableau|tableau gagnant|gagnants?)\b/.test(s) ? "upper" : null;
   const base = { side, grand: false, round: null, index };
   if (/petite finale|\b3e place|\b3eme place|troisieme place|3rd place|third place|\bbronze\b/.test(s)) return { ...base, stage: "third" };
@@ -43,7 +61,7 @@ export function parseStage(label) {
 export function stageLabel(p) {
   if (!p || p.stage === "group") return "Phase de groupes";
   if (p.stage === "third") return "Match pour la 3e place";
-  const sideLabel = p.side === "lower" ? "Bas de tableau" : p.side === "upper" ? "Haut de tableau" : "";
+  const sideLabel = SECTION_TITLES[p.side] || "";
   const name = p.grand ? "Grande finale" : p.stage === "round" ? `Tour ${p.round}` : STAGES[p.stage].one;
   return sideLabel && !p.grand ? `${sideLabel} · ${name}` : name;
 }
@@ -64,42 +82,102 @@ function matchBox(t, m) {
 }
 
 // Arbre d'un tournoi :
-//   upper : colonnes du tableau principal (ou haut de tableau), de gauche à droite
-//   lower : colonnes du bas de tableau (double élimination), vide sinon
-//   grandFinal : colonne de la grande finale quand il y a un bas de tableau (sinon la finale
-//                est la dernière colonne de upper)
-//   third : matchs pour la 3e place ; champion : vainqueur du tournoi s'il est terminé
+//   sections : tableaux (haut, milieu, bas), chacun avec ses colonnes de gauche à droite,
+//              les liaisons « le vainqueur de ce match rejoue dans tel match » et la position
+//              verticale de chaque match (en cases) pour dessiner l'arbre
+//   la grande finale est la dernière colonne du haut de tableau ; third : 3e place
 export function buildBracket(t) {
-  const columns = { upper: new Map(), lower: new Map() };
+  const format = bracketFormatOf(t);
+  const cols = { upper: new Map(), middle: new Map(), lower: new Map() };
   const third = [];
   const grand = [];
-  sortTournamentMatches(t.matches || [], t.date).forEach((m) => {
+  // tableau où ranger un match selon le format choisi
+  const sectionOf = (side) => {
+    if (format === "single") return "upper";
+    if (format === "double" && side === "middle") return "lower";
+    return side || "upper";
+  };
+  sortTournamentMatches(t.matches || [], t.date).forEach((m, order) => {
     const p = parseStage(m.label);
     if (p.stage === "group") return;
-    const box = { ...matchBox(t, m), index: p.index };
+    const box = { ...matchBox(t, m), index: p.index, order };
     if (p.stage === "third") { third.push(box); return; }
     if (p.grand) { grand.push(box); return; }
-    const side = p.side === "lower" ? "lower" : "upper";
-    // tour numéroté : avant les étapes nommées (huitièmes = 1)
+    const sec = sectionOf(p.side);
     const key = p.stage === "round" ? `round${p.round}` : p.stage;
-    const order = p.stage === "round" ? p.round / 100 : STAGES[p.stage].order;
-    if (!columns[side].has(key)) columns[side].set(key, { key, order, title: p.stage === "round" ? `Tour ${p.round}` : STAGES[p.stage].label, matches: [] });
-    columns[side].get(key).matches.push(box);
+    // tour numéroté : avant les étapes nommées
+    const rank = p.stage === "round" ? p.round / 100 : STAGES[p.stage].order;
+    if (!cols[sec].has(key)) cols[sec].set(key, { key, rank, title: p.stage === "round" ? `Tour ${p.round}` : STAGES[p.stage].label, matches: [] });
+    cols[sec].get(key).matches.push(box);
   });
-  const sorted = (map) => [...map.values()].sort((a, b) => a.order - b.order).map((c) => ({
-    ...c, matches: [...c.matches].sort((a, b) => (a.index ?? 999) - (b.index ?? 999)),
-  }));
-  const upper = sorted(columns.upper);
-  const lower = sorted(columns.lower);
-  // une « Grande finale » sans bas de tableau est la finale du tableau principal
-  let grandFinal = null;
-  if (grand.length && lower.length) grandFinal = { key: "grand", title: "Grande finale", matches: grand };
-  else if (grand.length) {
-    const final = upper.find((c) => c.key === "final");
-    if (final) final.matches.push(...grand);
-    else upper.push({ key: "final", order: STAGES.final.order, title: "Finale", matches: grand });
+  const sorted = (map) => [...map.values()].sort((a, b) => a.rank - b.rank);
+  const upper = sorted(cols.upper);
+  const others = ["middle", "lower"].filter((k) => cols[k].size);
+  const multi = others.length > 0 || format === "double" || format === "triple";
+  if (grand.length) {
+    if (multi) upper.push({ key: "grand", rank: 99, title: "Grande finale", matches: grand });
+    else {
+      const final = upper.find((c) => c.key === "final");
+      if (final) final.matches.push(...grand);
+      else upper.push({ key: "final", rank: STAGES.final.order, title: "Finale", matches: grand });
+    }
   }
-  const champion = t.finished ? t.teams.find((x) => x.id === t.winnerTeamId)?.name || null : null;
-  const count = upper.reduce((s, c) => s + c.matches.length, 0) + lower.reduce((s, c) => s + c.matches.length, 0) + (grandFinal ? grand.length : 0) + third.length;
-  return { upper, lower, grandFinal, third, champion, count };
+  const sections = [["upper", upper], ...others.map((k) => [k, sorted(cols[k])])]
+    .filter(([, c]) => c.length)
+    .map(([key, columns]) => layoutSection({ key, title: multi ? SECTION_TITLES[key] : "", columns }));
+  const champion = t.finished ? t.teams.find((x) => x.id === t.winnerTeamId) || null : null;
+  const count = sections.reduce((s, sec) => s + sec.columns.reduce((n, c) => n + c.matches.length, 0), 0) + third.length;
+  return { format, sections, third, champion: champion ? { id: champion.id, name: champion.name } : null, count };
+}
+
+const winnerOf = (box) => (box.teamA.winner ? box.teamA.id : box.teamB.winner ? box.teamB.id : null);
+
+// Liaisons et disposition d'un tableau.
+//   links : { from, to, slot } — le vainqueur de « from » rejoue dans « to », ligne A ou B
+//   pos   : matchId → { col, y } — y en cases ; un match est centré entre ceux qui l'alimentent
+export function layoutSection(section) {
+  const columns = section.columns.map((c) => ({ ...c, matches: [...c.matches] }));
+  const links = [];
+  const target = new Map();
+  columns.forEach((col, ci) => col.matches.forEach((box) => {
+    const w = winnerOf(box);
+    if (!w) return;
+    for (let cj = ci + 1; cj < columns.length; cj += 1) {
+      const next = columns[cj].matches.find((x) => x.teamA.id === w || x.teamB.id === w);
+      if (next) {
+        const link = { from: box.matchId, to: next.matchId, slot: next.teamA.id === w ? "A" : "B" };
+        links.push(link); target.set(box.matchId, link); break;
+      }
+    }
+  }));
+  // ordre des matchs : de droite à gauche, chaque match est placé à côté de celui où son vainqueur rejoue
+  const rankIn = new Map();
+  for (let ci = columns.length - 1; ci >= 0; ci -= 1) {
+    const col = columns[ci];
+    col.matches.sort((a, b) => {
+      const ta = target.get(a.matchId), tb = target.get(b.matchId);
+      const ra = ta ? rankIn.get(ta.to) : Infinity, rb = tb ? rankIn.get(tb.to) : Infinity;
+      if (ra !== rb) return ra - rb;
+      if (ta && tb && ta.slot !== tb.slot) return ta.slot < tb.slot ? -1 : 1;
+      if (ci === columns.length - 1 && (a.index ?? 999) !== (b.index ?? 999)) return (a.index ?? 999) - (b.index ?? 999);
+      return a.order - b.order;
+    });
+    col.matches.forEach((box, i) => rankIn.set(box.matchId, i));
+  }
+  // hauteur : de gauche à droite, centré sur les matchs qui l'alimentent, sans chevauchement
+  const pos = {};
+  const feeders = new Map();
+  links.forEach((l) => feeders.set(l.to, [...(feeders.get(l.to) || []), l.from]));
+  columns.forEach((col, ci) => {
+    let prev = -1;
+    col.matches.forEach((box) => {
+      const ys = (feeders.get(box.matchId) || []).map((id) => pos[id]?.y).filter((y) => y !== undefined);
+      const wanted = ys.length ? ys.reduce((s, y) => s + y, 0) / ys.length : prev + 1;
+      const y = Math.max(wanted, prev + 1);
+      pos[box.matchId] = { col: ci, y };
+      prev = y;
+    });
+  });
+  const height = Math.max(1, ...Object.values(pos).map((p) => p.y + 1));
+  return { ...section, columns, links, pos, height };
 }

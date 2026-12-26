@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { parseStage, stageLabel, buildBracket } from "./bracket.js";
+import { parseStage, stageLabel, buildBracket, bracketFormatOf } from "./bracket.js";
 
 const stage = (label) => parseStage(label).stage;
 
 describe("phase d'un match d'après son étiquette", () => {
   it("phases de groupes", () => {
-    ["Groupe — J1", "Poule A - J3", "Match 7", "", "Jour 2", "Swiss R1"].forEach((l) => expect(stage(l)).toBe("group"));
+    ["Groupe — J1", "Poule A - J3", "Round 2", "Match 7", "", "Jour 2", "Swiss R1"].forEach((l) => expect(stage(l)).toBe("group"));
   });
   it("quarts, demies, finale, huitièmes, avec variantes", () => {
     ["Quart de finale 2", "quarts de finale", "QF3", "Quarter-final 1", "1/4 de finale"].forEach((l) => expect(stage(l)).toBe("qf"));
@@ -24,6 +24,11 @@ describe("phase d'un match d'après son étiquette", () => {
     expect(parseStage("LB R1")).toMatchObject({ stage: "round", side: "lower", round: 1 });
     expect(parseStage("Lower final")).toMatchObject({ stage: "final", side: "lower" });
     expect(parseStage("Winners Final")).toMatchObject({ stage: "final", side: "upper" });
+    expect(parseStage("Upper Round 1")).toMatchObject({ stage: "round", side: "upper", round: 1 });
+    expect(parseStage("Upper Semifinals")).toMatchObject({ stage: "sf", side: "upper" });
+    expect(parseStage("Middle Round 2")).toMatchObject({ stage: "round", side: "middle", round: 2 });
+    expect(parseStage("Mid bracket final")).toMatchObject({ stage: "final", side: "middle" });
+    expect(parseStage("Milieu de tableau — Demi-finale")).toMatchObject({ stage: "sf", side: "middle" });
   });
   it("libellé de la phase reconnue", () => {
     expect(stageLabel(parseStage("Demi-finale 1"))).toBe("Demi-finale");
@@ -34,47 +39,106 @@ describe("phase d'un match d'après son étiquette", () => {
   });
 });
 
-const teams = ["a", "b", "c", "d"].map((id) => ({ id, name: id.toUpperCase(), playerIds: [] }));
+
+const T = ["her", "ef", "liq", "vit", "fut", "fnc", "bbl", "gm"];
+const teams = T.map((id) => ({ id, name: id.toUpperCase(), playerIds: [] }));
 const m = (id, label, a, b, scores, extra = {}) => ({ id, label, teamAId: a, teamBId: b, mapScores: scores.map(([x, y]) => ({ a: x, b: y })), stats: {}, ...extra });
+const W = [[13, 5], [13, 7]], L = [[5, 13], [7, 13]], W21 = [[13, 5], [5, 13], [13, 9]];
+const sec = (br, key) => br.sections.find((s) => s.key === key);
+const colIds = (s) => s.columns.map((c) => c.matches.map((x) => x.matchId));
+
+describe("format de phase finale", () => {
+  it("ancien champ doubleElim et valeur choisie", () => {
+    expect(bracketFormatOf({ format: { doubleElim: true } })).toBe("double");
+    expect(bracketFormatOf({ format: {} })).toBe("auto");
+    expect(bracketFormatOf({ format: { doubleElim: true, bracket: "triple" } })).toBe("triple");
+    expect(bracketFormatOf({ format: { bracket: "nimporte" } })).toBe("auto");
+  });
+});
 
 describe("arbre d'un tournoi", () => {
-  it("simple élimination : colonnes dans l'ordre, matchs triés par numéro, champion", () => {
-    const t = { id: "t", date: "2026-01-01", finished: true, winnerTeamId: "a", teams, matches: [
-      m("g1", "Groupe — J1", "a", "b", [[13, 5]]),
-      m("f", "Grande finale", "a", "c", [[13, 5], [13, 7]]),
-      m("s2", "Demi-finale 2", "c", "d", [[13, 5], [5, 13], [13, 9]]),
-      m("s1", "Demi-finale 1", "a", "b", [], { outcome: "forfeit", winnerTeamId: "a" }),
-      m("p", "Petite finale", "b", "d", [[13, 11], [11, 13]], { outcome: "draw" }),
+  // le tableau de la capture (double élimination à 8 équipes)
+  const capture = { id: "t", finished: true, winnerTeamId: "her", format: { bracket: "double" }, teams, matches: [
+    m("u1", "Upper Round 1", "ef", "her", W), m("u2", "Upper Round 1", "liq", "vit", L),
+    m("l1", "Lower Round 1", "her", "bbl", W), m("l2", "Lower Round 1", "liq", "gm", L),
+    m("us1", "Upper Semifinals", "fut", "ef", W21), m("us2", "Upper Semifinals", "fnc", "vit", L),
+    m("l3", "Lower Round 2", "fnc", "her", [[5, 13], [13, 9], [5, 13]]), m("l4", "Lower Round 2", "ef", "gm", W),
+    m("uf", "Upper Final", "fut", "vit", [[5, 13], [13, 9], [5, 13]]), m("l5", "Lower Round 3", "her", "ef", W21),
+    m("lf", "Lower Final", "fut", "her", [[5, 13], [5, 13], [13, 9], [5, 13]]),
+    m("gf", "Grand Final", "vit", "her", [[13, 5], [5, 13], [5, 13], [13, 9], [5, 13]]),
+  ] };
+
+  it("double élimination : tableaux, colonnes, grande finale au bout du haut de tableau", () => {
+    const br = buildBracket(capture);
+    expect(br.sections.map((s) => [s.key, s.title])).toEqual([["upper", "Haut de tableau"], ["lower", "Bas de tableau"]]);
+    expect(sec(br, "upper").columns.map((c) => c.title)).toEqual(["Tour 1", "Demi-finales", "Finale", "Grande finale"]);
+    expect(sec(br, "lower").columns.map((c) => c.title)).toEqual(["Tour 1", "Tour 2", "Tour 3", "Finale"]);
+    expect(br.champion).toEqual({ id: "her", name: "HER" });
+    expect(br.count).toBe(12);
+  });
+
+  it("liaisons : le vainqueur rejoint son match suivant, sur la bonne ligne", () => {
+    const up = sec(buildBracket(capture), "upper");
+    expect(up.links).toEqual(expect.arrayContaining([
+      { from: "u1", to: "us1", slot: "B" }, { from: "u2", to: "us2", slot: "B" },
+      { from: "us1", to: "uf", slot: "A" }, { from: "us2", to: "uf", slot: "B" }, { from: "uf", to: "gf", slot: "A" },
+    ]));
+    // le vainqueur de la grande finale ne rejoue pas ; le perdant tombe en bas de tableau (pas de ligne)
+    expect(up.links.some((l) => l.from === "gf")).toBe(false);
+  });
+
+  it("disposition en arbre : chaque match est centré entre ceux qui l'alimentent", () => {
+    const low = sec(buildBracket(capture), "lower");
+    expect(colIds(low)).toEqual([["l1", "l2"], ["l3", "l4"], ["l5"], ["lf"]]);
+    expect(low.pos.l1.y).toBe(0); expect(low.pos.l2.y).toBe(1);
+    expect(low.pos.l3.y).toBe(0); expect(low.pos.l4.y).toBe(1);
+    expect(low.pos.l5.y).toBe(0.5); expect(low.pos.lf.y).toBe(0.5);
+    expect(low.height).toBe(2);
+  });
+
+  it("les matchs d'un tour sont réordonnés pour se trouver à côté de leur match suivant", () => {
+    const t = { id: "t", teams, matches: [
+      m("q1", "Quart de finale 1", "her", "ef", W), m("q2", "Quart de finale 2", "liq", "vit", W),
+      m("q3", "Quart de finale 3", "fut", "fnc", W), m("q4", "Quart de finale 4", "bbl", "gm", W),
+      // demies : 1er quart contre 3e, 2e contre 4e
+      m("s1", "Demi-finale 1", "her", "fut", W), m("s2", "Demi-finale 2", "liq", "bbl", W),
+      m("f", "Finale", "her", "liq", W),
+    ] };
+    const up = buildBracket(t).sections[0];
+    expect(up.title).toBe("");
+    expect(colIds(up)).toEqual([["q1", "q3", "q2", "q4"], ["s1", "s2"], ["f"]]);
+    expect([up.pos.s1.y, up.pos.s2.y, up.pos.f.y]).toEqual([0.5, 2.5, 1.5]);
+  });
+
+  it("simple élimination : nul, forfait, 3e place, grande finale fusionnée dans la finale", () => {
+    const t = { id: "t", date: "2026-01-01", teams, matches: [
+      m("g1", "Groupe — J1", "her", "ef", W),
+      m("s1", "Demi-finale 1", "her", "ef", [], { outcome: "forfeit", winnerTeamId: "her" }),
+      m("s2", "Demi-finale 2", "liq", "vit", W21),
+      m("f", "Grande finale", "her", "liq", W),
+      m("p", "Petite finale", "ef", "vit", [[13, 11], [11, 13]], { outcome: "draw" }),
     ] };
     const br = buildBracket(t);
-    expect(br.upper.map((c) => c.title)).toEqual(["Demi-finales", "Finale"]);
-    expect(br.upper[0].matches.map((x) => x.matchId)).toEqual(["s1", "s2"]);
-    expect(br.upper[0].matches[0]).toMatchObject({ outcome: "walkover", teamA: { score: "V", winner: true }, teamB: { score: "FF" } });
-    expect(br.upper[0].matches[1]).toMatchObject({ teamA: { name: "C", score: 2, winner: true }, teamB: { score: 1, winner: false } });
-    expect(br.lower).toEqual([]);
-    expect(br.grandFinal).toBe(null);
+    expect(br.sections[0].columns.map((c) => c.title)).toEqual(["Demi-finales", "Finale"]);
+    expect(br.sections[0].columns[0].matches[0]).toMatchObject({ outcome: "walkover", teamA: { score: "V", winner: true }, teamB: { score: "FF" } });
     expect(br.third[0]).toMatchObject({ outcome: "draw", teamA: { winner: false }, teamB: { winner: false } });
-    expect(br.champion).toBe("A");
+    expect(br.champion).toBe(null);
     expect(br.count).toBe(4);
   });
 
-  it("double élimination : haut, bas de tableau et grande finale à part", () => {
-    const t = { id: "t", teams, matches: [
-      m("u1", "Upper — Demi-finale 1", "a", "b", [[13, 5]]),
-      m("u2", "Upper — Demi-finale 2", "c", "d", [[13, 5]]),
-      m("uf", "Upper final", "a", "c", [[13, 5]]),
-      m("l1", "Lower round 1", "b", "d", [[13, 5]]),
-      m("lf", "Lower final", "c", "b", [[13, 5]]),
-      m("gf", "Grande finale", "a", "c", [[13, 5]]),
-    ] };
-    const br = buildBracket(t);
-    expect(br.upper.map((c) => c.key)).toEqual(["sf", "final"]);
-    expect(br.lower.map((c) => c.title)).toEqual(["Tour 1", "Finale"]);
-    expect(br.grandFinal.matches.map((x) => x.matchId)).toEqual(["gf"]);
-    expect(br.champion).toBe(null);
+  it("le format choisi décide des tableaux : middle bracket, ou tout dans un seul tableau", () => {
+    const matches = [
+      m("u", "Upper final", "her", "ef", W), m("mi", "Middle final", "liq", "vit", W),
+      m("lo", "Lower final", "fut", "fnc", W), m("gf", "Grande finale", "her", "liq", W),
+    ];
+    const keys = (bracket) => buildBracket({ id: "t", teams, matches, format: { bracket } }).sections.map((s) => s.key);
+    expect(keys("triple")).toEqual(["upper", "middle", "lower"]);
+    expect(keys("auto")).toEqual(["upper", "middle", "lower"]);
+    expect(keys("double")).toEqual(["upper", "lower"]);
+    expect(keys("single")).toEqual(["upper"]);
   });
 
   it("aucun match de phase finale", () => {
-    expect(buildBracket({ id: "t", teams, matches: [m("g", "Groupe — J1", "a", "b", [[13, 2]])] }).count).toBe(0);
+    expect(buildBracket({ id: "t", teams, matches: [m("g", "Groupe — J1", "her", "ef", W)] }).count).toBe(0);
   });
 });

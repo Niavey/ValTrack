@@ -12,7 +12,7 @@ import { ModalShell, Field } from "../components/ui.jsx";
 import DataTable from "../components/DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
-import { buildBracket } from "../domain/bracket.js";
+import { buildBracket, BRACKET_FORMATS, BRACKET_FORMAT_TAG, bracketFormatOf } from "../domain/bracket.js";
 import { Bracket } from "../components/Bracket.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
@@ -20,12 +20,23 @@ import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
 import { BackButton, MatchLink, IglBadge, InfoTip, AgentTable, MapNameLink, RecordCard } from "../components/common.jsx";
 import { averageCoverage, coverageColor, ratingFmt, signed } from "../components/format.js";
 
+// format enregistré : doubleElim reste rempli pour les anciennes versions
+const formatPayload = (groups, bracket) => ({ groups, doubleElim: bracket === "double" || bracket === "triple", bracket });
+function BracketFormatField({ value, onChange }) {
+  return (
+    <Field label="Phase finale">
+      <select className="vt-select" style={{ width: "100%" }} value={value} onChange={(e) => onChange(e.target.value)}>
+        {BRACKET_FORMATS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+    </Field>
+  );
+}
 export function CreateTournamentModal({ onClose, onSave }) {
   const [name, setName] = useState("");
   const [type, setType] = useState(TROPHY_TYPES[0]);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [groups, setGroups] = useState(false);
-  const [doubleElim, setDoubleElim] = useState(false);
+  const [bracketFormat, setBracketFormat] = useState("auto");
 
   return (
     <ModalShell title="Nouveau tournoi" onClose={onClose}>
@@ -47,13 +58,10 @@ export function CreateTournamentModal({ onClose, onSave }) {
         <input type="checkbox" checked={groups} onChange={(e) => setGroups(e.target.checked)} />
         <span style={{ fontSize: 14 }}>Phase de poules</span>
       </label>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-        <input type="checkbox" checked={doubleElim} onChange={(e) => setDoubleElim(e.target.checked)} />
-        <span style={{ fontSize: 14 }}>Play-offs à double élimination</span>
-      </label>
+      <BracketFormatField value={bracketFormat} onChange={setBracketFormat} />
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8 }}>
-        Ces cases sont juste des étiquettes affichées sur le tournoi — tu ajoutes ensuite les matchs
-        toi-même, poules comme play-offs, avec l'étiquette de ton choix. La date sert à classer les
+        Tu ajoutes ensuite les matchs toi-même, poules comme play-offs, avec l'étiquette de ton
+        choix : l'arbre de la phase finale est construit d'après ces étiquettes et le format choisi. La date sert à classer les
         tournois dans la liste, même ajoutés dans le désordre.
       </div>
 
@@ -61,7 +69,7 @@ export function CreateTournamentModal({ onClose, onSave }) {
         <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
         <button
           className="vt-btn vt-btn-primary vt-cut-sm"
-          onClick={() => { if (name.trim()) onSave({ id: uid(), name: name.trim(), type, date, format: { groups, doubleElim }, teams: [], matches: [], winnerTeamId: null, finished: false }); }}
+          onClick={() => { if (name.trim()) onSave({ id: uid(), name: name.trim(), type, date, format: formatPayload(groups, bracketFormat), teams: [], matches: [], winnerTeamId: null, finished: false }); }}
         >
           Créer
         </button>
@@ -74,7 +82,7 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
   const [type, setType] = useState(tournament.type);
   const [date, setDate] = useState(tournament.date || "");
   const [groups, setGroups] = useState(tournament.format.groups);
-  const [doubleElim, setDoubleElim] = useState(tournament.format.doubleElim);
+  const [bracketFormat, setBracketFormat] = useState(bracketFormatOf(tournament));
   const [winnerTeamId, setWinnerTeamId] = useState(tournament.winnerTeamId || "");
 
   return (
@@ -97,10 +105,7 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
         <input type="checkbox" checked={groups} onChange={(e) => setGroups(e.target.checked)} />
         <span style={{ fontSize: 14 }}>Phase de poules</span>
       </label>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-        <input type="checkbox" checked={doubleElim} onChange={(e) => setDoubleElim(e.target.checked)} />
-        <span style={{ fontSize: 14 }}>Play-offs à double élimination</span>
-      </label>
+      <BracketFormatField value={bracketFormat} onChange={setBracketFormat} />
 
       {tournament.finished && (
         <Field label="Équipe gagnante">
@@ -119,7 +124,7 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
           className="vt-btn vt-btn-primary vt-cut-sm"
           onClick={() => {
             if (!name.trim()) return;
-            onSave({ name: name.trim(), type, date, format: { groups, doubleElim }, ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) });
+            onSave({ name: name.trim(), type, date, format: formatPayload(groups, bracketFormat), ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) });
           }}
         >
           Enregistrer
@@ -226,7 +231,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
               {tournament.date && <span className="vt-mono" style={{ color: "var(--text-dim)", fontSize: 13 }}>{tournament.date}</span>}
               <span className="vt-display" style={{ color: typeColor, fontSize: 14, fontWeight: 700 }}>{tournament.type}</span>
               {tournament.format.groups && <span className="vt-label">Poules</span>}
-              {tournament.format.doubleElim && <span className="vt-label">Double élim.</span>}
+              {BRACKET_FORMAT_TAG[bracketFormatOf(tournament)] && <span className="vt-label">{BRACKET_FORMAT_TAG[bracketFormatOf(tournament)]}</span>}
               {tournament.finished ? (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--gold)", fontSize: 13 }}>
                   <Crown size={13} /> Terminé — {tournament.teams.find((t) => t.id === tournament.winnerTeamId)?.name}
