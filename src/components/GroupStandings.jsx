@@ -1,9 +1,9 @@
 // Tables de la phase de groupes d'un tournoi (une par poule) : barre verte pour les qualifiées,
 // rouge pour les éliminées, logo, nom et pays, bilan, maps, rounds et différence de rounds.
-import { getLogo, countryLabel } from "../domain/stats.js";
+import { getLogo } from "../domain/stats.js";
 import { GROUP_POINTS } from "../domain/groups.js";
 import { ExportButton } from "./ExportButton.jsx";
-import { CountryFlag } from "./common.jsx";
+import { TeamNation } from "./TeamNation.jsx";
 
 const signed = (v) => (v > 0 ? `+${v}` : String(v));
 const diffColor = (v) => (v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text-dim)");
@@ -15,7 +15,7 @@ const STATUS = {
 const EXPORT_COLUMNS = [
   { label: "Rang", value: (r) => r.rank },
   { label: "Équipe", value: (r) => r.name },
-  { label: "Pays", value: (r) => countryLabel(r.country) || "" },
+  { label: "Pays / région", value: (r) => r.nation?.label || "" },
   { label: "Joués", value: (r) => r.played },
   { label: "Victoires", value: (r) => r.wins },
   { label: "Nuls", value: (r) => r.draws },
@@ -59,7 +59,6 @@ function GroupTable({ group, teamLogos, onOpenTeam, exportName }) {
             {group.rows.map((r) => {
               const logo = getLogo(teamLogos, r.name);
               const status = STATUS[r.status];
-              const country = countryLabel(r.country);
               return (
                 <tr key={r.teamId} title={status?.label} style={{ borderBottom: sep }}>
                   <td style={{ padding: "8px clamp(6px, 1.6vw, 12px)", maxWidth: 0, width: "100%", boxShadow: status ? `inset 4px 0 0 ${status.color}` : undefined }}>
@@ -71,11 +70,7 @@ function GroupTable({ group, teamLogos, onOpenTeam, exportName }) {
                           <button type="button" className="vt-link" onClick={() => onOpenTeam(r.teamId)}
                             style={{ display: "block", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700, fontSize: 14, textAlign: "left", color: "var(--steel)" }}>{r.name}</button>
                         ) : <span style={{ fontWeight: 700, fontSize: 14 }}>{r.name}</span>}
-                        {country && (
-                          <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-dim)", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            <CountryFlag code={r.country} style={{ fontSize: 11 }} />{country}
-                          </span>
-                        )}
+                        <TeamNation nation={r.nation} />
                       </span>
                     </span>
                   </td>

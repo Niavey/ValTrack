@@ -18,6 +18,8 @@ import { PhasesEditor } from "../components/PhasesEditor.jsx";
 import { Bracket } from "../components/Bracket.jsx";
 import { buildGroupStandings } from "../domain/groups.js";
 import { GroupStandings } from "../components/GroupStandings.jsx";
+import { buildSwissStandings } from "../domain/swiss.js";
+import { SwissStandings } from "../components/SwissStandings.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
 import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
@@ -199,9 +201,10 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
   const [requestedTab, setTab] = usePageTab("tournament");
   const bracket = useMemo(() => buildBracket(tournament), [tournament]);
   const groups = useMemo(() => buildGroupStandings(tournament, players), [tournament, players]);
+  const swiss = useMemo(() => buildSwissStandings(tournament, players), [tournament, players]);
   // onglet Phases seulement s'il y a des matchs de poule ou de phase finale
   const configured = hasConfiguredPhases(tournament);
-  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || configured || bracket.count > 0 || groups.length > 0);
+  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || configured || bracket.count > 0 || groups.length > 0 || !!swiss);
   const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
@@ -391,7 +394,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
       {tab === "bracket" && (
-        <TournamentPhasesTab tournament={tournament} groups={groups} bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
+        <TournamentPhasesTab tournament={tournament} groups={groups} swiss={swiss} bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
           const team = tournament.teams.find((x) => x.id === teamId);
           if (team) onOpenTeam(orgKeyOf(team));
         } : undefined} />
@@ -504,10 +507,12 @@ function PhaseHeading({ index, phase }) {
     </div>
   );
 }
-function TournamentPhasesTab({ tournament, groups, bracket, teamLogos, onOpenTeam }) {
+function TournamentPhasesTab({ tournament, groups, swiss, bracket, teamLogos, onOpenTeam }) {
   const empty = (text) => <div className="vt-panel vt-cut-sm" style={{ padding: 14, fontSize: 13, color: "var(--text-dim)", marginBottom: 24 }}>{text}</div>;
+  const swissView = swiss && <SwissStandings swiss={swiss} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={tournament.name} />;
   if (!hasConfiguredPhases(tournament)) {
     return (<>
+      {swiss && (<><div className="vt-label" style={{ marginBottom: 8 }}>Phase suisse</div>{swissView}</>)}
       {groups.length > 0 && <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} />}
       {bracket.count > 0 && (<>
         {groups.length > 0 && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
@@ -515,11 +520,16 @@ function TournamentPhasesTab({ tournament, groups, bracket, teamLogos, onOpenTea
       </>)}
     </>);
   }
-  const swissMatches = (tournament.matches || []).filter((m) => parseStage(m.label).stage === "swiss");
   const phases = phasesOf(tournament);
   const has = (type) => phases.some((p) => p.type === type);
   // matchs saisis pour une phase qui n'est plus dans la liste : toujours affichés, à la fin
   const orphans = (<>
+    {!has("swiss") && swiss && (
+      <section style={{ marginBottom: 12 }}>
+        <div className="vt-label" style={{ margin: "4px 0 8px", color: "var(--gold)" }}>Matchs de phase suisse (phase absente des réglages du tournoi)</div>
+        {swissView}
+      </section>
+    )}
     {!has("groups") && groups.length > 0 && (
       <section style={{ marginBottom: 12 }}>
         <div className="vt-label" style={{ margin: "4px 0 8px", color: "var(--gold)" }}>Matchs de poule (phase absente des réglages du tournoi)</div>
@@ -539,9 +549,8 @@ function TournamentPhasesTab({ tournament, groups, bracket, teamLogos, onOpenTea
       {phase.type === "groups" && (groups.length > 0
         ? <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} heading={null} />
         : empty("Aucun match de poule pour l'instant : ajoute un match avec la phase « Phase de groupes » (« Poule A — J1 »…)."))}
-      {phase.type === "swiss" && empty(swissMatches.length
-        ? `${swissMatches.length} match${swissMatches.length > 1 ? "s" : ""} de phase suisse saisi${swissMatches.length > 1 ? "s" : ""}. Le tableau suisse (bilans, qualifiées, éliminées) sera affiché ici.`
-        : "Aucun match de phase suisse pour l'instant : ajoute un match avec la phase « Phase suisse · Ronde » (« Suisse — Ronde 1 »…).")}
+      {phase.type === "swiss" && (swiss ? swissView
+        : empty("Aucun match de phase suisse pour l'instant : ajoute un match avec la phase « Phase suisse · Ronde » (« Suisse — Ronde 1 »…)."))}
       {phase.type === "bracket" && (bracket.count > 0
         ? <Bracket bracket={bracket} teamLogos={teamLogos} />
         : empty("Aucun match d'élimination pour l'instant : l'arbre se construit à mesure que tu ajoutes les matchs (« Demi-finale 1 », « Upper Round 1 »…)."))}
