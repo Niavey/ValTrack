@@ -48,6 +48,12 @@ function GroupTable({ group, teamLogos, onOpenTeam, exportName, storageKey }) {
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
                   <span className="vt-display" style={{ fontWeight: 700, fontSize: 15, textTransform: "uppercase" }}>{group.title}</span>
                   {exportName && <ExportButton name={`${exportName} ${group.title}`} columns={EXPORT_COLUMNS} rows={group.rows} label="" style={{ padding: "3px 6px" }} />}
+                  {group.progress && group.progress.expected > 0 && (
+                    <span className="vt-mono" title="Matchs joués / matchs prévus (chacun contre chacun)"
+                      style={{ fontSize: 11, fontWeight: 400, color: group.progress.played > group.progress.expected ? "var(--gold)" : "var(--text-dim)", whiteSpace: "nowrap" }}>
+                      {group.progress.played}/{group.progress.expected}
+                    </span>
+                  )}
                 </span>
               </th>
               {th("Rec", hasDraws ? "Bilan : victoires – nuls – défaites" : "Bilan : victoires – défaites")}

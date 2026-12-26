@@ -8,6 +8,7 @@ import { buildBracket } from "./bracket.js";
 import { buildGslGroups } from "./gsl.js";
 import { buildGauntlet } from "./gauntlet.js";
 import { matchCardData } from "./matchCard.js";
+import { checkMatches, checkRoundRobin, checkSwiss, checkBracket, checkGauntlet } from "./formatChecks.js";
 import { sortTournamentMatches } from "./matchOrder.js";
 
 // identifiants des matchs réellement affichés par une vue (les matchs en trop d'un groupe GSL
@@ -48,17 +49,31 @@ export function buildPhaseViews(t, players = []) {
     const scoped = { ...t, matches };
     const nextTeams = teamsIn(byPhase.slice(index + 1).flat());
     const base = { index, phase, heading: phaseHeading(phase, index), detail: phaseDetail(phase), matchCount: matches.length };
+    // issues : avertissements du contrôle des formats (les groupes GSL ont les leurs, par groupe)
     if (phase.type === "groups" && phase.mode === "gsl") {
-      return { ...base, kind: "gsl", data: matches.length ? buildGslGroups(scoped, players, { qualifiers: phase.qualifiers ?? 2, nextTeams }) : [] };
+      const data = matches.length ? buildGslGroups(scoped, players, { qualifiers: phase.qualifiers ?? 2, nextTeams }) : [];
+      return { ...base, kind: "gsl", data, issues: [], issueCount: data.reduce((n, g) => n + g.issues.length, 0) };
     }
     if (phase.type === "groups") {
-      return { ...base, kind: "groups", data: buildGroupStandings(scoped, players, { scoped: true, qualifiers: phase.qualifiers, nextTeams }) };
+      const { issues, progress } = checkRoundRobin(t, phase, matches);
+      const data = buildGroupStandings(scoped, players, { scoped: true, qualifiers: phase.qualifiers, nextTeams })
+        .map((g) => ({ ...g, progress: progress.get(g.pool) || null }));
+      return { ...base, kind: "groups", data, issues, issueCount: issues.length };
     }
-    if (phase.type === "swiss") return { ...base, kind: "swiss", data: buildSwissStandings(scoped, players, { scoped: true, phase }) };
-    if (phase.elimination === "gauntlet") return { ...base, kind: "gauntlet", data: buildGauntlet(scoped) };
+    if (phase.type === "swiss") {
+      const issues = checkSwiss(t, phase, matches);
+      return { ...base, kind: "swiss", data: buildSwissStandings(scoped, players, { scoped: true, phase }), issues, issueCount: issues.length };
+    }
+    if (phase.elimination === "gauntlet") {
+      const data = buildGauntlet(scoped);
+      const issues = checkGauntlet(t, data, matches);
+      return { ...base, kind: "gauntlet", data, issues, issueCount: issues.length };
+    }
     // vainqueur de la phase : celui de sa finale, sauf pour la dernière phase d'un tournoi terminé
     const last = index === phases.length - 1;
-    return { ...base, kind: "bracket", data: buildBracket(scoped, phase.elimination, { phaseWinner: !(last && t.finished) }) };
+    const data = buildBracket(scoped, phase.elimination, { phaseWinner: !(last && t.finished) });
+    const issues = checkBracket(t, phase, matches, data);
+    return { ...base, kind: "bracket", data, issues, issueCount: issues.length };
   });
   const of = (type) => orphans.filter((m) => labelType(m.label) === type);
   const orphanT = (type) => ({ ...t, matches: of(type) });
@@ -72,5 +87,5 @@ export function buildPhaseViews(t, players = []) {
     ...shownMatchIds("groups", orphanViews.groups), ...shownMatchIds("swiss", orphanViews.swiss), ...shownMatchIds("bracket", orphanViews.bracket),
   ];
   // matchs d'une phase supprimée : jamais affichés par une vue, donc « non classés »
-  return { phases: views, orphans: orphanViews, lostCount: lostMatches.length, ...matchCoverage(t, shown) };
+  return { phases: views, orphans: orphanViews, lostCount: lostMatches.length, matchIssues: checkMatches(t), ...matchCoverage(t, shown) };
 }

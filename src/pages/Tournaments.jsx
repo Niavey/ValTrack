@@ -13,7 +13,7 @@ import DataTable from "../components/DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
 import { buildBracket, parseStage, stageLabel } from "../domain/bracket.js";
-import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags, withPhaseIds, attachMatchesToPhases } from "../domain/phases.js";
+import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags, withPhaseIds, attachMatchesToPhases, phaseName } from "../domain/phases.js";
 import { buildPhaseViews, legacyCoverage } from "../domain/phaseViews.js";
 import { Collapsible, MatchList } from "../components/MatchList.jsx";
 import { GslGroups, Gauntlet } from "../components/PhaseViews.jsx";
@@ -525,6 +525,21 @@ function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
   );
 }
 // onglet Phases : une section par phase réglée, dans l'ordre ; sinon poules puis arbre d'après les étiquettes
+// avertissements d'une phase (contrôle des formats) : les 4 premiers, les autres sur demande
+function IssueList({ issues }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? issues : issues.slice(0, 4);
+  return (
+    <div role="alert" style={{ fontSize: 12, color: "var(--gold)", margin: "-4px 0 10px", display: "grid", gap: 3 }}>
+      {shown.map((text) => <span key={text}>⚠ {text}</span>)}
+      {issues.length > 4 && (
+        <button type="button" className="vt-link" onClick={() => setAll(!all)} style={{ justifySelf: "start", background: "none", border: "none", padding: 0, fontSize: 12, cursor: "pointer", color: "var(--steel)" }}>
+          {all ? "Réduire" : `Voir les ${issues.length - 4} autres`}
+        </button>
+      )}
+    </div>
+  );
+}
 function PhaseHeading({ heading, detail }) {
   return (
     <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", margin: "4px 0 10px" }}>
@@ -585,11 +600,25 @@ function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, t
   // matchs dont l'étiquette ne correspond à aucune phase réglée : toujours affichés, à la fin
   const orphanTitle = (text) => <div className="vt-label" style={{ margin: "4px 0 8px", color: "var(--gold)" }}>{text}</div>;
   // la phase la plus récente en haut
+  // récapitulatif du contrôle des formats
+  const issueTotal = phaseViews.matchIssues.length + phases.reduce((n, v) => n + v.issueCount, 0);
+  const checks = issueTotal > 0 && (
+    <section className="vt-panel vt-cut-sm" style={{ padding: "12px 14px", marginBottom: 18 }}>
+      <div style={{ fontSize: 13, color: "var(--gold)", marginBottom: phaseViews.matchIssues.length ? 6 : 0 }}>
+        ⚠ {issueTotal} point{issueTotal > 1 ? "s" : ""} à vérifier dans le format du tournoi
+        {phases.some((v) => v.issueCount) && <> : {phases.filter((v) => v.issueCount).map((v) => `${phaseName(v.phase, v.index)} (${v.issueCount})`).join(", ")}</>}.
+        <span style={{ color: "var(--text-dim)" }}> Simples avertissements : rien n'est bloqué ni modifié.</span>
+      </div>
+      {phaseViews.matchIssues.length > 0 && <IssueList issues={phaseViews.matchIssues} />}
+    </section>
+  );
   return (<>
+    {checks}
     {unclassified}
     {[...phases].reverse().map((v) => (
       <section key={v.index} style={{ marginBottom: 12 }}>
         <PhaseHeading heading={v.heading} detail={v.detail} />
+        {v.issues.length > 0 && <IssueList issues={v.issues} />}
         {content(v)}
       </section>
     ))}
