@@ -229,7 +229,7 @@ export function RoleBadge({ role }) {
 // Tableau des agents (page Agents et onglet Agents d'un tournoi)
 export function AgentTable({ overview, rows = overview.agents, teamLogos, nameOf, onOpen, footer, empty, nameExtra, rowStyle, face, exportName = "agents" }) {
   return (
-    <DataTable label="Agents" exportName={exportName} rows={rows} rowKey={(a) => a.agent} onRowClick={(a) => onOpen(a.agent)} minWidth={760}
+    <DataTable label="Agents" columnsId="agents" exportName={exportName} rows={rows} rowKey={(a) => a.agent} onRowClick={(a) => onOpen(a.agent)} minWidth={760}
       initialSort={{ key: "pickRate", dir: "desc" }} footer={footer} empty={empty} rowStyle={rowStyle}
       columns={[
         { key: "agent", label: "Agent", defaultDir: "asc", render: (a) => (
@@ -327,7 +327,7 @@ export function MatchHistoryTab({ rows, mode, teamLogos, exportName = null }) {
           {shown.length} match{shown.length > 1 ? "s" : ""}{record.wins + record.draws + record.losses ? ` · ${recordText(record)}${winRate !== null ? ` (${Math.round(winRate * 100)} %)` : ""}` : ""}
         </span>
       </div>
-      <DataTable label="Historique des matchs" exportName={exportName || "historique-matchs"} rows={shown} rowKey={(r) => r.matchId} initialSort={{ key: "seq", dir: "desc" }}
+      <DataTable label="Historique des matchs" columnsId={`historique-${mode}`} exportName={exportName || "historique-matchs"} rows={shown} rowKey={(r) => r.matchId} initialSort={{ key: "seq", dir: "desc" }}
         onRowClick={(r) => navigate({ name: "match", id: r.matchId })} minWidth={mode === "player" ? 1100 : 900}
         empty="Aucun match ne correspond à ces filtres." columns={columns} />
     </div>

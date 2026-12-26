@@ -30,7 +30,7 @@ export function MapsView({ tournaments, gameDataVersion, settingsEnabled, onAddM
         Jouée = part des {overview.playedTotal} maps jouées (avec un nom). Pick, ban et decider = part des {overview.vetoMatches} match{overview.vetoMatches > 1 ? "s" : ""} où
         le veto a été saisi (choix « Pick » de chaque map et « Bans » dans la fenêtre d'un match).
       </InfoTip>
-      <DataTable label="Maps" exportName="maps" rows={overview.maps} rowKey={(m) => m.map} onRowClick={(m) => onOpenMap(m.map)} minWidth={860}
+      <DataTable label="Maps" columnsId="maps" exportName="maps" rows={overview.maps} rowKey={(m) => m.map} onRowClick={(m) => onOpenMap(m.map)} minWidth={860}
         rowStyle={(m) => ({ opacity: m.played || m.bans ? 1 : 0.55 })}
         columns={[
           { key: "map", label: "Map", defaultDir: "asc", render: (m) => (<>
