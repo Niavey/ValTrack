@@ -367,16 +367,22 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
         <div style={{ gridColumn: "1 / -1" }}><Field label="Phase">
-          <div style={{ display: "flex", gap: 6, maxWidth: 420 }}>
+          <div style={{ display: "flex", gap: 6, maxWidth: 480 }}>
             <select className="vt-select" style={{ flex: 1, minWidth: 0 }} value={phaseOptionList.some((o) => o.id === phase.id) ? phase.id : ""}
-              onChange={(e) => { if (e.target.value) setLabel(phaseLabel(e.target.value, phase.id === e.target.value ? phase.n : null)); }}>
+              onChange={(e) => { if (e.target.value) setLabel(phaseLabel(e.target.value, phase.id === e.target.value ? phase.n : null, phase.pool)); }}>
               <option value="">{label.trim() ? "Autre (étiquette libre)" : "Choisir…"}</option>
               {phaseOptionList.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
             </select>
+            {phase.id === "group" && (
+              <select className="vt-select" style={{ width: 104 }} aria-label="Poule" value={phase.pool || ""} onChange={(e) => setLabel(phaseLabel("group", phase.n, e.target.value))}>
+                <option value="">Sans poule</option>
+                {["A", "B", "C", "D", "E", "F", "G", "H"].map((l) => <option key={l} value={l}>Poule {l}</option>)}
+              </select>
+            )}
             {phaseOption?.numbered && (
               <input className="vt-input" type="number" min="1" style={{ width: 64 }} aria-label={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match"}
                 title={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match (facultatif)"} placeholder={phaseOption.numbered === "round" ? "Tour" : "N°"}
-                value={phase.n ?? ""} onChange={(e) => setLabel(phaseLabel(phase.id, e.target.value))} />
+                value={phase.n ?? ""} onChange={(e) => setLabel(phaseLabel(phase.id, e.target.value, phase.pool))} />
             )}
           </div>
           <Note style={{ marginTop: 4 }}>Remplit l'étiquette ; tu peux aussi l'écrire à la main.</Note>

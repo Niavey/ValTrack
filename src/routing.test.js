@@ -49,6 +49,7 @@ describe("onglets et période dans l'adresse", () => {
     ].forEach((v) => expect(hashToView(viewToHash(v))).toEqual(v));
   });
   it("anciennes adresses et onglet inconnu", () => {
+    expect(hashToView("#/tournoi/t1/phase-finale")).toEqual({ name: "tournament", id: "t1", tab: "bracket" });
     expect(hashToView("#/joueur/nova0")).toEqual({ name: "player", id: "nova0" });
     expect(hashToView("#/joueur/nova0/nimporte")).toEqual({ name: "player", id: "nova0" });
     expect(hashToView("#/equipe/org_drx/apercu")).toEqual({ name: "team", key: "org_drx" });

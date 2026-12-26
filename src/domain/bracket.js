@@ -185,7 +185,7 @@ export function layoutSection(section) {
 // ---------- choix de la phase dans l'éditeur de match ----------
 // id → { title (menu), numbered: "round" (n° de tour, obligatoire) | "match" (n° du match, facultatif) | null, make(n) }
 const PHASES = {
-  group: { title: "Phase de groupes", numbered: "match", make: (n) => (n ? `Groupe — J${n}` : "Groupe") },
+  group: { title: "Phase de groupes", numbered: "match", make: (n, pool) => `${pool ? `Poule ${pool}` : "Groupe"}${n ? ` — J${n}` : ""}` },
   r16: { title: "Huitièmes de finale", numbered: "match", make: (n) => `Huitième de finale${n ? ` ${n}` : ""}` },
   qf: { title: "Quarts de finale", numbered: "match", make: (n) => `Quart de finale${n ? ` ${n}` : ""}` },
   sf: { title: "Demi-finales", numbered: "match", make: (n) => `Demi-finale${n ? ` ${n}` : ""}` },
@@ -212,9 +212,16 @@ export function phaseOptions(format) {
 }
 
 // étiquette produite par une phase et un numéro
-export function phaseLabel(id, n) {
+export function phaseLabel(id, n, pool = "") {
   const num = Number(n) > 0 ? Math.floor(Number(n)) : null;
-  return PHASES[id] ? PHASES[id].make(num) : "";
+  return PHASES[id] ? PHASES[id].make(num, pool) : "";
+}
+
+// lettre de poule écrite dans l'étiquette (« Poule A », « Groupe B », « Group C ») ; "" si aucune
+export const GROUP_WORDS = /\b(poules?|groupes?|groups?|pools?)\b/;
+export function poolLetter(label) {
+  const m = normalize(label).match(/\b(?:poules?|groupes?|groups?|pools?)\s+([a-h])\b/);
+  return m ? m[1].toUpperCase() : "";
 }
 
 // phase du menu correspondant à une étiquette : { id, n } — id null si aucune phase du menu ne correspond
@@ -222,7 +229,7 @@ export function phaseOf(label) {
   const p = parseStage(label);
   if (p.stage === "group") {
     const day = normalize(label).match(/\bj(?:our)?\s?(\d+)\b/);
-    return { id: "group", n: day ? Number(day[1]) : null };
+    return { id: "group", n: day ? Number(day[1]) : null, pool: poolLetter(label) };
   }
   if (p.stage === "third") return { id: "third", n: null };
   if (p.grand) return { id: "grand", n: null };

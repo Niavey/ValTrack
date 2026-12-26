@@ -159,6 +159,8 @@ describe("choix de la phase dans l'éditeur", () => {
     expect(phaseLabel("upper-round", null)).toBe("Upper Round 1");
     expect(phaseLabel("lower-round", 3)).toBe("Lower Round 3");
     expect(phaseLabel("group", 4)).toBe("Groupe — J4");
+    expect(phaseLabel("group", 2, "C")).toBe("Poule C — J2");
+    expect(phaseLabel("group", null, "A")).toBe("Poule A");
     expect(phaseLabel("inconnu", 1)).toBe("");
     for (const o of phaseOptions("auto")) {
       [null, 2].forEach((n) => expect(phaseOf(phaseLabel(o.id, n)).id).toBe(o.id));
@@ -168,8 +170,9 @@ describe("choix de la phase dans l'éditeur", () => {
     expect(phaseOf("Demi-finale 2")).toEqual({ id: "sf", n: 2 });
     expect(phaseOf("Lower Round 3")).toEqual({ id: "lower-round", n: 3 });
     expect(phaseOf("Grand Final")).toEqual({ id: "grand", n: null });
-    expect(phaseOf("Groupe — J5")).toEqual({ id: "group", n: 5 });
-    expect(phaseOf("Poule A")).toEqual({ id: "group", n: null });
+    expect(phaseOf("Groupe — J5")).toEqual({ id: "group", n: 5, pool: "" });
+    expect(phaseOf("Poule A")).toEqual({ id: "group", n: null, pool: "A" });
+    expect(phaseOf("Poule B — J2")).toEqual({ id: "group", n: 2, pool: "B" });
     expect(phaseOf("Lower Quarterfinal 1")).toEqual({ id: null, n: null });
   });
 });

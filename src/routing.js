@@ -23,8 +23,10 @@ const DETAILS = {
 export const PAGE_TABS = {
   player: [["profile", "profil", "Profil"], ["performance", "performances", "Performances"], ["matches", "matchs", "Matchs"], ["records", "records", "Records"]],
   team: [["overview", "apercu", "Aperçu"], ["players", "joueurs", "Joueurs"], ["performance", "performances", "Performances"], ["matches", "matchs", "Matchs"], ["history", "histoire", "Histoire"], ["best", "meilleurs-5", "Meilleurs 5"]],
-  tournament: [["overview", "apercu", "Aperçu"], ["matches", "matchs", "Matchs"], ["bracket", "phase-finale", "Phase finale"], ["players", "joueurs", "Joueurs"], ["teams", "equipes", "Équipes"], ["agents", "agents", "Agents"], ["maps", "maps", "Maps"], ["records", "records", "Records"]],
+  tournament: [["overview", "apercu", "Aperçu"], ["matches", "matchs", "Matchs"], ["bracket", "phases", "Phases"], ["players", "joueurs", "Joueurs"], ["teams", "equipes", "Équipes"], ["agents", "agents", "Agents"], ["maps", "maps", "Maps"], ["records", "records", "Records"]],
 };
+// anciennes adresses d'onglets encore acceptées
+const TAB_ALIASES = { "phase-finale": "phases" };
 // Pages qui ont une période d'analyse
 export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team", "compare"]);
 
@@ -83,7 +85,8 @@ function pathToView(path) {
   if (detail && rawValue) {
     const view = { name: detail[0], [detail[1][1]]: decode(rawValue) };
     // onglet inconnu : onglet par défaut
-    const tab = PAGE_TABS[detail[0]]?.find(([, slug]) => slug === decode(rawTab || ""));
+    const slug = TAB_ALIASES[decode(rawTab || "")] || decode(rawTab || "");
+    const tab = PAGE_TABS[detail[0]]?.find(([, s]) => s === slug);
     if (tab && tab[0] !== defaultTab(detail[0])) view.tab = tab[0];
     return view;
   }
