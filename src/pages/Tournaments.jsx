@@ -14,7 +14,7 @@ import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
 import { buildBracket, parseStage, stageLabel } from "../domain/bracket.js";
 import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags, withPhaseIds, attachMatchesToPhases, phaseName } from "../domain/phases.js";
-import { buildPhaseViews, legacyCoverage } from "../domain/phaseViews.js";
+import { buildPhaseViews, legacyCoverage, hasPhasesContent, phaseChoices, pickPhaseChoice } from "../domain/phaseViews.js";
 import { Collapsible, MatchList } from "../components/MatchList.jsx";
 import { GslGroups, Gauntlet } from "../components/PhaseViews.jsx";
 import { PhasesEditor } from "../components/PhasesEditor.jsx";
@@ -25,7 +25,7 @@ import { buildSwissStandings } from "../domain/swiss.js";
 import { SwissStandings } from "../components/SwissStandings.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
-import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
+import { useCanEdit, usePageTab, useNavigate, useViewParam } from "../components/context.jsx";
 import { BackButton, MatchLink, IglBadge, InfoTip, AgentTable, MapNameLink, RecordCard } from "../components/common.jsx";
 import { averageCoverage, coverageColor, ratingFmt, signed } from "../components/format.js";
 
@@ -219,23 +219,20 @@ const TOURNAMENT_TABS = [
 export function TournamentDetail({ tournament, tournaments, players, agentPlays = [], teamLogos, onBack, onOpenPlayer, onOpenTeam, onOpenQuality, onAddTeam, onEditTeam, onAddMatch, onEditMatch, onApplyMatch, onFinish, onEditInfo, onToggleEliminated, onMoveMatch }) {
   const canEdit = useCanEdit();
   const [requestedTab, setTab] = usePageTab("tournament");
-  const bracket = useMemo(() => buildBracket(tournament), [tournament]);
-  const groups = useMemo(() => buildGroupStandings(tournament, players), [tournament, players]);
-  const swiss = useMemo(() => buildSwissStandings(tournament, players), [tournament, players]);
-  const moves = useMemo(() => moveAbility(tournament), [tournament]);
-  const phaseViews = useMemo(() => (hasConfiguredPhases(tournament) ? buildPhaseViews(tournament, players) : null), [tournament, players]);
-  // onglet Phases seulement s'il y a des matchs de poule ou de phase finale
-  const configured = hasConfiguredPhases(tournament);
-  const hasPhasesTab = configured || bracket.count > 0 || groups.length > 0 || !!swiss;
+  // onglet Phases seulement s'il a quelque chose à montrer (simple lecture des étiquettes) ;
+  // les arbres, poules et phases ne sont calculés qu'à l'ouverture de l'onglet
+  const hasPhasesTab = useMemo(() => hasPhasesContent(tournament), [tournament]);
   // tournoi terminé : un visiteur consulte les matchs dans l'onglet Phases (qui les montre tous,
   // classés ou non) ; un éditeur garde l'onglet Matchs (ordre, ajout aux stats carrière)
   const hideMatches = tournament.finished && hasPhasesTab && !canEdit;
   const tabs = TOURNAMENT_TABS.filter(([id]) => (id !== "bracket" || hasPhasesTab) && (id !== "matches" || !hideMatches));
   const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
-  const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
-  const completeness = averageCoverage(quality);
-  const toComplete = new Set(quality.issues.map((i) => i.matchId)).size;
+  // calculs propres à un onglet : seulement quand il est affiché
+  const quality = useMemo(() => (tab === "overview" ? computeDataQuality([tournament]) : null), [tab, tournament]);
+  const completeness = quality ? averageCoverage(quality) : null;
+  const toComplete = quality ? new Set(quality.issues.map((i) => i.matchId)).size : 0;
+  const moves = useMemo(() => (tab === "matches" ? moveAbility(tournament) : new Map()), [tab, tournament]);
   return (
     <div>
       <BackButton fallbackLabel="Tournois" onFallback={onBack} style={{ marginBottom: 16 }} />
@@ -420,7 +417,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
       {tab === "bracket" && (
-        <TournamentPhasesTab tournament={tournament} phaseViews={phaseViews} groups={groups} swiss={swiss} bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
+        <TournamentPhasesTab tournament={tournament} players={players} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
           const team = tournament.teams.find((x) => x.id === teamId);
           if (team) onOpenTeam(orgKeyOf(team));
         } : undefined} />
@@ -525,6 +522,26 @@ function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
   );
 }
 // onglet Phases : une section par phase réglée, dans l'ordre ; sinon poules puis arbre d'après les étiquettes
+// navigation de l'onglet Phases : une puce par phase (nom, format, matchs, avertissements) + « Toutes »
+function PhaseNav({ choices, value, onChange }) {
+  const chip = (key, label, detail, extra) => {
+    const active = value === key;
+    return (
+      <button key={key} type="button" aria-pressed={active} onClick={() => onChange(key)} className="vt-cut-sm"
+        style={{ flex: "0 0 auto", display: "grid", gap: 2, textAlign: "left", padding: "7px 12px", cursor: "pointer", background: active ? "var(--panel-raised)" : "transparent", border: `1px solid ${active ? "var(--red)" : "var(--line)"}`, color: "var(--text)" }}>
+        <span className="vt-display" style={{ fontSize: 13, fontWeight: 700, textTransform: "uppercase", whiteSpace: "nowrap" }}>{label}{extra}</span>
+        {detail && <span style={{ fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}>{detail}</span>}
+      </button>
+    );
+  };
+  return (
+    <nav aria-label="Phases du tournoi" style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, marginBottom: 16 }}>
+      {choices.map((c) => chip(c.key, c.label, `${c.detail} · ${c.matchCount} match${c.matchCount > 1 ? "s" : ""}`,
+        c.issueCount > 0 && <span title={`${c.issueCount} point(s) à vérifier`} style={{ marginLeft: 6, color: "var(--gold)" }}>⚠ {c.issueCount}</span>))}
+      {chip("all", "Toutes", "toutes les phases")}
+    </nav>
+  );
+}
 // avertissements d'une phase (contrôle des formats) : les 4 premiers, les autres sur demande
 function IssueList({ issues }) {
   const [all, setAll] = useState(false);
@@ -555,8 +572,20 @@ const EMPTY_TEXT = {
   bracket: "Aucun match d'élimination pour l'instant : l'arbre se construit à mesure que tu ajoutes les matchs de cette phase (« Demi-finale 1 », « Upper Round 1 »…).",
   gauntlet: "Aucun match pour l'instant : ajoute les matchs de l'échelle dans l'ordre (« Match 1 », « Match 2 »…).",
 };
-function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, teamLogos, onOpenTeam }) {
-  const coverage = useMemo(() => phaseViews || legacyCoverage(tournament, { groups, swiss, bracket }), [phaseViews, tournament, groups, swiss, bracket]);
+function TournamentPhasesTab({ tournament, players, teamLogos, onOpenTeam }) {
+  // phases réglées : une vue par phase ; sinon l'ancien affichage (arbre, poules, suisse d'après les étiquettes)
+  const phaseViews = useMemo(() => (hasConfiguredPhases(tournament) ? buildPhaseViews(tournament, players) : null), [tournament, players]);
+  const legacy = useMemo(() => (phaseViews ? null : {
+    bracket: buildBracket(tournament), groups: buildGroupStandings(tournament, players), swiss: buildSwissStandings(tournament, players),
+  }), [phaseViews, tournament, players]);
+  const { bracket, groups, swiss } = legacy || {};
+  const coverage = useMemo(() => phaseViews || legacyCoverage(tournament, legacy), [phaseViews, tournament, legacy]);
+  // navigation : une puce par phase (la plus récente d'abord) ; choix gardé au retour d'un match
+  const choices = useMemo(() => phaseChoices(phaseViews, legacy), [phaseViews, legacy]);
+  const [storedChoice, setChoice] = useViewParam("phase");
+  const choice = pickPhaseChoice(choices, storedChoice);
+  const showAll = choice === "all";
+  const nav = choices.length > 1 && <PhaseNav choices={choices} value={choice} onChange={setChoice} />;
   // matchs affichés par aucune phase (étiquette non reconnue, match en trop d'un groupe) : en haut, signalés
   const unclassified = coverage.unclassified.length > 0 && (
     <section className="vt-panel vt-cut-sm" style={{ padding: "12px 14px", marginBottom: 18, borderColor: "var(--gold)" }}>
@@ -578,14 +607,16 @@ function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, t
   const swissView = (data) => <SwissStandings swiss={data} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={tournament.name} />;
   if (!phaseViews) {
     // la phase la plus récente en haut : phase finale, puis poules, puis phase suisse
+    const on = (key) => showAll || choice === key;
     return (<>
       {unclassified}
-      {bracket.count > 0 && (<>
-        {(groups.length > 0 || swiss) && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
+      {nav}
+      {bracket.count > 0 && on("bracket") && (<>
+        {showAll && (groups.length > 0 || swiss) && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
         <Bracket bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
       </>)}
-      {groups.length > 0 && <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} storageKey={`${tournament.id}:pools`} />}
-      {swiss && (<><div className="vt-label" style={{ marginBottom: 8 }}>Phase suisse</div>{swissView(swiss)}</>)}
+      {groups.length > 0 && on("groups") && <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} storageKey={`${tournament.id}:pools`} />}
+      {swiss && on("swiss") && (<>{showAll && <div className="vt-label" style={{ marginBottom: 8 }}>Phase suisse</div>}{swissView(swiss)}</>)}
       {allMatches}
     </>);
   }
@@ -615,7 +646,8 @@ function TournamentPhasesTab({ tournament, phaseViews, groups, swiss, bracket, t
   return (<>
     {checks}
     {unclassified}
-    {[...phases].reverse().map((v) => (
+    {nav}
+    {[...phases].reverse().filter((v) => showAll || choice === (v.phase.id || `n${v.index}`)).map((v) => (
       <section key={v.index} style={{ marginBottom: 12 }}>
         <PhaseHeading heading={v.heading} detail={v.detail} />
         {v.issues.length > 0 && <IssueList issues={v.issues} />}

@@ -9,6 +9,7 @@
 // Onglet d'une page de détail en 3e segment (absent = onglet par défaut) :
 //   #/joueur/<id>/matchs · #/equipe/<clé>/histoire · #/tournoi/<id>/agents
 // Période (lot P) en paramètre : #/agents?periode=year:2026 · #/equipe/<clé>/joueurs?periode=roster
+// Phase choisie dans l'onglet Phases d'un tournoi : #/tournoi/<id>/phases?phase=<identifiant>
 
 const LISTS = {
   home: "accueil", leaderboard: "classement", tournaments: "tournois", records: "records",
@@ -33,8 +34,6 @@ export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team", "compar
 export const defaultTab = (name) => PAGE_TABS[name]?.[0][0] || null;
 export const tabLabel = (name, tab) => PAGE_TABS[name]?.find(([id]) => id === tab)?.[2] || "";
 
-// une période contient des « : » : on les garde lisibles dans l'adresse
-const encodePeriod = (v) => encodeURIComponent(v).replace(/%3A/gi, ":");
 
 export function viewToHash(view) {
   let hash = "#/accueil";
@@ -47,12 +46,16 @@ export function viewToHash(view) {
     const tab = PAGE_TABS[view.name]?.find(([id]) => id === view.tab);
     if (tab && tab[0] !== defaultTab(view.name)) hash += `/${tab[1]}`;
   }
-  if (PERIOD_PAGES.has(view?.name) && view.period && view.period !== "all") hash += `?periode=${encodePeriod(view.period)}`;
-  return hash;
+  // une période contient des « : » : on les garde lisibles dans l'adresse
+  const enc = (v) => encodeURIComponent(v).replace(/%3A/gi, ":");
+  const query = [];
+  if (PERIOD_PAGES.has(view?.name) && view.period && view.period !== "all") query.push(`periode=${enc(view.period)}`);
+  if (view?.name === "tournament" && view.tab === "bracket" && view.phase) query.push(`phase=${enc(view.phase)}`);
+  return query.length ? `${hash}?${query.join("&")}` : hash;
 }
 
 // Clé de la page sans onglet ni période : change seulement quand on change vraiment de page
-export const pageKey = (view) => viewToHash({ ...view, tab: undefined, period: undefined });
+export const pageKey = (view) => viewToHash({ ...view, tab: undefined, period: undefined, phase: undefined });
 
 const decode = (v) => {
   try { return decodeURIComponent(v); } catch { return v; } // adresse mal encodée : prise telle quelle
@@ -64,6 +67,8 @@ export function hashToView(hash) {
   if (!view) return null;
   const period = new URLSearchParams(queryString).get("periode");
   if (period && PERIOD_PAGES.has(view.name)) view.period = period;
+  const phase = new URLSearchParams(queryString).get("phase");
+  if (phase && view.name === "tournament" && view.tab === "bracket") view.phase = phase;
   return view;
 }
 
