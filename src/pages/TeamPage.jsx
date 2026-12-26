@@ -8,6 +8,7 @@ import { teamMemberStatsInPeriod, buildTeamPage } from "../domain/teamPage.js";
 import { LEGEND_LEVELS } from "../domain/legends.js";
 import { agentLogoKey, ROLES } from "../domain/valorant.js";
 import { IGL_CONFIG } from "../domain/igl.js";
+import { rosterEras } from "../domain/rosterEras.js";
 import { roleLabel, topAgents as topAgentsOf } from "../domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "../domain/bestFive.js";
 import { ModalShell, AgentFace, Field } from "../components/ui.jsx";
@@ -25,6 +26,97 @@ function TeamMatchesTab({ teamKey, tournaments, teamLogos, matchIds = null, expo
   const rows = useMemo(() => teamMatchHistory(teamKey, tournaments).filter((r) => !matchIds || matchIds.has(r.matchId)), [teamKey, tournaments, matchIds]);
   return <MatchHistoryTab rows={rows} mode="team" teamLogos={teamLogos} exportName={exportName} />;
 }
+// ---------- rosters et IGL, époque par époque ----------
+const ratingText = (v) => (v === null || v === undefined ? "—" : v.toFixed(2));
+function EraCompare({ label, before, after, format, digits = 0.005 }) {
+  const diff = before === null || after === null ? null : after - before;
+  const color = diff === null || Math.abs(diff) < digits ? "var(--text-dim)" : diff > 0 ? "var(--green)" : "var(--red)";
+  return (
+    <span style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+      <span style={{ color: "var(--text-dim)" }}>{label} </span>
+      <span className="vt-mono">{format(before)} → </span>
+      <span className="vt-mono" style={{ color, fontWeight: 600 }}>{format(after)}</span>
+    </span>
+  );
+}
+function RosterErasSection({ teamKey, tournaments, playerName, onOpenPlayer }) {
+  const navigate = useNavigate();
+  const eras = useMemo(() => rosterEras(teamKey, tournaments), [teamKey, tournaments]);
+  if (!eras.length) return null;
+  const player = (id, igl) => (
+    <button key={id} type="button" className="vt-link" onClick={() => onOpenPlayer?.(id)}
+      style={{ background: "none", border: 0, padding: 0, color: "var(--text)", cursor: "pointer", fontSize: 13, display: "inline-flex", alignItems: "center", gap: 4 }}>
+      {playerName(id)}{igl && <IglBadge />}
+    </button>
+  );
+  const list = (ids) => ids.map((id) => playerName(id)).join(", ");
+  return (<>
+    <div className="vt-label" style={{ marginBottom: 4 }}>Rosters et IGL</div>
+    <InfoTip label="Comment sont faites les époques ?" style={{ marginBottom: 8 }}>
+      Le roster d'un tournoi réunit les joueurs qui ont joué au moins la moitié des maps de l'équipe
+      (un remplaçant ponctuel n'en fait pas partie) ; l'IGL est celui qui a mené le plus de maps.
+      Une nouvelle époque commence quand le roster ou l'IGL change d'un tournoi au suivant.
+    </InfoTip>
+    <div style={{ display: "grid", gap: 10, marginBottom: 22 }}>
+      {[...eras].reverse().map((era) => {
+        const r = era.record;
+        const c = era.change;
+        return (
+          <div key={era.index}>
+            <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+                <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>
+                  Époque {era.index + 1}
+                  <span className="vt-mono" style={{ fontSize: 11, color: "var(--text-dim)", fontWeight: 400, marginLeft: 8 }}>
+                    {era.from === era.to ? era.from || "—" : `${era.from || "?"} → ${era.to || "?"}`}
+                  </span>
+                </span>
+                <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
+                  {r.matches} match{r.matches > 1 ? "s" : ""} · {r.wins}V {r.draws ? `${r.draws}N ` : ""}{r.losses}D
+                </span>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", marginBottom: 8 }}>
+                {era.core.map((id) => player(id, id === era.igl))}
+                {!era.core.length && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>Roster inconnu</span>}
+                {!era.igl && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>IGL inconnu</span>}
+                {!era.lineupsKnown && era.core.length > 0 && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>compositions non saisies (effectif inscrit)</span>}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px", fontSize: 12, marginBottom: 8 }}>
+                <span><span style={{ color: "var(--text-dim)" }}>Victoires </span><span className="vt-mono" style={{ color: winColor(era.winRate) }}>{pctText(era.winRate)}</span></span>
+                <span><span style={{ color: "var(--text-dim)" }}>Maps </span><span className="vt-mono">{pctText(era.mapRate)}</span></span>
+                <span><span style={{ color: "var(--text-dim)" }}>Rating moyen </span><span className="vt-mono">{ratingText(era.rating)}</span></span>
+                <span><span style={{ color: "var(--text-dim)" }}>Elo </span><span className="vt-mono" style={{ color: r.eloChange >= 0 ? "var(--green)" : "var(--red)" }}>{signed(Math.round(r.eloChange))}</span></span>
+                {era.titles.length > 0 && <span style={{ color: "var(--gold)", display: "inline-flex", alignItems: "center", gap: 4 }}><Trophy size={12} /> {era.titles.length} titre{era.titles.length > 1 ? "s" : ""}</span>}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
+                {era.tournaments.map((t) => (
+                  <button key={t.tournamentId} type="button" onClick={() => navigate({ name: "tournament", id: t.tournamentId })}
+                    style={{ background: "none", border: 0, padding: 0, cursor: "pointer", fontSize: 12, color: t.title ? "var(--gold)" : "var(--text-dim)", textDecoration: "underline dotted" }}>
+                    {t.tournamentName}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {c && (
+              <div style={{ margin: "6px 0 0 14px", paddingLeft: 12, borderLeft: "2px solid var(--line)", display: "grid", gap: 4 }}>
+                <div style={{ fontSize: 13 }}>
+                  {[c.added.length > 0 && `+ ${list(c.added)}`, c.removed.length > 0 && `− ${list(c.removed)}`, c.iglTo && `IGL : ${playerName(c.iglFrom)} → ${playerName(c.iglTo)}`].filter(Boolean).join(" · ") || "Changement d'effectif"}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 14px", alignItems: "baseline" }}>
+                  <EraCompare label="Victoires" before={c.before.winRate} after={c.after.winRate} format={pctText} />
+                  <EraCompare label="Maps" before={c.before.mapRate} after={c.after.mapRate} format={pctText} />
+                  <EraCompare label="Rating" before={c.before.rating} after={c.after.rating} format={ratingText} />
+                  {c.few && <span style={{ fontSize: 11, color: "var(--text-dim)" }}>peu de matchs</span>}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  </>);
+}
+
 // ---------- face-à-face entre deux équipes ----------
 function HeadToHeadModal({ teamKey, tournaments, players, organizations, teamLogos, onClose }) {
   const navigate = useNavigate();
@@ -747,6 +839,8 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
           })}
         </div>
       )}
+
+      <RosterErasSection teamKey={teamKey} tournaments={tournaments} playerName={playerName} onOpenPlayer={onOpenPlayer} />
 
       <div className="vt-label" style={{ marginBottom: 8 }}>Historique récent</div>
       {recent.length === 0 ? (
