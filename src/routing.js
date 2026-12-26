@@ -22,7 +22,7 @@ const DETAILS = {
 export const PAGE_TABS = {
   player: [["profile", "profil", "Profil"], ["performance", "performances", "Performances"], ["matches", "matchs", "Matchs"], ["records", "records", "Records"]],
   team: [["overview", "apercu", "Aperçu"], ["players", "joueurs", "Joueurs"], ["performance", "performances", "Performances"], ["matches", "matchs", "Matchs"], ["history", "histoire", "Histoire"], ["best", "meilleurs-5", "Meilleurs 5"]],
-  tournament: [["overview", "apercu", "Aperçu"], ["matches", "matchs", "Matchs"], ["players", "joueurs", "Joueurs"], ["teams", "equipes", "Équipes"], ["agents", "agents", "Agents"], ["maps", "maps", "Maps"], ["records", "records", "Records"]],
+  tournament: [["overview", "apercu", "Aperçu"], ["matches", "matchs", "Matchs"], ["bracket", "phase-finale", "Phase finale"], ["players", "joueurs", "Joueurs"], ["teams", "equipes", "Équipes"], ["agents", "agents", "Agents"], ["maps", "maps", "Maps"], ["records", "records", "Records"]],
 };
 // Pages qui ont une période d'analyse
 export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team"]);
