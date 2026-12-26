@@ -59,3 +59,14 @@ describe("onglets et période dans l'adresse", () => {
     expect(pageKey({ name: "team", key: "org_drx", tab: "matches", period: "roster" })).toBe("#/equipe/org_drx");
   });
 });
+
+describe("phase choisie dans l'onglet Phases", () => {
+  it("aller-retour dans l'adresse, seulement sur l'onglet Phases d'un tournoi", () => {
+    const view = { name: "tournament", id: "t1", tab: "bracket", phase: "ph_abc" };
+    expect(viewToHash(view)).toBe("#/tournoi/t1/phases?phase=ph_abc");
+    expect(hashToView("#/tournoi/t1/phases?phase=ph_abc")).toEqual(view);
+    expect(viewToHash({ name: "tournament", id: "t1", phase: "ph_abc" })).toBe("#/tournoi/t1");
+    expect(hashToView("#/tournoi/t1/agents?phase=x")).toEqual({ name: "tournament", id: "t1", tab: "agents" });
+    expect(pageKey(view)).toBe("#/tournoi/t1");
+  });
+});

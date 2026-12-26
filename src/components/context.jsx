@@ -20,6 +20,12 @@ export function usePageTab(name) {
   const tab = view.name === name && view.tab ? view.tab : defaultTab(name);
   return [tab, (next) => patchView({ tab: next === defaultTab(name) ? undefined : next })];
 }
+// Réglage d'affichage d'une page (ex. phase choisie dans l'onglet Phases), gardé dans l'historique
+// comme l'onglet : on le retrouve en revenant sur la page
+export function useViewParam(key) {
+  const { view, patchView } = useViewState();
+  return [view[key], (next) => patchView({ [key]: next })];
+}
 // Page précédente dans l'appli (goBack null si on est arrivé directement par un lien)
 export const BackContext = createContext({ label: "", goBack: null });
 // ---------- historique des matchs (profil joueur et page équipe) ----------

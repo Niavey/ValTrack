@@ -1,10 +1,10 @@
 // Contenu de l'onglet Phases d'un tournoi aux phases réglées : un tableau par phase, calculé sur
 // ses seuls matchs (poules, groupes GSL, suisse, arbre, gauntlet), puis les matchs rattachés à
 // aucune phase, rangés d'après leur étiquette.
-import { splitMatchesByPhase, phaseHeading, phaseDetail, labelType } from "./phases.js";
-import { buildGroupStandings } from "./groups.js";
+import { splitMatchesByPhase, phaseHeading, phaseDetail, labelType, hasConfiguredPhases, phaseName, phaseTitle } from "./phases.js";
+import { buildGroupStandings, groupOf } from "./groups.js";
 import { buildSwissStandings } from "./swiss.js";
-import { buildBracket } from "./bracket.js";
+import { buildBracket, parseStage } from "./bracket.js";
 import { buildGslGroups } from "./gsl.js";
 import { buildGauntlet } from "./gauntlet.js";
 import { matchCardData } from "./matchCard.js";
@@ -88,4 +88,39 @@ export function buildPhaseViews(t, players = []) {
   ];
   // matchs d'une phase supprimée : jamais affichés par une vue, donc « non classés »
   return { phases: views, orphans: orphanViews, lostCount: lostMatches.length, matchIssues: checkMatches(t), ...matchCoverage(t, shown) };
+}
+
+// l'onglet Phases a-t-il quelque chose à montrer ? (lecture des étiquettes, sans rien calculer)
+// mêmes règles que les vues : phases réglées, sinon un match de poule, de suisse ou d'élimination
+export function hasPhasesContent(t) {
+  if (hasConfiguredPhases(t)) return true;
+  return (t.matches || []).some((m) => {
+    // tout ce qui n'est pas une poule va dans l'arbre ou la phase suisse ; une poule doit être reconnue
+    return parseStage(m.label).stage !== "group" || groupOf(m.label) !== null;
+  });
+}
+
+// puces de navigation de l'onglet Phases, la plus récente d'abord :
+//   [{ key, label, detail, matchCount, issueCount }]
+// phases réglées : une par phase (clé = identifiant, sinon position) ; sinon phase finale / poules / suisse
+export function phaseChoices(views, legacy = null) {
+  if (views) {
+    return [...views.phases].reverse().map((v) => ({
+      key: v.phase.id || `n${v.index}`, label: phaseName(v.phase, v.index), detail: phaseTitle(v.phase),
+      matchCount: v.matchCount, issueCount: v.issueCount || 0,
+    }));
+  }
+  const { bracket, groups, swiss } = legacy;
+  return [
+    bracket.count > 0 && { key: "bracket", label: "Phase finale", detail: "Élimination", matchCount: bracket.count, issueCount: 0 },
+    groups.length > 0 && { key: "groups", label: "Poules", detail: groups.length > 1 ? `${groups.length} poules` : "Poule unique", matchCount: groups.reduce((n, g) => n + g.matches, 0), issueCount: 0 },
+    swiss && { key: "swiss", label: "Phase suisse", detail: `${swiss.wins}-${swiss.losses}`, matchCount: swiss.matches || 0, issueCount: 0 },
+  ].filter(Boolean);
+}
+
+// puce affichée : celle choisie si elle existe encore (« all » = toutes), sinon la plus récente
+// qui a des matchs, sinon la plus récente
+export function pickPhaseChoice(choices, stored) {
+  if (stored === "all" || choices.some((c) => c.key === stored)) return stored;
+  return (choices.find((c) => c.matchCount > 0) || choices[0])?.key || "all";
 }
