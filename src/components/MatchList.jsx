@@ -43,32 +43,43 @@ function TeamCell({ side, align, teamLogos, onOpenTeam }) {
     : <span style={style}>{inner}</span>;
 }
 
-export function MatchList({ games, teamLogos = {}, onOpenTeam, showLabel = true }) {
+// une ligne de match : contexte (date, étiquette, état) au-dessus, puis équipe A, score, équipe B ;
+// children : lignes en plus sous le score (détail des maps…) ; onOpenTeam(teamId, game)
+export function MatchRow({ game: g, teamLogos = {}, onOpenTeam, showLabel = true, meta: customMeta, align = "center", children }) {
   const navigate = useNavigate();
+  const note = g.pending ? "À jouer" : g.outcome === "draw" ? "Nul" : g.outcome === "walkover" ? "Forfait" : g.outcome === "abandon" ? "Abandon" : "";
+  const meta = customMeta ?? [g.date, showLabel ? g.label : ""].filter(Boolean).join(" · ");
+  const openTeam = onOpenTeam ? (teamId) => onOpenTeam(teamId, g) : undefined;
+  return (<>
+    {(meta || note) && (
+      <div style={{ fontSize: 11, color: "var(--text-dim)", textAlign: align, marginBottom: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        {meta}{note && <span style={{ color: "var(--gold)" }}>{meta ? " · " : ""}{note}</span>}
+      </div>
+    )}
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", gap: 10 }}>
+      <TeamCell side={g.teamA} align="right" teamLogos={teamLogos} onOpenTeam={openTeam} />
+      <button type="button" className="vt-mono vt-score-link" onClick={() => navigate({ name: "match", id: g.matchId })} title={`${g.label || "Match"} — voir le match`}
+        aria-label={`${g.teamA.name} ${g.teamA.score} – ${g.teamB.score} ${g.teamB.name} : voir le match`}
+        style={{ padding: "3px 10px", minWidth: 58, background: "rgba(255,255,255,0.05)", border: sep, color: "var(--text)", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+        {g.teamA.score} – {g.teamB.score}
+      </button>
+      <TeamCell side={g.teamB} align="left" teamLogos={teamLogos} onOpenTeam={openTeam} />
+    </div>
+    {children}
+  </>);
+}
+
+// liste de matchs ; detail(g) : ligne en plus sous chaque match (facultatif)
+export function MatchList({ games, teamLogos = {}, onOpenTeam, showLabel = true, detail }) {
   return (
     <div>
-      {games.map((g) => {
-        const note = g.pending ? "À jouer" : g.outcome === "draw" ? "Nul" : g.outcome === "walkover" ? "Forfait" : g.outcome === "abandon" ? "Abandon" : "";
-        const meta = [g.date, showLabel ? g.label : ""].filter(Boolean).join(" · ");
-        return (
-          <div key={g.matchId} style={{ padding: "6px 0", borderBottom: sep }}>
-            {(meta || note) && (
-              <div style={{ fontSize: 11, color: "var(--text-dim)", textAlign: "center", marginBottom: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {meta}{note && <span style={{ color: "var(--gold)" }}>{meta ? " · " : ""}{note}</span>}
-              </div>
-            )}
-            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", gap: 10 }}>
-              <TeamCell side={g.teamA} align="right" teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
-              <button type="button" className="vt-mono vt-score-link" onClick={() => navigate({ name: "match", id: g.matchId })} title={`${g.label || "Match"} — voir le match`}
-                aria-label={`${g.teamA.name} ${g.teamA.score} – ${g.teamB.score} ${g.teamB.name} : voir le match`}
-                style={{ padding: "3px 10px", minWidth: 58, background: "rgba(255,255,255,0.05)", border: sep, color: "var(--text)", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
-                {g.teamA.score} – {g.teamB.score}
-              </button>
-              <TeamCell side={g.teamB} align="left" teamLogos={teamLogos} onOpenTeam={onOpenTeam} />
-            </div>
-          </div>
-        );
-      })}
+      {games.map((g) => (
+        <div key={g.matchId} style={{ padding: "6px 0", borderBottom: sep }}>
+          <MatchRow game={g} teamLogos={teamLogos} onOpenTeam={onOpenTeam} showLabel={showLabel}>
+            {detail && detail(g)}
+          </MatchRow>
+        </div>
+      ))}
     </div>
   );
 }
