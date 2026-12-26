@@ -126,7 +126,7 @@ function RecapRow({ label: rowLabel, children, onEdit }) {
 
 // Saisie d'un match de tournoi, en 5 étapes : Match → Maps → Compos & agents → Stats → Récap.
 // On peut passer d'une étape à l'autre librement et enregistrer depuis n'importe laquelle.
-export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, outcomeEnabled = false, onClose, onSave }) {
+export default function MatchEditor({ tournament, players, existingMatch, usualAgents = new Map(), teamLogos = {}, defaultIgl = () => null, matchOrderEnabled = false, outcomeEnabled = false, fixQueue = null, onClose, onSave }) {
   const confirm = useConfirm();
   const isEdit = !!existingMatch;
   const wasApplied = existingMatch?.appliedToStats || false;
@@ -308,7 +308,8 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   };
   const stepIndex = STEPS.findIndex((s) => s.id === step);
 
-  const save = async () => {
+  // next : enregistrer puis ouvrir le match suivant à reprendre (centre de correction)
+  const save = async ({ next = false } = {}) => {
     const result = buildMatchPayload({ ...form, id: matchId }, derived);
     if (result.errors.length) { setSaveError(result.errors.join(" ")); return; }
     if (result.warnings.length) {
@@ -325,7 +326,7 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     }
     // le brouillon est gardé jusqu'à la confirmation de Supabase (effacé par l'appli à la réussite)
     writeDraft(storageKey, { ...snapshot, matchId });
-    onSave(result.match, wasApplied);
+    onSave(result.match, wasApplied, { next });
   };
 
   // Résultat du match, en une seule liste : vainqueur, nul, forfait / abandon d'une équipe
@@ -716,9 +717,14 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
       <button className="vt-btn vt-cut-sm vt-hide-sm" onClick={requestClose}>Annuler</button>
       {stepIndex > 0 && <button className="vt-btn vt-cut-sm" title="Étape précédente" onClick={() => goTo(STEPS[stepIndex - 1].id)}><ChevronLeft size={14} /><span className="vt-hide-sm"> Précédent</span></button>}
       {stepIndex < STEPS.length - 1 && <button className="vt-btn vt-cut-sm" title="Étape suivante" onClick={() => goTo(STEPS[stepIndex + 1].id)}><span className="vt-hide-sm">Suivant </span><ChevronRight size={14} /></button>}
-      <button className="vt-btn vt-btn-primary vt-cut-sm" disabled={saving} onClick={save}>
-        {isEdit ? "Enregistrer les modifications" : "Enregistrer"}
+      <button className={`vt-btn ${fixQueue?.nextId ? "" : "vt-btn-primary "}vt-cut-sm`} disabled={saving} onClick={() => save()}>
+        {fixQueue?.nextId ? "Enregistrer et fermer" : isEdit ? "Enregistrer les modifications" : "Enregistrer"}
       </button>
+      {fixQueue?.nextId && (
+        <button className="vt-btn vt-btn-primary vt-cut-sm" disabled={saving} onClick={() => save({ next: true })}>
+          Enregistrer et passer au suivant <ChevronRight size={14} />
+        </button>
+      )}
     </div>
   );
 
@@ -726,7 +732,21 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     <ModalShell
       title={`${isEdit ? "Modifier le match" : "Ajouter un match"} — ${tournament.name}`}
       onClose={requestClose} wide maxWidth={920}
-      subheader={<Stepper step={step} onStep={goTo} progress={progress} />}
+      subheader={<>
+        {fixQueue && (
+          <div style={{ padding: "8px 20px", borderBottom: "1px solid var(--line)", fontSize: 12, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            <span className="vt-label" style={{ marginRight: 4 }}>Correction · match {fixQueue.position} / {fixQueue.total}</span>
+            {fixQueue.problems.length === 0
+              ? <span style={{ color: "var(--green)" }}>Plus aucun problème détecté sur ce match.</span>
+              : fixQueue.problems.map((pb, k) => (
+                <span key={k} title={pb.label} style={{ padding: "1px 6px", border: `1px solid ${pb.coherence ? "var(--red)" : "var(--gold)"}`, color: pb.coherence ? "var(--red)" : "var(--gold)" }}>
+                  {pb.detail ? pb.detail.charAt(0).toUpperCase() + pb.detail.slice(1) : pb.label}
+                </span>
+              ))}
+          </div>
+        )}
+        <Stepper step={step} onStep={goTo} progress={progress} />
+      </>}
       footer={footer}
     >
       {pendingDraft && (

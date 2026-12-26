@@ -38,7 +38,7 @@ import { signColor } from "./domain/tableSort.js";
 import { playerMatchHistory, teamMatchHistory, filterMatchHistory, matchHistoryOptions } from "./domain/matchHistory.js";
 import { buildMatchPage, findMatch } from "./domain/matchPage.js";
 import { eloSnapshotOptions, historicalRanking } from "./domain/eloHistory.js";
-import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS } from "./domain/dataQuality.js";
+import { computeDataQuality, ISSUE_LABELS, COHERENCE_LABELS, matchesToFix, nextMatchToFix } from "./domain/dataQuality.js";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, computeTournamentTeams, TOURNAMENT_AWARDS_CONFIG } from "./domain/tournamentSummary.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, playerEloSeries, playerRatingSeries, computePlayerSplits, teamRecordByType } from "./domain/insights.js";
 import { filterOptions, FILTER_TYPES, hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, filterTournamentScope, eligiblePlayerIdsForFilters, trimTournamentStatsForFilters, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
@@ -3090,7 +3090,7 @@ function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onOpenTeam
 }
 
 // ---------- qualité des données ----------
-function DataQualityView({ tournaments, tournamentId = "", onSelectTournament, onBack }) {
+function DataQualityView({ tournaments, tournamentId = "", onSelectTournament, onBack, onFix }) {
   const selected = tournaments.find((t) => t.id === tournamentId) || null;
   const scope = useMemo(() => (selected ? [selected] : tournaments), [selected, tournaments]);
   const q = useMemo(() => computeDataQuality(scope), [scope]);
@@ -3101,16 +3101,9 @@ function DataQualityView({ tournaments, tournamentId = "", onSelectTournament, o
   }).sort((a, b) => (a.value ?? -1) - (b.value ?? -1) || b.toFix - a.toFix), [tournaments]);
   const [openKind, setOpenKind] = useState(null);
   const navigate = useNavigate();
+  const canEdit = useCanEdit();
   // matchs du tournoi choisi à reprendre, dans l'ordre du tournoi, avec tous leurs problèmes
-  const toFix = useMemo(() => {
-    if (!selected) return [];
-    const byMatch = new Map();
-    q.issues.forEach((i) => {
-      if (!byMatch.has(i.matchId)) byMatch.set(i.matchId, { ...i, problems: [] });
-      byMatch.get(i.matchId).problems.push({ kind: i.kind, label: COHERENCE_LABELS[i.kind] || ISSUE_LABELS[i.kind] || i.kind, detail: i.detail, coherence: Boolean(COHERENCE_LABELS[i.kind]) });
-    });
-    return sortTournamentMatches(selected.matches).map((m) => byMatch.get(m.id)).filter(Boolean);
-  }, [selected, q]);
+  const toFix = useMemo(() => matchesToFix(selected), [selected]);
   const groupsOf = (labels) => Object.entries(labels)
     .map(([kind, label]) => ({ kind, label, items: q.issues.filter((i) => i.kind === kind) }))
     .filter((g) => g.items.length);
@@ -3184,7 +3177,10 @@ function DataQualityView({ tournaments, tournamentId = "", onSelectTournament, o
           <div className="vt-panel vt-cut-sm" style={{ marginBottom: 24 }}>
             {toFix.map((m, i) => (
               <div key={m.matchId} style={{ padding: "10px 14px", borderBottom: i < toFix.length - 1 ? "1px solid var(--line)" : "none" }}>
-                <div style={{ fontSize: 14, marginBottom: 4 }}><span className="vt-mono" style={{ color: "var(--text-dim)", marginRight: 6 }}>{i + 1}.</span><MatchLink id={m.matchId}>{m.teams} · {m.label}</MatchLink></div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, marginBottom: 4 }}>
+                  <span style={{ flex: 1, minWidth: 0 }}><span className="vt-mono" style={{ color: "var(--text-dim)", marginRight: 6 }}>{i + 1}.</span><MatchLink id={m.matchId}>{m.teams} · {m.label}</MatchLink></span>
+                  {canEdit && onFix && <button className="vt-btn vt-cut-sm" style={{ padding: "4px 10px", fontSize: 12, flexShrink: 0 }} onClick={() => onFix(selected.id, m.matchId)}><Pencil size={12} /> Corriger</button>}
+                </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {m.problems.map((pb, k) => (
                     <span key={k} title={pb.label} style={{ fontSize: 11, padding: "2px 7px", border: `1px solid ${pb.coherence ? "var(--red)" : "var(--gold)"}`, color: pb.coherence ? "var(--red)" : "var(--gold)" }}>{pb.detail ? pb.detail.charAt(0).toUpperCase() + pb.detail.slice(1) : pb.label}</span>
@@ -4505,6 +4501,8 @@ export default function App() {
   const [modal, setModal] = useState(null); // 'addPlayer' | 'editProfile' | 'correctStats' | 'addMatch' | 'import' | 'createTournament' | 'addTeam' | 'editTeam' | 'addTournamentMatch' | 'finishTournament' | null
   const [editingTeam, setEditingTeam] = useState(null);
   const [editingMatch, setEditingMatch] = useState(null);
+  // série de corrections lancée depuis Qualité des données : { tournamentId, visited: [matchIds déjà ouverts] }
+  const [fixSession, setFixSession] = useState(null);
   const [sortKey, setSortKey] = useState("rating");
   const [sortDir, setSortDir] = useState("desc");
   const [dataFilters, setDataFilters] = useState(() => ({ ...DEFAULT_DATA_FILTERS, types: { ...DEFAULT_DATA_FILTERS.types } }));
@@ -5122,7 +5120,26 @@ export default function App() {
   const activeTournament = view.name === "tournament" ? tournaments.find((t) => t.id === view.id) : null;
   // tournoi du match ouvert dans la page Match (pour pouvoir le modifier depuis cette page)
   const matchTournament = view.name === "match" ? findMatch(tournaments, view.id)?.tournament || null : null;
-  const editTournament = activeTournament || matchTournament;
+  const fixTournament = fixSession ? tournaments.find((t) => t.id === fixSession.tournamentId) || null : null;
+  const editTournament = activeTournament || matchTournament || fixTournament;
+  // centre de correction : position dans la série, problèmes du match ouvert, match suivant
+  const fixQueue = useMemo(() => {
+    if (!fixTournament || !editingMatch) return null;
+    const list = matchesToFix(fixTournament);
+    const current = list.find((m) => m.matchId === editingMatch.id);
+    const next = nextMatchToFix(list, editingMatch.id, fixSession.visited);
+    const visited = fixSession.visited.length;
+    const remaining = list.filter((m) => m.matchId !== editingMatch.id && !fixSession.visited.includes(m.matchId)).length;
+    return { position: visited + 1, total: visited + 1 + remaining, problems: current?.problems || [], nextId: next?.matchId || null };
+  }, [fixTournament, editingMatch, fixSession]);
+  const openFix = (tournamentId, matchId, visited = []) => {
+    const match = tournaments.find((t) => t.id === tournamentId)?.matches.find((m) => m.id === matchId);
+    if (!match) return;
+    setFixSession({ tournamentId, visited });
+    setEditingMatch(match);
+    setModal("addTournamentMatch");
+  };
+  const closeMatchEditor = () => { setModal(null); setEditingMatch(null); setFixSession(null); };
   // Nom d'une page pour le bouton retour : « Nova Esports · Matchs », « Masters 2024 »…
   const viewTitle = (v) => {
     const lists = { leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique" };
@@ -5261,7 +5278,7 @@ export default function App() {
             onOpenTeam={(team) => openTeam(orgKeyOf(team))}
           />
         )}
-        {view.name === "quality" && <DataQualityView tournaments={tournaments} tournamentId={view.id || ""} onSelectTournament={(id) => setView(id ? { name: "quality", id } : { name: "quality" })} onBack={() => setView({ name: "tournaments" })} />}
+        {view.name === "quality" && <DataQualityView tournaments={tournaments} tournamentId={view.id || ""} onSelectTournament={(id) => setView(id ? { name: "quality", id } : { name: "quality" })} onBack={() => setView({ name: "tournaments" })} onFix={(tid, mid) => openFix(tid, mid)} />}
         {view.name === "maps" && (
           <MapsView tournaments={tournaments} gameDataVersion={gameDataVersion} settingsEnabled={gameSettingsEnabled}
             onAddMap={addCustomMap} onRemoveMap={removeCustomMap}
@@ -5418,7 +5435,9 @@ export default function App() {
       )}
       {modal === "addTournamentMatch" && editTournament && (
         <MatchEditor
+          key={editingMatch?.id || "new"}
           tournament={editTournament}
+          fixQueue={fixQueue}
           players={players}
           existingMatch={editingMatch}
           usualAgents={usualAgentsOf(agentPlays, tournaments, { tournamentId: editTournament.id, matchId: editingMatch?.id })}
@@ -5431,8 +5450,16 @@ export default function App() {
             const id = lastIglOfOrg(tournaments, orgKeyOf(team), { tournamentId: editTournament.id, matchId: editingMatch?.id });
             return id && team.playerIds.includes(id) ? id : null;
           }}
-          onClose={() => { setModal(null); setEditingMatch(null); }}
-          onSave={(match, wasApplied) => saveTournamentMatch(editTournament.id, match, wasApplied)}
+          onClose={closeMatchEditor}
+          onSave={(match, wasApplied, { next = false } = {}) => {
+            const tournamentId = editTournament.id;
+            const nextId = next ? fixQueue?.nextId : null;
+            const visited = [...(fixSession?.visited || []), match.id];
+            saveTournamentMatch(tournamentId, match, wasApplied);
+            // enregistré : on ouvre le match suivant à reprendre, ou on termine la série
+            if (nextId) openFix(tournamentId, nextId, visited);
+            else setFixSession(null);
+          }}
         />
       )}
       {modal === "finishTournament" && activeTournament && (
