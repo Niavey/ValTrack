@@ -53,11 +53,20 @@ export function LineChart({ points, format = (v) => String(v), color = "var(--re
   const shown = h || points[points.length - 1];
   const matchCount = points.filter((p) => p.matchId).length;
 
-  const onMove = (e) => {
+  // point le plus proche de la position du pointeur
+  const indexAt = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / rect.width) * width;
     const i = Math.round(((px - pad.left) / plotW) * (points.length - 1));
-    setHover(Math.max(0, Math.min(points.length - 1, i)));
+    return Math.max(0, Math.min(points.length - 1, i));
+  };
+  const onMove = (e) => setHover(indexAt(e));
+  // clic ou appui : point calculé à l'endroit touché (sur écran tactile, pas de survol avant l'appui)
+  const onClick = (e) => {
+    const i = indexAt(e);
+    setHover(i);
+    const matchId = points[i]?.matchId;
+    if (matchId) navigate({ name: "match", id: matchId });
   };
 
   return (
@@ -71,7 +80,7 @@ export function LineChart({ points, format = (v) => String(v), color = "var(--re
       <svg width={width - 8} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Courbe : ${points.length} points, de ${format(points[0].value)} à ${format(points[points.length - 1].value)}`}
         style={{ display: "block", cursor: h?.matchId ? "pointer" : "default" }}
         onMouseMove={onMove} onMouseLeave={() => setHover(null)}
-        onClick={() => { if (h?.matchId) navigate({ name: "match", id: h.matchId }); }}>
+        onClick={onClick}>
         {ticks.map((v) => (
           <g key={v}>
             <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,0.06)" />
