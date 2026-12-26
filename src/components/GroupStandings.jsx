@@ -95,15 +95,16 @@ function GroupTable({ group, teamLogos, onOpenTeam, exportName }) {
   );
 }
 
-export function GroupStandings({ groups, teamLogos = {}, onOpenTeam, exportName = null }) {
+export function GroupStandings({ groups, teamLogos = {}, onOpenTeam, exportName = null, heading = "Phase de groupes" }) {
+  const qualifiers = groups[0]?.qualifiers;
   return (
     <div style={{ marginBottom: 24 }}>
-      <div className="vt-label" style={{ marginBottom: 8 }}>Phase de groupes</div>
+      {heading && <div className="vt-label" style={{ marginBottom: 8 }}>{heading}</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: 14, alignItems: "start" }}>
         {groups.map((g) => <GroupTable key={g.pool || "all"} group={g} teamLogos={teamLogos} onOpenTeam={onOpenTeam} exportName={exportName} />)}
       </div>
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8, display: "flex", gap: 14, flexWrap: "wrap" }}>
-        <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--green)", marginRight: 6, verticalAlign: "middle" }} />Qualifiée (joue la phase finale)</span>
+        <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--green)", marginRight: 6, verticalAlign: "middle" }} />{qualifiers ? `Qualifiée (${qualifiers} premier${qualifiers > 1 ? "s" : ""} de chaque poule)` : "Qualifiée (joue la phase finale)"}</span>
         <span><span style={{ display: "inline-block", width: 4, height: 11, background: "var(--red)", marginRight: 6, verticalAlign: "middle" }} />Éliminée</span>
         <span>
           Classement aux points (victoire {GROUP_POINTS.win}, nul {GROUP_POINTS.draw}), puis différence de maps, de rounds, puis face-à-face.

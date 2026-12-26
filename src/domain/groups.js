@@ -2,6 +2,7 @@ import { num } from "./stats.js";
 import { isPlayedMap } from "./participation.js";
 import { matchWinnerTeamId, isDraw, isWalkover } from "./elo.js";
 import { parseStage, poolLetter, GROUP_WORDS } from "./bracket.js";
+import { groupsPhaseOf } from "./phases.js";
 
 // Classement de la phase de groupes, déduit de l'étiquette des matchs :
 //   « Poule A — J1 », « Groupe B », « Group C » → poule A, B, C
@@ -96,20 +97,28 @@ export function teamCountry(team, playersById) {
   return code && n / known >= 0.6 ? code : null;
 }
 
-// statut d'une équipe à l'issue des poules : « qualified » si elle joue un match de phase finale,
-// « eliminated » si elle est marquée éliminée sans avoir joué la phase finale, sinon null
-function poolStatus(team, playoffTeams) {
+// statut d'une équipe à l'issue des poules : « qualified » | « eliminated » | null
+// - nombre de qualifiés par poule réglé : les N premiers sont qualifiés ; les suivants sont éliminés
+//   dès que la suite du tournoi a commencé (ou qu'il est terminé, ou que l'équipe est marquée éliminée)
+// - sinon : qualifiée si elle joue un match après les poules, éliminée si marquée éliminée
+function poolStatus(row, team, playoffTeams, qualifiers, phaseOver) {
   if (playoffTeams.has(team.id)) return "qualified";
+  if (qualifiers) {
+    if (row.rank <= qualifiers) return "qualified";
+    return team.eliminated || phaseOver ? "eliminated" : null;
+  }
   return team.eliminated ? "eliminated" : null;
 }
 
 // tables des poules d'un tournoi : [{ pool, title, rows, matches }], poules dans l'ordre alphabétique
 // chaque ligne : stats, rang, status (qualified | eliminated | null), country (code ou null)
 export function buildGroupStandings(t, players = []) {
+  const qualifiers = groupsPhaseOf(t)?.qualifiers || null;
   const playersById = new Map(players.map((p) => [p.id, p]));
   const playoffTeams = new Set();
   (t.matches || []).forEach((m) => {
-    if (parseStage(m.label).stage !== "group") [m.teamAId, m.teamBId].forEach((id) => id && playoffTeams.add(id));
+    const stage = parseStage(m.label).stage;
+    if (stage !== "group" && stage !== "swiss") [m.teamAId, m.teamBId].forEach((id) => id && playoffTeams.add(id));
   });
   const pools = new Map();
   (t.matches || []).forEach((m) => {
@@ -122,9 +131,11 @@ export function buildGroupStandings(t, players = []) {
     const rows = new Map();
     matches.forEach((m) => [m.teamAId, m.teamBId].forEach((id) => {
       const team = t.teams.find((x) => x.id === id);
-      if (team && !rows.has(id)) rows.set(id, { ...emptyRow(team), status: poolStatus(team, playoffTeams), country: teamCountry(team, playersById) });
+      if (team && !rows.has(id)) rows.set(id, { ...emptyRow(team), country: teamCountry(team, playersById) });
     }));
     matches.forEach((m) => addLine(rows, m, matchLine(m)));
-    return { pool, title: pool ? `Poule ${pool}` : "Phase de groupes", rows: rank([...rows.values()], matches), matches: matches.length };
+    return { pool, title: pool ? `Poule ${pool}` : "Phase de groupes", rows: rank([...rows.values()], matches).map((r) => ({
+      ...r, status: poolStatus(r, t.teams.find((x) => x.id === r.teamId), playoffTeams, qualifiers, playoffTeams.size > 0 || !!t.finished),
+    })), matches: matches.length, qualifiers };
   });
 }

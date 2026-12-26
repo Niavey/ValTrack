@@ -46,6 +46,11 @@ export function parseStage(label) {
     : /\b(middle|mid|mb|milieu de tableau|milieu)\b/.test(s) ? "middle"
     : /\b(upper|winners?|ub|haut de tableau|tableau gagnant|gagnants?)\b/.test(s) ? "upper" : null;
   const base = { side, grand: false, round: null, index };
+  // phase suisse (« Suisse — Ronde 2 », « Swiss R3 »)
+  if (/\b(suisse|swiss)\b/.test(s)) {
+    const r = s.match(/\b(?:ronde|round|tour|r)\s?(\d+)\b/);
+    return { ...base, side: null, stage: "swiss", round: r ? Number(r[1]) : null };
+  }
   if (/petite finale|\b3e place|\b3eme place|troisieme place|3rd place|third place|\bbronze\b/.test(s)) return { ...base, stage: "third" };
   if (/grande? finale|grand final/.test(s)) return { ...base, stage: "final", grand: true };
   if (/huitieme|\b8e de finale|\b8emes? de finale|round of 16|\br16\b|1\/8/.test(s)) return { ...base, stage: "r16" };
@@ -61,6 +66,7 @@ export function parseStage(label) {
 export function stageLabel(p) {
   if (!p || p.stage === "group") return "Phase de groupes";
   if (p.stage === "third") return "Match pour la 3e place";
+  if (p.stage === "swiss") return `Phase suisse${p.round ? ` · Ronde ${p.round}` : ""}`;
   const sideLabel = SECTION_TITLES[p.side] || "";
   const name = p.grand ? "Grande finale" : p.stage === "round" ? `Tour ${p.round}` : STAGES[p.stage].one;
   return sideLabel && !p.grand ? `${sideLabel} · ${name}` : name;
@@ -99,7 +105,7 @@ export function buildBracket(t) {
   };
   sortTournamentMatches(t.matches || [], t.date).forEach((m, order) => {
     const p = parseStage(m.label);
-    if (p.stage === "group") return;
+    if (p.stage === "group" || p.stage === "swiss") return;
     const box = { ...matchBox(t, m), index: p.index, order };
     if (p.stage === "third") { third.push(box); return; }
     if (p.grand) { grand.push(box); return; }
@@ -186,6 +192,7 @@ export function layoutSection(section) {
 // id → { title (menu), numbered: "round" (n° de tour, obligatoire) | "match" (n° du match, facultatif) | null, make(n) }
 const PHASES = {
   group: { title: "Phase de groupes", numbered: "match", make: (n, pool) => `${pool ? `Poule ${pool}` : "Groupe"}${n ? ` — J${n}` : ""}` },
+  swiss: { title: "Phase suisse · Ronde", numbered: "round", make: (n) => `Suisse — Ronde ${n || 1}` },
   r16: { title: "Huitièmes de finale", numbered: "match", make: (n) => `Huitième de finale${n ? ` ${n}` : ""}` },
   qf: { title: "Quarts de finale", numbered: "match", make: (n) => `Quart de finale${n ? ` ${n}` : ""}` },
   sf: { title: "Demi-finales", numbered: "match", make: (n) => `Demi-finale${n ? ` ${n}` : ""}` },
@@ -207,6 +214,8 @@ const AUTO_PHASES = ["group", "r16", "qf", "sf", "final", "third", "upper-round"
 
 // phases proposées dans le menu selon le format du tournoi : [{ id, title, numbered }]
 export function phaseOptions(format) {
+  if (format === "groups-only") return [{ id: "group", title: PHASES.group.title, numbered: PHASES.group.numbered }];
+  if (format === "swiss-only") return [{ id: "swiss", title: PHASES.swiss.title, numbered: PHASES.swiss.numbered }];
   const ids = format === "single" ? SINGLE_PHASES : format === "double" ? DOUBLE_PHASES : format === "triple" ? TRIPLE_PHASES : AUTO_PHASES;
   return ids.map((id) => ({ id, title: PHASES[id].title, numbered: PHASES[id].numbered }));
 }
@@ -232,6 +241,7 @@ export function phaseOf(label) {
     return { id: "group", n: day ? Number(day[1]) : null, pool: poolLetter(label) };
   }
   if (p.stage === "third") return { id: "third", n: null };
+  if (p.stage === "swiss") return { id: "swiss", n: p.round };
   if (p.grand) return { id: "grand", n: null };
   if (p.side) {
     if (p.stage === "round") return { id: `${p.side}-round`, n: p.round };

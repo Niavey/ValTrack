@@ -8,7 +8,8 @@ import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } 
 import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { draftKey, readDraft, writeDraft, clearDraft } from "../domain/matchDraft.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
-import { parseStage, stageLabel, phaseOptions, phaseLabel, phaseOf, bracketFormatOf } from "../domain/bracket.js";
+import { parseStage, stageLabel, phaseLabel, phaseOf } from "../domain/bracket.js";
+import { matchPhaseOptions, poolChoices, bestOfFor, mapsToWin } from "../domain/phases.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
 const TOURNAMENT_PLAYER_FIELDS = MATCH_INPUT_FIELDS.filter((k) => k !== "maps" && k !== "round");
@@ -358,9 +359,19 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
     </select>
   );
 
-  // phase du match (menu) : déduite de l'étiquette, selon le format de phase finale du tournoi
-  const phaseOptionList = phaseOptions(bracketFormatOf(tournament));
+  // phase du match (menu) : déduite de l'étiquette, parmi les phases du tournoi
+  const phaseOptionList = matchPhaseOptions(tournament);
+  const pools = poolChoices(tournament);
   const phase = phaseOf(label);
+  const bestOf = bestOfFor(tournament, label);
+  // nouveau match encore vide : autant de lignes de map que de maps gagnantes du format (2 pour un Bo3)
+  const applyLabel = (next) => {
+    setLabel(next);
+    const bo = bestOfFor(tournament, next);
+    if (!isEdit && bo && mapScores.every((m) => m.a === "" && m.b === "" && !m.map)) {
+      setMapScores(Array.from({ length: mapsToWin(bo) }, () => ({ a: "", b: "" })));
+    }
+  };
   const phaseOption = phaseOptionList.find((o) => o.id === phase.id);
   // ---------- étape 1 : match ----------
   const matchStep = (
@@ -369,27 +380,27 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
         <div style={{ gridColumn: "1 / -1" }}><Field label="Phase">
           <div style={{ display: "flex", gap: 6, maxWidth: 480 }}>
             <select className="vt-select" style={{ flex: 1, minWidth: 0 }} value={phaseOptionList.some((o) => o.id === phase.id) ? phase.id : ""}
-              onChange={(e) => { if (e.target.value) setLabel(phaseLabel(e.target.value, phase.id === e.target.value ? phase.n : null, phase.pool)); }}>
+              onChange={(e) => { if (e.target.value) applyLabel(phaseLabel(e.target.value, phase.id === e.target.value ? phase.n : null, phase.pool)); }}>
               <option value="">{label.trim() ? "Autre (étiquette libre)" : "Choisir…"}</option>
               {phaseOptionList.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
             </select>
-            {phase.id === "group" && (
-              <select className="vt-select" style={{ width: 104 }} aria-label="Poule" value={phase.pool || ""} onChange={(e) => setLabel(phaseLabel("group", phase.n, e.target.value))}>
+            {phase.id === "group" && (pools.length > 0 || phase.pool) && (
+              <select className="vt-select" style={{ width: 104 }} aria-label="Poule" value={phase.pool || ""} onChange={(e) => applyLabel(phaseLabel("group", phase.n, e.target.value))}>
                 <option value="">Sans poule</option>
-                {["A", "B", "C", "D", "E", "F", "G", "H"].map((l) => <option key={l} value={l}>Poule {l}</option>)}
+                {[...new Set([...pools, ...(phase.pool ? [phase.pool] : [])])].map((l) => <option key={l} value={l}>Poule {l}</option>)}
               </select>
             )}
             {phaseOption?.numbered && (
               <input className="vt-input" type="number" min="1" style={{ width: 64 }} aria-label={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match"}
                 title={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match (facultatif)"} placeholder={phaseOption.numbered === "round" ? "Tour" : "N°"}
-                value={phase.n ?? ""} onChange={(e) => setLabel(phaseLabel(phase.id, e.target.value, phase.pool))} />
+                value={phase.n ?? ""} onChange={(e) => applyLabel(phaseLabel(phase.id, e.target.value, phase.pool))} />
             )}
           </div>
           <Note style={{ marginTop: 4 }}>Remplit l'étiquette ; tu peux aussi l'écrire à la main.</Note>
         </Field></div>
         <Field label="Étiquette *">
-          <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => setLabel(e.target.value)} autoFocus={!isEdit} />
-          {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{stageLabel(parseStage(label))}</span></div>}
+          <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => applyLabel(e.target.value)} autoFocus={!isEdit} />
+          {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{stageLabel(parseStage(label))}</span>{bestOf ? <> · format <span style={{ color: "var(--text)" }}>Bo{bestOf}</span></> : null}</div>}
         </Field>
         {matchOrderEnabled && (
           <Field label="Date du match">
@@ -447,7 +458,10 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   const mapsStep = (
     <>
       {forfeitNote && <div style={{ marginBottom: 10 }}>{forfeitNote}</div>}
-      <div className="vt-label" style={{ marginBottom: 8 }}>Score par map</div>
+      <div className="vt-label" style={{ marginBottom: 8 }}>Score par map{bestOf ? <span style={{ color: "var(--text-dim)", marginLeft: 8, textTransform: "none", letterSpacing: 0 }}>Bo{bestOf} · {mapsToWin(bestOf)} map{mapsToWin(bestOf) > 1 ? "s" : ""} gagnante{mapsToWin(bestOf) > 1 ? "s" : ""}</span> : null}</div>
+      {bestOf && mapScores.filter(isPlayedMap).length > bestOf && (
+        <div style={{ fontSize: 12, color: "var(--gold)", marginBottom: 8 }}>Plus de maps saisies que le format Bo{bestOf} prévu pour cette phase.</div>
+      )}
       <div className="vt-input-flow" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {mapScores.map((m, i) => (
           <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

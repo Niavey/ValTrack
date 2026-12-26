@@ -12,7 +12,9 @@ import { ModalShell, Field } from "../components/ui.jsx";
 import DataTable from "../components/DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { computeDataQuality } from "../domain/dataQuality.js";
-import { buildBracket, parseStage, stageLabel, BRACKET_FORMATS, BRACKET_FORMAT_TAG, bracketFormatOf } from "../domain/bracket.js";
+import { buildBracket, parseStage, stageLabel } from "../domain/bracket.js";
+import { PHASE_TEMPLATES, phasesOf, formatFromPhases, hasConfiguredPhases, formatTags, phaseDetail, phaseTitle } from "../domain/phases.js";
+import { PhasesEditor } from "../components/PhasesEditor.jsx";
 import { Bracket } from "../components/Bracket.jsx";
 import { buildGroupStandings } from "../domain/groups.js";
 import { GroupStandings } from "../components/GroupStandings.jsx";
@@ -22,26 +24,14 @@ import { useCanEdit, usePageTab, useNavigate } from "../components/context.jsx";
 import { BackButton, MatchLink, IglBadge, InfoTip, AgentTable, MapNameLink, RecordCard } from "../components/common.jsx";
 import { averageCoverage, coverageColor, ratingFmt, signed } from "../components/format.js";
 
-// format enregistré : doubleElim reste rempli pour les anciennes versions
-const formatPayload = (groups, bracket) => ({ groups, doubleElim: bracket === "double" || bracket === "triple", bracket });
-function BracketFormatField({ value, onChange }) {
-  return (
-    <Field label="Phase finale">
-      <select className="vt-select" style={{ width: "100%" }} value={value} onChange={(e) => onChange(e.target.value)}>
-        {BRACKET_FORMATS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-      </select>
-    </Field>
-  );
-}
 export function CreateTournamentModal({ onClose, onSave }) {
   const [name, setName] = useState("");
   const [type, setType] = useState(TROPHY_TYPES[0]);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [groups, setGroups] = useState(false);
-  const [bracketFormat, setBracketFormat] = useState("auto");
+  const [phases, setPhases] = useState(() => PHASE_TEMPLATES[0].phases.map((p) => ({ ...p })));
 
   return (
-    <ModalShell title="Nouveau tournoi" onClose={onClose}>
+    <ModalShell title="Nouveau tournoi" onClose={onClose} wide>
       <Field label="Nom du tournoi *">
         <input className="vt-input" style={{ width: "100%" }} value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="ex : Champions 2026" />
       </Field>
@@ -55,23 +45,18 @@ export function CreateTournamentModal({ onClose, onSave }) {
           <input type="date" className="vt-input" style={{ width: "100%" }} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </div>
-      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Format</div>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }}>
-        <input type="checkbox" checked={groups} onChange={(e) => setGroups(e.target.checked)} />
-        <span style={{ fontSize: 14 }}>Phase de poules</span>
-      </label>
-      <BracketFormatField value={bracketFormat} onChange={setBracketFormat} />
+      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Phases</div>
+      <PhasesEditor phases={phases} onChange={setPhases} />
       <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 8 }}>
-        Tu ajoutes ensuite les matchs toi-même, poules comme play-offs, avec l'étiquette de ton
-        choix : l'arbre de la phase finale est construit d'après ces étiquettes et le format choisi. La date sert à classer les
-        tournois dans la liste, même ajoutés dans le désordre.
+        Tu ajoutes ensuite les matchs toi-même : l'éditeur de match ne propose que ces phases, et les tableaux
+        (poules, arbre) sont construits d'après l'étiquette des matchs. La date sert à classer les tournois dans la liste.
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
         <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
         <button
           className="vt-btn vt-btn-primary vt-cut-sm"
-          onClick={() => { if (name.trim()) onSave({ id: uid(), name: name.trim(), type, date, format: formatPayload(groups, bracketFormat), teams: [], matches: [], winnerTeamId: null, finished: false }); }}
+          onClick={() => { if (name.trim()) onSave({ id: uid(), name: name.trim(), type, date, format: formatFromPhases(phases), teams: [], matches: [], winnerTeamId: null, finished: false }); }}
         >
           Créer
         </button>
@@ -83,12 +68,11 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
   const [name, setName] = useState(tournament.name);
   const [type, setType] = useState(tournament.type);
   const [date, setDate] = useState(tournament.date || "");
-  const [groups, setGroups] = useState(tournament.format.groups);
-  const [bracketFormat, setBracketFormat] = useState(bracketFormatOf(tournament));
+  const [phases, setPhases] = useState(() => phasesOf(tournament));
   const [winnerTeamId, setWinnerTeamId] = useState(tournament.winnerTeamId || "");
 
   return (
-    <ModalShell title={`Modifier — ${tournament.name}`} onClose={onClose}>
+    <ModalShell title={`Modifier — ${tournament.name}`} onClose={onClose} wide>
       <Field label="Nom du tournoi *">
         <input className="vt-input" style={{ width: "100%" }} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </Field>
@@ -102,12 +86,12 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
           <input type="date" className="vt-input" style={{ width: "100%" }} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </div>
-      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Format</div>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }}>
-        <input type="checkbox" checked={groups} onChange={(e) => setGroups(e.target.checked)} />
-        <span style={{ fontSize: 14 }}>Phase de poules</span>
-      </label>
-      <BracketFormatField value={bracketFormat} onChange={setBracketFormat} />
+      <div className="vt-label" style={{ margin: "14px 0 8px" }}>Phases</div>
+      <PhasesEditor phases={phases} onChange={setPhases} />
+      {!hasConfiguredPhases(tournament) && (
+        <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 6 }}>Phases pré-remplies d'après l'ancien format du tournoi : ajuste-les puis enregistre.</div>
+      )}
+      <div style={{ height: 12 }} />
 
       {tournament.finished && (
         <Field label="Équipe gagnante">
@@ -126,7 +110,7 @@ export function EditTournamentModal({ tournament, onClose, onSave }) {
           className="vt-btn vt-btn-primary vt-cut-sm"
           onClick={() => {
             if (!name.trim()) return;
-            onSave({ name: name.trim(), type, date, format: formatPayload(groups, bracketFormat), ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) });
+            onSave({ name: name.trim(), type, date, format: formatFromPhases(phases), ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) });
           }}
         >
           Enregistrer
@@ -216,7 +200,8 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
   const bracket = useMemo(() => buildBracket(tournament), [tournament]);
   const groups = useMemo(() => buildGroupStandings(tournament, players), [tournament, players]);
   // onglet Phases seulement s'il y a des matchs de poule ou de phase finale
-  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || bracket.count > 0 || groups.length > 0);
+  const configured = hasConfiguredPhases(tournament);
+  const tabs = TOURNAMENT_TABS.filter(([id]) => id !== "bracket" || configured || bracket.count > 0 || groups.length > 0);
   const tab = tabs.some(([id]) => id === requestedTab) ? requestedTab : "overview";
   const typeColor = TROPHY_COLOR[tournament.type] || TROPHY_COLOR.Autre;
   const quality = useMemo(() => computeDataQuality([tournament]), [tournament]);
@@ -233,8 +218,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
               {tournament.date && <span className="vt-mono" style={{ color: "var(--text-dim)", fontSize: 13 }}>{tournament.date}</span>}
               <span className="vt-display" style={{ color: typeColor, fontSize: 14, fontWeight: 700 }}>{tournament.type}</span>
-              {tournament.format.groups && <span className="vt-label">Poules</span>}
-              {BRACKET_FORMAT_TAG[bracketFormatOf(tournament)] && <span className="vt-label">{BRACKET_FORMAT_TAG[bracketFormatOf(tournament)]}</span>}
+              {formatTags(tournament).map((tag) => <span key={tag} className="vt-label">{tag}</span>)}
               {tournament.finished ? (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--gold)", fontSize: 13 }}>
                   <Crown size={13} /> Terminé — {tournament.teams.find((t) => t.id === tournament.winnerTeamId)?.name}
@@ -406,18 +390,12 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
       {tab === "teams" && <TournamentTeamsTab tournament={tournament} tournaments={tournaments} teamLogos={teamLogos} onOpenTeam={onOpenTeam} />}
       {tab === "agents" && <TournamentAgentsTab tournament={tournament} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={tournament} />}
-      {tab === "bracket" && (<>
-        {groups.length > 0 && (
-          <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam ? (teamId) => {
-            const team = tournament.teams.find((x) => x.id === teamId);
-            if (team) onOpenTeam(orgKeyOf(team));
-          } : undefined} />
-        )}
-        {bracket.count > 0 && (<>
-          {groups.length > 0 && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
-          <Bracket bracket={bracket} teamLogos={teamLogos} />
-        </>)}
-      </>)}
+      {tab === "bracket" && (
+        <TournamentPhasesTab tournament={tournament} groups={groups} bracket={bracket} teamLogos={teamLogos} onOpenTeam={onOpenTeam ? (teamId) => {
+          const team = tournament.teams.find((x) => x.id === teamId);
+          if (team) onOpenTeam(orgKeyOf(team));
+        } : undefined} />
+      )}
       {tab === "records" && <TournamentRecordsTab tournament={tournament} players={players} />}
     </div>
   );
@@ -516,6 +494,59 @@ function TournamentPlayersTab({ tournament, players, onOpenPlayer }) {
         { key: "fkDiff", label: "FK − FD", title: "First kills moins first deaths", format: (v) => signed(v), color: (r) => signColor(r.fkDiff) },
       ]} />
   );
+}
+// onglet Phases : une section par phase réglée, dans l'ordre ; sinon poules puis arbre d'après les étiquettes
+function PhaseHeading({ index, phase }) {
+  return (
+    <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", margin: "4px 0 10px" }}>
+      <span className="vt-display" style={{ fontWeight: 700, fontSize: 18, textTransform: "uppercase" }}>Phase {index + 1} — {phaseTitle(phase)}</span>
+      <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{phaseDetail(phase)}</span>
+    </div>
+  );
+}
+function TournamentPhasesTab({ tournament, groups, bracket, teamLogos, onOpenTeam }) {
+  const empty = (text) => <div className="vt-panel vt-cut-sm" style={{ padding: 14, fontSize: 13, color: "var(--text-dim)", marginBottom: 24 }}>{text}</div>;
+  if (!hasConfiguredPhases(tournament)) {
+    return (<>
+      {groups.length > 0 && <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} />}
+      {bracket.count > 0 && (<>
+        {groups.length > 0 && <div className="vt-label" style={{ marginBottom: 8 }}>Phase finale</div>}
+        <Bracket bracket={bracket} teamLogos={teamLogos} />
+      </>)}
+    </>);
+  }
+  const swissMatches = (tournament.matches || []).filter((m) => parseStage(m.label).stage === "swiss");
+  const phases = phasesOf(tournament);
+  const has = (type) => phases.some((p) => p.type === type);
+  // matchs saisis pour une phase qui n'est plus dans la liste : toujours affichés, à la fin
+  const orphans = (<>
+    {!has("groups") && groups.length > 0 && (
+      <section style={{ marginBottom: 12 }}>
+        <div className="vt-label" style={{ margin: "4px 0 8px", color: "var(--gold)" }}>Matchs de poule (phase absente des réglages du tournoi)</div>
+        <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} heading={null} />
+      </section>
+    )}
+    {!has("bracket") && bracket.count > 0 && (
+      <section style={{ marginBottom: 12 }}>
+        <div className="vt-label" style={{ margin: "4px 0 8px", color: "var(--gold)" }}>Matchs d'élimination (phase absente des réglages du tournoi)</div>
+        <Bracket bracket={bracket} teamLogos={teamLogos} />
+      </section>
+    )}
+  </>);
+  return (<>{phases.map((phase, i) => (
+    <section key={phase.type} style={{ marginBottom: 12 }}>
+      <PhaseHeading index={i} phase={phase} />
+      {phase.type === "groups" && (groups.length > 0
+        ? <GroupStandings groups={groups} teamLogos={teamLogos} exportName={tournament.name} onOpenTeam={onOpenTeam} heading={null} />
+        : empty("Aucun match de poule pour l'instant : ajoute un match avec la phase « Phase de groupes » (« Poule A — J1 »…)."))}
+      {phase.type === "swiss" && empty(swissMatches.length
+        ? `${swissMatches.length} match${swissMatches.length > 1 ? "s" : ""} de phase suisse saisi${swissMatches.length > 1 ? "s" : ""}. Le tableau suisse (bilans, qualifiées, éliminées) sera affiché ici.`
+        : "Aucun match de phase suisse pour l'instant : ajoute un match avec la phase « Phase suisse · Ronde » (« Suisse — Ronde 1 »…).")}
+      {phase.type === "bracket" && (bracket.count > 0
+        ? <Bracket bracket={bracket} teamLogos={teamLogos} />
+        : empty("Aucun match d'élimination pour l'instant : l'arbre se construit à mesure que tu ajoutes les matchs (« Demi-finale 1 », « Upper Round 1 »…)."))}
+    </section>
+  ))}{orphans}</>);
 }
 function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam }) {
   const rows = useMemo(() => computeTournamentTeams(tournament, tournaments).map((r, i) => ({ ...r, rank: i, maps: r.mapsWon - r.mapsLost })), [tournament, tournaments]);
