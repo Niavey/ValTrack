@@ -1,4 +1,5 @@
 import { num } from "./stats.js";
+import { dataIndex } from "./dataIndex.js";
 import { computeParticipation, isPlayedMap, unknownSidePlayers } from "./participation.js";
 import { computeMvpMj } from "./records.js";
 import { computeEloState, orgKeyOf, matchWinnerTeamId, isDraw, isForfeit, isWalkover } from "./elo.js";
@@ -7,11 +8,7 @@ import { getVeto } from "./maps.js";
 import { canonicalAgent } from "./valorant.js";
 
 export function findMatch(tournaments, matchId) {
-  for (const t of tournaments || []) {
-    const m = (t.matches || []).find((x) => x.id === matchId);
-    if (m) return { tournament: t, match: m };
-  }
-  return null;
+  return dataIndex(tournaments).match(matchId);
 }
 
 // Tout ce qu'affiche la page d'un match : score, maps (compos, agents, pick), veto, IGL,
@@ -20,8 +17,8 @@ export function buildMatchPage(matchId, tournaments) {
   const found = findMatch(tournaments, matchId);
   if (!found) return null;
   const { tournament: t, match: m } = found;
-  const teamA = t.teams.find((x) => x.id === m.teamAId) || null;
-  const teamB = t.teams.find((x) => x.id === m.teamBId) || null;
+  const teamA = dataIndex(tournaments).teamOf(t, m.teamAId);
+  const teamB = dataIndex(tournaments).teamOf(t, m.teamBId);
   const played = (m.mapScores || []).map((map, index) => ({ map, index })).filter(({ map }) => isPlayedMap(map));
   const mapsA = played.filter(({ map }) => num(map.a) > num(map.b)).length;
   const mapsB = played.filter(({ map }) => num(map.b) > num(map.a)).length;

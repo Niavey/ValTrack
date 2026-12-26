@@ -1,4 +1,5 @@
 import { saveKey, fullMatchKeys, parseSaveKey } from "./saveQueue.js";
+import { dataIndex, byId } from "./dataIndex.js";
 
 // Lot d'écritures d'une action complète (enregistrer un match, terminer un tournoi, inscrire
 // une équipe…). Le lot est envoyé d'un coup à Supabase (fonction valtrack_save) et écrit dans
@@ -47,9 +48,9 @@ export function retryBatch(keys, { players = [], tournaments = [], organizations
   keys.forEach((key) => {
     const { kind, parts } = parseSaveKey(key);
     if (!BATCH_KINDS.has(kind)) { others.push(key); return; }
-    const t = tournaments.find((x) => x.id === parts[0]);
+    const t = dataIndex(tournaments).tournament(parts[0]);
     if (kind === "player") {
-      const p = players.find((x) => x.id === parts[0]);
+      const p = byId(players).get(parts[0]);
       if (p) batch.players.push(p); else deletedPlayerIds.push(parts[0]);
     } else if (kind === "org") {
       const org = organizations.find((o) => o.id === parts[0]);

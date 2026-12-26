@@ -1,4 +1,5 @@
 import { num, normPct, hasStatValue } from "./stats.js";
+import { byId } from "./dataIndex.js";
 
 // a match is BO3 if the winning side took exactly 2 maps, BO5 if it took exactly 3 —
 // works whether it was a sweep or went the distance
@@ -62,7 +63,7 @@ export function collectMatchRecords(tournaments, players) {
       const teamA = t.teams.find((x) => x.id === m.teamAId);
       const teamB = t.teams.find((x) => x.id === m.teamBId);
       Object.entries(m.stats || {}).forEach(([playerId, vals]) => {
-        const player = players.find((p) => p.id === playerId);
+        const player = byId(players).get(playerId);
         if (!player) return;
         const onTeamA = teamA?.playerIds.includes(playerId);
         const kill = num(vals.kill), death = num(vals.death), assist = num(vals.assist);
