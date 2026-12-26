@@ -8,8 +8,8 @@ import { isPlayedMap, compactLineups, substitutionSummary, unknownSidePlayers } 
 import { getMatchIgl, effectiveMatchIgl, IGL_UNKNOWN } from "../domain/igl.js";
 import { draftKey, readDraft, writeDraft, clearDraft } from "../domain/matchDraft.js";
 import { deriveMatchForm, matchFormProgress, buildMatchPayload } from "../domain/matchForm.js";
-import { parseStage, stageLabel, phaseLabel, phaseOf } from "../domain/bracket.js";
-import { matchPhaseOptions, poolChoices, bestOfFor, mapsToWin } from "../domain/phases.js";
+import { parseStage, stageLabel } from "../domain/bracket.js";
+import { matchPhaseMenu, resolveMatchPhase, matchLabelFor, poolChoices, bestOfFor, mapsToWin } from "../domain/phases.js";
 
 // stats entered per player, excluding maps/round which are now derived once from the map scores
 const TOURNAMENT_PLAYER_FIELDS = MATCH_INPUT_FIELDS.filter((k) => k !== "maps" && k !== "round");
@@ -360,9 +360,12 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
   );
 
   // phase du match (menu) : déduite de l'étiquette, parmi les phases du tournoi
-  const phaseOptionList = matchPhaseOptions(tournament);
-  const pools = poolChoices(tournament);
-  const phase = phaseOf(label);
+  const phaseMenu = matchPhaseMenu(tournament);
+  const phaseOptionList = phaseMenu.flatMap((g) => g.options);
+  const phase = resolveMatchPhase(tournament, label);
+  const pools = poolChoices(tournament, phase.index);
+  const writeLabel = (index, id, n, pool) => applyLabel(matchLabelFor(tournament, index, id, n, pool));
+  const pooled = phase.id === "group" || String(phase.id || "").startsWith("gsl-");
   const bestOf = bestOfFor(tournament, label);
   // nouveau match encore vide : autant de lignes de map que de maps gagnantes du format (2 pour un Bo3)
   const applyLabel = (next) => {
@@ -372,35 +375,46 @@ export default function MatchEditor({ tournament, players, existingMatch, usualA
       setMapScores(Array.from({ length: mapsToWin(bo) }, () => ({ a: "", b: "" })));
     }
   };
-  const phaseOption = phaseOptionList.find((o) => o.id === phase.id);
+  const phaseOption = phaseOptionList.find((o) => o.value === phase.value);
+  const phaseGroup = phaseMenu.find((g) => g.index === phase.index && g.label);
+  const recognized = phaseGroup ? `${phaseGroup.label} · ${phaseOption ? phaseOption.title : "étape non reconnue"}` : stageLabel(parseStage(label));
   // ---------- étape 1 : match ----------
   const matchStep = (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
         <div style={{ gridColumn: "1 / -1" }}><Field label="Phase">
           <div style={{ display: "flex", gap: 6, maxWidth: 480 }}>
-            <select className="vt-select" style={{ flex: 1, minWidth: 0 }} value={phaseOptionList.some((o) => o.id === phase.id) ? phase.id : ""}
-              onChange={(e) => { if (e.target.value) applyLabel(phaseLabel(e.target.value, phase.id === e.target.value ? phase.n : null, phase.pool)); }}>
+            <select className="vt-select" style={{ flex: 1, minWidth: 0 }} aria-label="Phase du match" value={phase.value || ""}
+              onChange={(e) => {
+                const o = phaseOptionList.find((x) => x.value === e.target.value);
+                if (!o) return;
+                const index = phaseMenu.find((g) => g.options.includes(o)).index;
+                const keep = o.id === phase.id && index === phase.index;
+                const keepPool = index === phase.index || !phase.pool ? phase.pool : "";
+                writeLabel(index, o.id, keep ? phase.n : null, keepPool);
+              }}>
               <option value="">{label.trim() ? "Autre (étiquette libre)" : "Choisir…"}</option>
-              {phaseOptionList.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+              {phaseMenu.map((g) => (g.label
+                ? <optgroup key={g.index} label={g.label}>{g.options.map((o) => <option key={o.value} value={o.value}>{o.title}</option>)}</optgroup>
+                : g.options.map((o) => <option key={o.value} value={o.value}>{o.title}</option>)))}
             </select>
-            {phase.id === "group" && (pools.length > 0 || phase.pool) && (
-              <select className="vt-select" style={{ width: 104 }} aria-label="Poule" value={phase.pool || ""} onChange={(e) => applyLabel(phaseLabel("group", phase.n, e.target.value))}>
-                <option value="">Sans poule</option>
-                {[...new Set([...pools, ...(phase.pool ? [phase.pool] : [])])].map((l) => <option key={l} value={l}>Poule {l}</option>)}
+            {pooled && (pools.length > 0 || phase.pool) && (
+              <select className="vt-select" style={{ width: 112 }} aria-label="Poule" value={phase.pool || ""} onChange={(e) => writeLabel(phase.index, phase.id, phase.n, e.target.value)}>
+                <option value="">{phase.id === "group" ? "Sans poule" : "Sans groupe"}</option>
+                {[...new Set([...pools, ...(phase.pool ? [phase.pool] : [])])].map((l) => <option key={l} value={l}>{phase.id === "group" ? "Poule" : "Groupe"} {l}</option>)}
               </select>
             )}
             {phaseOption?.numbered && (
               <input className="vt-input" type="number" min="1" style={{ width: 64 }} aria-label={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match"}
                 title={phaseOption.numbered === "round" ? "Numéro du tour" : "Numéro du match (facultatif)"} placeholder={phaseOption.numbered === "round" ? "Tour" : "N°"}
-                value={phase.n ?? ""} onChange={(e) => applyLabel(phaseLabel(phase.id, e.target.value, phase.pool))} />
+                value={phase.n ?? ""} onChange={(e) => writeLabel(phase.index, phase.id, e.target.value, phase.pool)} />
             )}
           </div>
           <Note style={{ marginTop: 4 }}>Remplit l'étiquette ; tu peux aussi l'écrire à la main.</Note>
         </Field></div>
         <Field label="Étiquette *">
           <input className="vt-input" style={{ width: "100%" }} placeholder='ex : "Poule A - J1", "Demi-finale"' value={label} onChange={(e) => applyLabel(e.target.value)} autoFocus={!isEdit} />
-          {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{stageLabel(parseStage(label))}</span>{bestOf ? <> · format <span style={{ color: "var(--text)" }}>Bo{bestOf}</span></> : null}</div>}
+          {label.trim() && <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>Phase reconnue : <span style={{ color: "var(--text)" }}>{recognized}</span>{bestOf ? <> · format <span style={{ color: "var(--text)" }}>Bo{bestOf}</span></> : null}</div>}
         </Field>
         {matchOrderEnabled && (
           <Field label="Date du match">

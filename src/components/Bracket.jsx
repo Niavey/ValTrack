@@ -31,7 +31,7 @@ function TeamRow({ side, teamLogos, draw, last }) {
   );
 }
 
-function MatchBox({ match, teamLogos, style }) {
+export function MatchBox({ match, teamLogos, style }) {
   const navigate = useNavigate();
   const draw = match.outcome === "draw";
   const note = draw ? "Match nul" : match.outcome === "abandon" ? "Abandon" : match.outcome === "walkover" ? "Forfait" : "";

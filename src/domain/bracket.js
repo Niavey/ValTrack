@@ -92,8 +92,11 @@ function matchBox(t, m) {
 //              les liaisons « le vainqueur de ce match rejoue dans tel match » et la position
 //              verticale de chaque match (en cases) pour dessiner l'arbre
 //   la grande finale est la dernière colonne du haut de tableau ; third : 3e place
-export function buildBracket(t) {
-  const format = bracketFormatOf(t);
+// format : celui d'une phase d'élimination (sinon le format de phase finale du tournoi)
+// opts.phaseWinner : vainqueur = celui du dernier match (finale ou grande finale), pour une phase
+// qui n'est pas la dernière du tournoi ; sinon le vainqueur du tournoi une fois terminé
+export function buildBracket(t, formatOverride = null, opts = {}) {
+  const format = formatOverride && BRACKET_FORMATS.some(([id]) => id === formatOverride) ? formatOverride : bracketFormatOf(t);
   const cols = { upper: new Map(), middle: new Map(), lower: new Map() };
   const third = [];
   const grand = [];
@@ -131,7 +134,13 @@ export function buildBracket(t) {
   const sections = [["upper", upper], ...others.map((k) => [k, sorted(cols[k])])]
     .filter(([, c]) => c.length)
     .map(([key, columns]) => layoutSection({ key, title: multi ? SECTION_TITLES[key] : "", columns }));
-  const champion = t.finished ? t.teams.find((x) => x.id === t.winnerTeamId) || null : null;
+  let champion = t.finished && !opts.phaseWinner ? t.teams.find((x) => x.id === t.winnerTeamId) || null : null;
+  if (opts.phaseWinner) {
+    const lastCol = multi ? upper.find((c) => c.key === "grand") : upper.find((c) => c.key === "final");
+    const last = lastCol?.matches[lastCol.matches.length - 1];
+    const w = last && [last.teamA, last.teamB].find((x) => x.winner);
+    champion = w ? { id: w.id, name: w.name } : null;
+  }
   const count = sections.reduce((s, sec) => s + sec.columns.reduce((n, c) => n + c.matches.length, 0), 0) + third.length;
   return { format, sections, third, champion: champion ? { id: champion.id, name: champion.name } : null, count };
 }
@@ -193,6 +202,11 @@ export function layoutSection(section) {
 const PHASES = {
   group: { title: "Phase de groupes", numbered: "match", make: (n, pool) => `${pool ? `Poule ${pool}` : "Groupe"}${n ? ` — J${n}` : ""}` },
   swiss: { title: "Phase suisse · Ronde", numbered: "round", make: (n) => `Suisse — Ronde ${n || 1}` },
+  "gsl-opening": { title: "Groupe GSL · Match d'ouverture", numbered: "match", make: (n, pool) => `${pool ? `Groupe ${pool}` : "Groupe"} — Ouverture${n ? ` ${n}` : ""}` },
+  "gsl-winners": { title: "Groupe GSL · Match des gagnants", numbered: null, make: (n, pool) => `${pool ? `Groupe ${pool}` : "Groupe"} — Match des gagnants` },
+  "gsl-elimination": { title: "Groupe GSL · Match d'élimination", numbered: null, make: (n, pool) => `${pool ? `Groupe ${pool}` : "Groupe"} — Match d'élimination` },
+  "gsl-decider": { title: "Groupe GSL · Match décisif", numbered: null, make: (n, pool) => `${pool ? `Groupe ${pool}` : "Groupe"} — Match décisif` },
+  gauntlet: { title: "Gauntlet · Match", numbered: "match", make: (n) => `Match ${n || 1}` },
   r16: { title: "Huitièmes de finale", numbered: "match", make: (n) => `Huitième de finale${n ? ` ${n}` : ""}` },
   qf: { title: "Quarts de finale", numbered: "match", make: (n) => `Quart de finale${n ? ` ${n}` : ""}` },
   sf: { title: "Demi-finales", numbered: "match", make: (n) => `Demi-finale${n ? ` ${n}` : ""}` },
@@ -216,6 +230,8 @@ const AUTO_PHASES = ["group", "r16", "qf", "sf", "final", "third", "upper-round"
 export function phaseOptions(format) {
   if (format === "groups-only") return [{ id: "group", title: PHASES.group.title, numbered: PHASES.group.numbered }];
   if (format === "swiss-only") return [{ id: "swiss", title: PHASES.swiss.title, numbered: PHASES.swiss.numbered }];
+  if (format === "gsl-only") return ["gsl-opening", "gsl-winners", "gsl-elimination", "gsl-decider"].map((id) => ({ id, title: PHASES[id].title, numbered: PHASES[id].numbered }));
+  if (format === "gauntlet-only") return [{ id: "gauntlet", title: PHASES.gauntlet.title, numbered: PHASES.gauntlet.numbered }];
   const ids = format === "single" ? SINGLE_PHASES : format === "double" ? DOUBLE_PHASES : format === "triple" ? TRIPLE_PHASES : AUTO_PHASES;
   return ids.map((id) => ({ id, title: PHASES[id].title, numbered: PHASES[id].numbered }));
 }

@@ -8,7 +8,7 @@ import { TeamNation } from "./TeamNation.jsx";
 const signed = (v) => (v > 0 ? `+${v}` : String(v));
 const diffColor = (v) => (v > 0 ? "var(--green)" : v < 0 ? "var(--red)" : "var(--text-dim)");
 const STATUS = {
-  qualified: { color: "var(--green)", label: "Qualifiée pour la phase finale" },
+  qualified: { color: "var(--green)", label: "Qualifiée pour la phase suivante" },
   eliminated: { color: "var(--red)", label: "Éliminée" },
 };
 

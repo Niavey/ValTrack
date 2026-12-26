@@ -14,11 +14,17 @@ const emptyRow = (team) => ({
 const recordText = (r) => (r.draws ? `${r.wins}-${r.draws}-${r.losses}` : `${r.wins}-${r.losses}`);
 
 // matchs suisses dans l'ordre, avec leur ronde (écrite ou déduite)
-export function swissMatches(t) {
-  const list = sortTournamentMatches(t.matches || [], t.date).filter((m) => parseStage(m.label).stage === "swiss");
+// scoped : tous les matchs donnés appartiennent à la phase suisse (phase d'un tournoi)
+const writtenRound = (label) => {
+  const s = String(label || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const r = s.match(/\b(?:ronde|round|tour|r)\s?(\d+)\b/);
+  return r ? Number(r[1]) : null;
+};
+export function swissMatches(t, scoped = false) {
+  const list = sortTournamentMatches(t.matches || [], t.date).filter((m) => scoped || parseStage(m.label).stage === "swiss");
   const seen = new Map(); // équipe → nombre de matchs suisses déjà joués
   const withRound = list.map((m) => {
-    const written = parseStage(m.label).round;
+    const written = scoped ? writtenRound(m.label) : parseStage(m.label).round;
     const inferred = Math.max(seen.get(m.teamAId) || 0, seen.get(m.teamBId) || 0) + 1;
     [m.teamAId, m.teamBId].forEach((id) => seen.set(id, (seen.get(id) || 0) + 1));
     return { match: m, round: written || inferred };
@@ -30,10 +36,11 @@ export function swissMatches(t) {
 //   rows : stats, results [{ round, matchId, opponentId, opponentName, result W|D|L }], buchholz,
 //          status (qualified | eliminated | null), nation, rank, mapDiff, roundDiff, record
 //   rounds : [{ round, buckets: [{ record, matches: [{ matchId, a, b, scoreA, scoreB, winnerId, draw }] }] }]
-export function buildSwissStandings(t, players = []) {
-  const list = swissMatches(t);
+// opts (phase d'un tournoi) : { scoped: tous les matchs donnés sont suisses, phase: ses réglages }
+export function buildSwissStandings(t, players = [], opts = {}) {
+  const list = swissMatches(t, !!opts.scoped);
   if (!list.length) return null;
-  const phase = swissPhaseOf(t) || { wins: 3, losses: 3, bestOf: 3 };
+  const phase = opts.phase || swissPhaseOf(t) || { wins: 3, losses: 3, bestOf: 3 };
   const playersById = new Map(players.map((p) => [p.id, p]));
   const teamOf = (id) => t.teams.find((x) => x.id === id);
   const rows = new Map();

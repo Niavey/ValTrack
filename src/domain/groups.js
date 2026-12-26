@@ -110,17 +110,22 @@ function poolStatus(row, team, playoffTeams, qualifiers, phaseOver) {
 
 // tables des poules d'un tournoi : [{ pool, title, rows, matches }], poules dans l'ordre alphabétique
 // chaque ligne : stats, rang, status (qualified | eliminated | null), nation (voir teamNation.js)
-export function buildGroupStandings(t, players = []) {
-  const qualifiers = groupsPhaseOf(t)?.qualifiers || null;
+// opts (phase d'un tournoi) : { scoped: tous les matchs donnés sont des matchs de poule,
+//   qualifiers: qualifiés par poule, nextTeams: équipes présentes dans les phases suivantes }
+export function buildGroupStandings(t, players = [], opts = {}) {
+  const qualifiers = (opts.scoped ? opts.qualifiers : groupsPhaseOf(t)?.qualifiers) || null;
   const playersById = new Map(players.map((p) => [p.id, p]));
-  const playoffTeams = new Set();
-  (t.matches || []).forEach((m) => {
-    const stage = parseStage(m.label).stage;
-    if (stage !== "group" && stage !== "swiss") [m.teamAId, m.teamBId].forEach((id) => id && playoffTeams.add(id));
-  });
+  let playoffTeams = opts.nextTeams;
+  if (!playoffTeams) {
+    playoffTeams = new Set();
+    (t.matches || []).forEach((m) => {
+      const stage = parseStage(m.label).stage;
+      if (stage !== "group" && stage !== "swiss") [m.teamAId, m.teamBId].forEach((id) => id && playoffTeams.add(id));
+    });
+  }
   const pools = new Map();
   (t.matches || []).forEach((m) => {
-    const pool = groupOf(m.label);
+    const pool = opts.scoped ? poolLetter(m.label) : groupOf(m.label);
     if (pool === null) return;
     if (!pools.has(pool)) pools.set(pool, []);
     pools.get(pool).push(m);
