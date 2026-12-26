@@ -42,7 +42,7 @@ const teamsIn = (matches) => {
 // { phases: [{ index, phase, heading, detail, kind, data, matchCount }], orphans: { groups, swiss, bracket },
 //   all: tous les matchs (cases, du plus récent), unclassified: matchs affichés par aucune vue }
 export function buildPhaseViews(t, players = []) {
-  const { phases, byPhase, orphans } = splitMatchesByPhase(t);
+  const { phases, byPhase, orphans, lostMatches } = splitMatchesByPhase(t);
   const views = phases.map((phase, index) => {
     const matches = byPhase[index];
     const scoped = { ...t, matches };
@@ -71,5 +71,6 @@ export function buildPhaseViews(t, players = []) {
     ...views.flatMap((v) => shownMatchIds(v.kind, v.data)),
     ...shownMatchIds("groups", orphanViews.groups), ...shownMatchIds("swiss", orphanViews.swiss), ...shownMatchIds("bracket", orphanViews.bracket),
   ];
-  return { phases: views, orphans: orphanViews, ...matchCoverage(t, shown) };
+  // matchs d'une phase supprimée : jamais affichés par une vue, donc « non classés »
+  return { phases: views, orphans: orphanViews, lostCount: lostMatches.length, ...matchCoverage(t, shown) };
 }

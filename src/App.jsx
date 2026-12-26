@@ -164,6 +164,7 @@ export default function App() {
   const [teamIglEnabled, setTeamIglEnabled] = useState(false);
   const [matchOrderEnabled, setMatchOrderEnabled] = useState(false);
   const [matchOutcomeEnabled, setMatchOutcomeEnabled] = useState(false);
+  const [matchPhaseEnabled, setMatchPhaseEnabled] = useState(false);
   // agents / maps ajoutés depuis l'appli ; la version force le recalcul des stats qui en dépendent
   const [gameSettings, setGameSettings] = useState({ agents: [], maps: [] });
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
@@ -296,6 +297,7 @@ export default function App() {
           setTeamIglEnabled(Boolean(essential.teamIglEnabled));
           setMatchOrderEnabled(Boolean(essential.matchOrderEnabled));
           setMatchOutcomeEnabled(Boolean(essential.matchOutcomeEnabled));
+          setMatchPhaseEnabled(Boolean(essential.matchPhaseEnabled));
           setLoaded(true);
         };
         let data = await loadValtrackData({ onEssential: applyEssential });
@@ -337,6 +339,7 @@ export default function App() {
         setTeamIglEnabled(Boolean(data.teamIglEnabled));
         setMatchOrderEnabled(Boolean(data.matchOrderEnabled));
         setMatchOutcomeEnabled(Boolean(data.matchOutcomeEnabled));
+        setMatchPhaseEnabled(Boolean(data.matchPhaseEnabled));
         setHistoryLoaded(true);
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
@@ -711,14 +714,16 @@ export default function App() {
     setModal(null);
   };
 
-  const updateTournamentInfo = (tournamentId, updates) => {
+  // attached : matchs dont l'identifiant de phase change (option « Rattacher les matchs aux phases »)
+  const updateTournamentInfo = (tournamentId, updates, attached = []) => {
     const tournament = tournaments.find((t) => t.id === tournamentId);
     if (!tournament) return;
     const oldWinnerId = tournament.winnerTeamId;
     const newWinnerId = updates.winnerTeamId !== undefined ? updates.winnerTeamId : oldWinnerId;
     const winnerChanged = tournament.finished && newWinnerId !== oldWinnerId;
     const typeOrNameChanged = updates.type !== tournament.type || updates.name !== tournament.name;
-    const updatedTournament = { ...tournament, ...updates };
+    const attachedById = new Map(attached.map((m) => [m.id, m]));
+    const updatedTournament = { ...tournament, ...updates, ...(attached.length ? { matches: tournament.matches.map((m) => attachedById.get(m.id) || m) } : {}) };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
     let changed = [];
@@ -747,7 +752,10 @@ export default function App() {
       }
     }
     // le tournoi et les trophées des joueurs ensemble
-    persistBatch({ tournaments: [updatedTournament], players: changed }, `la modification du tournoi ${tournament.name}`);
+    persistBatch({
+      tournaments: [updatedTournament], players: changed,
+      matches: attached.map((match) => ({ tournamentId, match })),
+    }, `la modification du tournoi ${tournament.name}`);
     setModal(null);
   };
 
@@ -1115,7 +1123,8 @@ export default function App() {
         <EditTournamentModal
           tournament={activeTournament}
           onClose={() => setModal(null)}
-          onSave={(updates) => updateTournamentInfo(activeTournament.id, updates)}
+          phaseLinkEnabled={matchPhaseEnabled}
+          onSave={(updates, attached) => updateTournamentInfo(activeTournament.id, updates, attached)}
         />
       )}
       {(modal === "addTeam" || modal === "editTeam") && activeTournament && (
@@ -1147,6 +1156,7 @@ export default function App() {
           teamLogos={teamLogos}
           matchOrderEnabled={matchOrderEnabled}
           outcomeEnabled={matchOutcomeEnabled}
+          phaseLinkEnabled={matchPhaseEnabled}
           defaultIgl={(team) => {
             // l'IGL du tournoi s'applique déjà tout seul : rien à pré-remplir dans le match
             if (!team || team.iglId) return null;

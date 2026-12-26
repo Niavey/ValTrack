@@ -7,7 +7,11 @@
 // Enregistrées dans tournament.format.phases ; les anciens champs (groups, doubleElim, bracket)
 // restent remplis pour les tournois et versions qui ne connaissent pas les phases.
 //
-// Rattachement d'un match à sa phase : le nom de la phase en tête de l'étiquette
+// Identifiant permanent : chaque phase enregistrée a un id (format.phases[i].id) qui ne change
+// ni au renommage ni au déplacement. Un match qui porte cet id (colonne matches.phase_id, script
+// supabase/etape-phases.sql) va dans cette phase quelle que soit son étiquette ; une phase
+// supprimée laisse ses matchs « non classés ».
+// Sans id (anciens matchs, script non exécuté) : le nom de la phase en tête de l'étiquette
 // (« Phase 2 — Demi-finale 1 », « Play-in — Poule A — Ouverture 1 ») ; sans nom de phase,
 // le match va dans la première phase de son type (poules, suisse, élimination).
 import { BRACKET_FORMATS, bracketFormatOf, parseStage, phaseOptions, phaseLabel, phaseOf, poolLetter } from "./bracket.js";
@@ -43,7 +47,13 @@ export function defaultPhase(type) {
 }
 
 // remet une phase dans des valeurs valides (saisie, données anciennes ou incomplètes)
+const validId = (id) => (typeof id === "string" && /^[\w-]{1,40}$/.test(id) ? id : null);
 export function cleanPhase(p) {
+  const id = validId(p?.id);
+  const phase = cleanPhaseFields(p);
+  return id ? { id, ...phase } : phase;
+}
+function cleanPhaseFields(p) {
   const d = defaultPhase(p?.type);
   const name = cleanName(p?.name);
   if (d.type === "groups") {
@@ -108,9 +118,22 @@ export function phasesOf(t) {
   return out;
 }
 
+// identifiant d'une nouvelle phase
+export const newPhaseId = () => `ph_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+// phases avec un identifiant chacune (unique) : les phases sans id en reçoivent un
+export function withPhaseIds(phases) {
+  const seen = new Set();
+  return phases.map((p) => {
+    let id = validId(p.id);
+    while (!id || seen.has(id)) id = newPhaseId();
+    seen.add(id);
+    return id === p.id ? p : { ...p, id };
+  });
+}
+
 // format à enregistrer : phases + anciens champs tenus à jour (première phase d'élimination)
 export function formatFromPhases(phases) {
-  const clean = phases.map(cleanPhase);
+  const clean = withPhaseIds(phases.map(cleanPhase));
   const bracket = clean.find((p) => p.type === "bracket");
   const elimination = !bracket || bracket.elimination === "gauntlet" ? "auto" : bracket.elimination;
   return {
@@ -207,7 +230,20 @@ function stripName(raw, name) {
 }
 
 // phase d'un match : { index (null si aucune), inner (étiquette sans le nom de phase), prefixed }
-export function matchPhaseOf(phases, label) {
+// phaseId : identifiant enregistré sur le match ; prioritaire quand il désigne une phase existante,
+// sinon (phase supprimée) le match n'est rattaché à aucune phase
+export function matchPhaseOf(phases, label, phaseId = null) {
+  if (phaseId) {
+    const index = phases.findIndex((p) => p.id === phaseId);
+    if (index < 0) return { index: null, inner: String(label || ""), prefixed: false, linked: false, lost: true };
+    // ancien préfixe « Nom de phase — » encore présent : retiré s'il désigne bien cette phase
+    const byName = matchPhaseByLabel(phases, label);
+    const prefixed = byName.prefixed && byName.index === index;
+    return { index, inner: prefixed ? byName.inner : String(label || ""), prefixed, linked: true };
+  }
+  return matchPhaseByLabel(phases, label);
+}
+function matchPhaseByLabel(phases, label) {
   const raw = String(label || "");
   const norm = normalize(raw);
   // phases dont le nom ouvre l'étiquette (le plus long l'emporte : « Phase 10 » avant « Phase 1 »)
@@ -240,12 +276,14 @@ export function splitMatchesByPhase(t) {
   const phases = phasesOf(t);
   const byPhase = phases.map(() => []);
   const orphans = [];
+  const lostMatches = []; // rattachés à une phase supprimée : affichés comme non classés
   (t.matches || []).forEach((m) => {
-    const { index, inner } = matchPhaseOf(phases, m.label);
-    if (index === null) orphans.push(m);
+    const { index, inner, lost } = matchPhaseOf(phases, m.label, m.phaseId);
+    if (lost) lostMatches.push(m);
+    else if (index === null) orphans.push(m);
     else byPhase[index].push({ ...m, label: inner, fullLabel: m.label });
   });
-  return { phases, byPhase, orphans };
+  return { phases, byPhase, orphans, lostMatches };
 }
 
 // ---------- éditeur de match ----------
@@ -282,13 +320,13 @@ export function matchPhaseMenu(t) {
 }
 
 // phase du menu correspondant à une étiquette : { value, index, id, n, pool }
-export function resolveMatchPhase(t, label) {
+export function resolveMatchPhase(t, label, phaseId = null) {
   if (!hasConfiguredPhases(t)) {
     const ph = phaseOf(label);
     return { ...ph, index: null, value: ph.id ? `|${ph.id}` : "" };
   }
   const phases = phasesOf(t);
-  const { index, inner } = matchPhaseOf(phases, label);
+  const { index, inner } = matchPhaseOf(phases, label, phaseId);
   if (index === null || !String(label || "").trim()) return { index, id: null, n: null, pool: "", value: "" };
   const p = phases[index];
   let ph;
@@ -306,12 +344,32 @@ export function resolveMatchPhase(t, label) {
   return { ...ph, pool: ph.pool || "", index, value: valid ? `${index}|${ph.id}` : "" };
 }
 
-// étiquette produite par le menu : nom de phase (si nécessaire) + étape
-export function matchLabelFor(t, index, id, n, pool = "") {
+// étiquette produite par le menu : nom de phase (si nécessaire) + étape ;
+// linkById : le match enregistrera l'identifiant de sa phase, le nom n'est alors plus utile
+export function matchLabelFor(t, index, id, n, pool = "", linkById = false) {
   const inner = phaseLabel(id, n, pool);
   if (index === null || index === undefined || !hasConfiguredPhases(t)) return inner;
   const phases = phasesOf(t);
+  if (linkById && phases[index]?.id) return inner;
   return needsPrefix(phases, index) ? `${phaseName(phases[index], index)} — ${inner}` : inner;
+}
+// identifiant de la phase n° index (null sans phases réglées ou phase pas encore enregistrée)
+export function phaseIdAt(t, index) {
+  if (index === null || index === undefined || !hasConfiguredPhases(t)) return null;
+  return phasesOf(t)[index]?.id || null;
+}
+
+// matchs à rattacher par identifiant : phase actuelle de chaque match (d'après son id ou son
+// étiquette) → identifiant de la même phase dans phaseIds (phases dans le même ordre, ids attribués).
+// Renvoie les matchs modifiés seulement.
+export function attachMatchesToPhases(t, phaseIds) {
+  if (!hasConfiguredPhases(t)) return [];
+  const phases = phasesOf(t);
+  return (t.matches || []).flatMap((m) => {
+    const { index } = matchPhaseOf(phases, m.label, m.phaseId);
+    const id = index === null ? null : phaseIds[index];
+    return id && id !== m.phaseId ? [{ ...m, phaseId: id }] : [];
+  });
 }
 
 // poules proposées dans l'éditeur de match pour une phase (toutes sans phases réglées)
@@ -324,10 +382,10 @@ export function poolChoices(t, index = null) {
 }
 
 // format (nombre de maps) d'un match d'après son étiquette : 1, 2, 3, 5, ou null si inconnu
-export function bestOfFor(t, label) {
+export function bestOfFor(t, label, phaseId = null) {
   if (!hasConfiguredPhases(t) || !String(label || "").trim()) return null;
   const phases = phasesOf(t);
-  const { index, inner } = matchPhaseOf(phases, label);
+  const { index, inner } = matchPhaseOf(phases, label, phaseId);
   if (index === null) return null;
   const p = phases[index];
   if (p.type !== "bracket" || p.elimination === "gauntlet") return p.bestOf;

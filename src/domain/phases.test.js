@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   phasesOf, formatFromPhases, cleanPhase, phasesSummary, formatTags, matchPhaseMenu, resolveMatchPhase, matchLabelFor,
   poolChoices, bestOfFor, mapsToWin, PHASE_TEMPLATES, defaultPhase, matchPhaseOf, needsPrefix, splitMatchesByPhase, phaseHeading,
+  phaseIdAt, attachMatchesToPhases,
 } from "./phases.js";
 import { buildGroupStandings } from "./groups.js";
 import { buildGslGroups } from "./gsl.js";
@@ -27,8 +28,8 @@ describe("phases d'un tournoi", () => {
       { type: "bracket", elimination: "triple", bestOf: 3, finalBestOf: 5, thirdPlace: 1 },
     ]);
     expect(f).toMatchObject({ groups: false, doubleElim: false, bracket: "auto" });
-    expect(f.phases[0]).toEqual({ type: "swiss", name: "Suisse finale", wins: 3, losses: 9, bestOf: 3 });
-    expect(f.phases[2]).toEqual({ type: "bracket", name: "", elimination: "triple", bestOf: 3, finalBestOf: 5, lowerFinalBestOf: 3, thirdPlace: true });
+    expect(f.phases[0]).toEqual({ id: expect.stringMatching(/^ph_/), type: "swiss", name: "Suisse finale", wins: 3, losses: 9, bestOf: 3 });
+    expect(f.phases[2]).toEqual({ id: expect.any(String), type: "bracket", name: "", elimination: "triple", bestOf: 3, finalBestOf: 5, lowerFinalBestOf: 3, thirdPlace: true });
     expect(cleanPhase({ type: "groups", pools: 20, qualifiers: "", mode: "x" })).toMatchObject({ pools: 8, qualifiers: null, mode: "roundrobin" });
     expect(phasesOf({ format: f })).toEqual(f.phases);
   });
@@ -216,5 +217,59 @@ describe("aucun match invisible", () => {
     const cov = legacyCoverage(t, { groups: buildGroupStandings(t), swiss: null, bracket: buildBracket(t) });
     expect(cov.unclassified.map((c) => c.matchId)).toEqual(["1"]);
     expect(cov.all).toHaveLength(3);
+  });
+});
+
+describe("identifiants permanents des phases", () => {
+  const base = () => {
+    const f = formatFromPhases([bracket({ name: "Phase 1" }), bracket({ name: "Phase 2", elimination: "double" })]);
+    const [p1, p2] = f.phases;
+    return { f, p1, p2 };
+  };
+  it("ids attribués une fois, uniques, conservés au renommage et au déplacement", () => {
+    const { f, p1, p2 } = base();
+    expect(p1.id).not.toBe(p2.id);
+    const again = formatFromPhases([{ ...p2, name: "Finale" }, p1]);
+    expect(again.phases.map((p) => p.id)).toEqual([p2.id, p1.id]);
+    expect(formatFromPhases([p1, { ...p1 }]).phases[1].id).not.toBe(p1.id);
+    expect(f.phases).toHaveLength(2);
+  });
+  it("un match avec phaseId va dans sa phase malgré renommage, déplacement et noms en double", () => {
+    const { p1, p2 } = base();
+    const renamed = withPhases([{ ...p2, name: "Phase 1" }, { ...p1, name: "Phase 1" }], {
+      teams: ["a", "b"].map(team),
+      matches: [{ ...m("1", "Demi-finale 1", "a", "b", 13, 5), phaseId: p1.id }, { ...m("2", "Phase 2 — Upper Final", "a", "b", 13, 5), phaseId: p2.id }],
+    });
+    const { byPhase } = splitMatchesByPhase(renamed);
+    expect(byPhase.map((l) => l.map((x) => [x.id, x.label]))).toEqual([[["2", "Phase 2 — Upper Final"]], [["1", "Demi-finale 1"]]]);
+    expect(resolveMatchPhase(renamed, "Demi-finale 1", p1.id)).toMatchObject({ value: "1|sf", n: 1 });
+    expect(bestOfFor(renamed, "Upper Final", p2.id)).toBe(3);
+  });
+  it("ancien préfixe retiré quand il désigne la même phase ; phase supprimée → non classé", () => {
+    const { p1, p2 } = base();
+    const t = withPhases([p1, p2], { teams: ["a", "b"].map(team), matches: [
+      { ...m("1", "Phase 2 — Finale", "a", "b", 13, 5), phaseId: p2.id },
+      { ...m("2", "Finale", "a", "b", 13, 5), phaseId: "ph_supprimee" },
+    ] });
+    const { byPhase, lostMatches } = splitMatchesByPhase(t);
+    expect(byPhase[1].map((x) => x.label)).toEqual(["Finale"]);
+    expect(lostMatches.map((x) => x.id)).toEqual(["2"]);
+    expect(buildPhaseViews(t).unclassified.map((c) => c.matchId)).toEqual(["2"]);
+  });
+  it("étiquette sans nom de phase quand le match enregistre l'identifiant", () => {
+    const { p1, p2 } = base();
+    const t = withPhases([p1, p2]);
+    expect(matchLabelFor(t, 1, "upper-final", null, "", true)).toBe("Upper Final");
+    expect(matchLabelFor(t, 1, "upper-final", null, "", false)).toBe("Phase 2 — Upper Final");
+    expect(phaseIdAt(t, 1)).toBe(p2.id);
+  });
+  it("rattacher les matchs : phase actuelle (étiquette) → identifiant, anciens tournois sans id", () => {
+    const t = withPhases([bracket({ name: "Phase 1" }), bracket({ name: "Phase 2" })], { teams: ["a", "b"].map(team), matches: [
+      m("1", "Phase 2 — Finale", "a", "b", 13, 5), m("2", "Demi-finale 1", "a", "b", 13, 5), m("3", "Suisse — Ronde 1", "a", "b", 13, 5),
+    ] });
+    t.format.phases = t.format.phases.map(({ id: _id, ...rest }) => rest); // tournoi enregistré avant les identifiants
+    const out = attachMatchesToPhases(t, ["id1", "id2"]);
+    expect(out.map((x) => [x.id, x.phaseId])).toEqual([["1", "id2"], ["2", "id1"]]);
+    expect(attachMatchesToPhases({ ...t, matches: out }, ["id1", "id2"])).toEqual([]);
   });
 });

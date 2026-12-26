@@ -52,7 +52,7 @@ export function matchFormProgress(form, derived = deriveMatchForm(form)) {
 // Construit le match à enregistrer.
 // Renvoie { errors: [], warnings: [], match } — match vaut null s'il y a des erreurs.
 export function buildMatchPayload(form, derived = deriveMatchForm(form)) {
-  const { id, label, date = "", order = null, teamA, teamB, winnerTeamId, outcome = "", mapScores, bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied } = form;
+  const { id, label, phaseId = null, date = "", order = null, teamA, teamB, winnerTeamId, outcome = "", mapScores, bans, unplayedDecider, igl, rows, applyToStats, alreadyApplied } = form;
   const { resolvedMaps, rosterIds, participation, totalMaps, totalRounds, playedMaps } = derived;
   const errors = [];
   // forfait avant le match : ni maps jouées ni stats
@@ -118,7 +118,7 @@ export function buildMatchPayload(form, derived = deriveMatchForm(form)) {
     warnings: check.warnings,
     match: {
       id,
-      label: label.trim(), date: date || "", order: Number.isFinite(order) ? order : null, teamAId: teamA.id, teamBId: teamB.id, winnerTeamId: winner, outcome: outcome || "",
+      label: label.trim(), phaseId: phaseId || null, date: date || "", order: Number.isFinite(order) ? order : null, teamAId: teamA.id, teamBId: teamB.id, winnerTeamId: winner, outcome: outcome || "",
       mapScores: savedMapScores, stats,
       appliedToStats: alreadyApplied ? true : applyToStats,
     },
