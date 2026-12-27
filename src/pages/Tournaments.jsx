@@ -25,6 +25,8 @@ import { GroupStandings } from "../components/GroupStandings.jsx";
 import { buildSwissStandings } from "../domain/swiss.js";
 import { SwissStandings } from "../components/SwissStandings.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
+import { teamNation } from "../domain/teamNation.js";
+import { TeamNation } from "../components/TeamNation.jsx";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
 import { useCanEdit, usePageTab, useNavigate, useViewParam, usePageState } from "../components/context.jsx";
 import { BackButton, MatchLink, IglBadge, InfoTip, AgentTable, MapNameLink, RecordCard } from "../components/common.jsx";
@@ -421,7 +423,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
           allFirst allLabel="Tout le tournoi" allDetail={`${tournament.matches.length} match${tournament.matches.length > 1 ? "s" : ""}`} />
       )}
       {tab === "players" && <TournamentPlayersTab tournament={scoped} players={players} onOpenPlayer={onOpenPlayer} />}
-      {tab === "teams" && <TournamentTeamsTab tournament={scoped} tournaments={tournaments} teamLogos={teamLogos} onOpenTeam={onOpenTeam} phaseOnly={scoped !== tournament} />}
+      {tab === "teams" && <TournamentTeamsTab tournament={scoped} tournaments={tournaments} players={players} teamLogos={teamLogos} onOpenTeam={onOpenTeam} phaseOnly={scoped !== tournament} />}
       {tab === "agents" && <TournamentAgentsTab tournament={scoped} players={players} teamLogos={teamLogos} />}
       {tab === "maps" && <TournamentMapsTab tournament={scoped} />}
       {tab === "bracket" && (
@@ -674,9 +676,16 @@ function TournamentPhasesTab({ tournament, players, teamLogos, onOpenTeam }) {
     {allMatches}
   </>);
 }
-function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam, phaseOnly = false }) {
-  // phase seule : seulement les équipes qui y ont joué
-  const rows = useMemo(() => computeTournamentTeams(tournament, tournaments).filter((r) => !phaseOnly || r.matches > 0).map((r, i) => ({ ...r, rank: i, maps: r.mapsWon - r.mapsLost })), [tournament, tournaments, phaseOnly]);
+function TournamentTeamsTab({ tournament, tournaments, players = [], teamLogos, onOpenTeam, phaseOnly = false }) {
+  // phase seule : seulement les équipes qui y ont joué ; pays d'après l'effectif dans ce tournoi
+  const rows = useMemo(() => {
+    const playersById = new Map(players.map((p) => [p.id, p]));
+    return computeTournamentTeams(tournament, tournaments).filter((r) => !phaseOnly || r.matches > 0).map((r, i) => ({
+      ...r, rank: i, maps: r.mapsWon - r.mapsLost,
+      nation: teamNation(tournament.teams.find((x) => x.id === r.id), playersById),
+    }));
+  }, [tournament, tournaments, players, phaseOnly]);
+  const hasNation = rows.some((r) => r.nation);
   return (
     <DataTable label="Équipes du tournoi" columnsId="tournoi-equipes" exportName={`${tournament.name} équipes`} rows={rows} rowKey={(r) => r.id} onRowClick={onOpenTeam ? (r) => onOpenTeam(r.orgKey) : undefined} minWidth={680}
       empty="Aucune équipe pour l'instant." rowStyle={(r) => ({ opacity: r.eliminated && !r.winner ? 0.7 : 1 })}
@@ -691,6 +700,7 @@ function TournamentTeamsTab({ tournament, tournaments, teamLogos, onOpenTeam, ph
             </span>
           );
         } },
+        ...(hasNation ? [{ key: "nation", label: "Pays / région", align: "left", defaultDir: "asc", value: (r) => r.nation?.label || "", render: (r) => <TeamNation nation={r.nation} /> }] : []),
         { key: "wins", label: "Victoires", strong: true },
         ...(rows.some((r) => r.draws) ? [{ key: "draws", label: "Nuls" }] : []),
         { key: "losses", label: "Défaites" },

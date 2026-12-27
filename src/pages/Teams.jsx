@@ -3,7 +3,9 @@ import { useMemo } from "react";
 import { X, Shield } from "lucide-react";
 import { computeTeamElo } from "../domain/elo.js";
 import { getLogo } from "../domain/stats.js";
-import { useCanEdit } from "../components/context.jsx";
+import { useCanEdit, usePageState } from "../components/context.jsx";
+import { nationOfPlayers, nationFilterOptions, matchesNation } from "../domain/teamNation.js";
+import { TeamNation } from "../components/TeamNation.jsx";
 import { InfoTip } from "../components/common.jsx";
 import { eloBarPercent } from "../components/format.js";
 
@@ -11,10 +13,22 @@ export function TeamsLeaderboard({ tournaments, players = [], organizations = []
   const canEdit = useCanEdit();
   const ranking = useMemo(() => computeTeamElo(tournaments, undefined, organizations, players), [tournaments, organizations, players]);
   const playerNames = useMemo(() => new Map(players.map((p) => [p.id, p.name])), [players]);
+  // pays ou région de chaque équipe d'après son roster actuel (5 joueurs principaux)
+  const nations = useMemo(() => {
+    const byId = new Map(players.map((p) => [p.id, p]));
+    return new Map(ranking.map((t) => [t.key, nationOfPlayers(t.roster.map((r) => r.id), byId)]));
+  }, [ranking, players]);
   const hiddenSet = new Set(hiddenTeams);
-  const visible = ranking.filter((t) => !hiddenSet.has(t.name.trim().toLowerCase()));
-  const eloMin = Math.min(...visible.map((t) => t.elo));
-  const eloMax = Math.max(...visible.map((t) => t.elo));
+  const ranked = ranking.filter((t) => !hiddenSet.has(t.name.trim().toLowerCase()));
+  const options = useMemo(() => nationFilterOptions(ranked.map((t) => nations.get(t.key))), [ranked, nations]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showFilter = options.regions.length + options.countries.length > 1;
+  // filtre retrouvé en revenant sur la page
+  const [storedFilter, setFilter] = usePageState("teams-nation", "");
+  const filter = [...options.regions, ...options.countries].some((o) => o.key === storedFilter) ? storedFilter : "";
+  const visible = ranked.filter((t) => matchesNation(nations.get(t.key), filter));
+  // barre d'Elo relative à tout le classement (le filtre ne change pas l'échelle)
+  const eloMin = Math.min(...ranked.map((t) => t.elo));
+  const eloMax = Math.max(...ranked.map((t) => t.elo));
   const hidden = ranking.filter((t) => hiddenSet.has(t.name.trim().toLowerCase()));
 
   if (ranking.length === 0) {
@@ -36,13 +50,26 @@ export function TeamsLeaderboard({ tournaments, players = [], organizations = []
         dans l'ordre chronologique ; battre un favori rapporte gros, un remplaçant gagne selon ses
         maps jouées, et gagner un tournoi donne un bonus à chaque joueur du roster vainqueur.
       </InfoTip>
+      {showFilter && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+          <select className="vt-select" aria-label="Pays ou région" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ maxWidth: 280 }}>
+            <option value="">Tous les pays et régions</option>
+            {options.regions.length > 0 && <optgroup label="Régions">{options.regions.map((o) => <option key={o.key} value={o.key}>{o.label} ({o.count})</option>)}</optgroup>}
+            {options.countries.length > 0 && <optgroup label="Pays">{options.countries.map((o) => <option key={o.key} value={o.key}>{o.label} ({o.count})</option>)}</optgroup>}
+          </select>
+          {filter && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{visible.length} équipe{visible.length > 1 ? "s" : ""} · rang dans le classement complet</span>}
+        </div>
+      )}
       <div className="vt-panel vt-cut" style={{ padding: 4, marginBottom: hidden.length > 0 ? 16 : 0 }}>
+        {visible.length === 0 && <div style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>Aucune équipe pour ce pays ou cette région.</div>}
         {visible.map((team, i) => {
-          const rank = i + 1;
+          // rang dans le classement complet, même filtré
+          const rank = ranked.indexOf(team) + 1;
           const medal = rank === 1 ? "vt-medal-1" : rank === 2 ? "vt-medal-2" : rank === 3 ? "vt-medal-3" : "";
           const logo = getLogo(teamLogos, team.name);
           const pct = eloBarPercent(team.elo, eloMin, eloMax);
           const last = team.history[team.history.length - 1];
+          const nation = nations.get(team.key);
           return (
             <div
               key={team.key} className="vt-row"
@@ -53,6 +80,7 @@ export function TeamsLeaderboard({ tournaments, players = [], organizations = []
               {logo && <img src={logo} className="vt-logo" alt="" />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{team.name}</div>
+                <TeamNation nation={nation} />
                 {team.roster.length > 0 && (
                   <div style={{ fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                     {team.roster.map((r) => playerNames.get(r.id) || "?").join(" · ")}

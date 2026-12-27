@@ -9,6 +9,8 @@ import { LEGEND_LEVELS } from "../domain/legends.js";
 import { agentLogoKey, ROLES } from "../domain/valorant.js";
 import { IGL_CONFIG } from "../domain/igl.js";
 import { rosterEras } from "../domain/rosterEras.js";
+import { nationOfPlayers } from "../domain/teamNation.js";
+import { TeamNation } from "../components/TeamNation.jsx";
 import { roleLabel, topAgents as topAgentsOf } from "../domain/agents.js";
 import { computeBestFive, BEST_FIVE_CONFIG } from "../domain/bestFive.js";
 import { ModalShell, AgentFace, Field } from "../components/ui.jsx";
@@ -627,6 +629,8 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
   const { active, former } = periodMembers || data;
   const { form, eloSeries, mapPool } = insights;
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
+  // pays ou région d'après le roster actuel (5 joueurs principaux)
+  const nation = nationOfPlayers(entry.roster.map((r) => r.id), new Map(players.map((p) => [p.id, p])));
   const logo = getLogo(teamLogos, entry.name);
   const isHidden = hiddenTeams.includes(entry.name.trim().toLowerCase());
   const totalGames = wins + draws + losses;
@@ -646,6 +650,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
             <div>
               <h1 className="vt-display" style={{ fontSize: 30, fontWeight: 700, textTransform: "uppercase" }}>{entry.name}</h1>
               <div style={{ fontSize: 13, color: "var(--text-dim)" }}>#{rank} au classement Elo · Elo du roster actuel</div>
+              <TeamNation nation={nation} />
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
