@@ -61,3 +61,47 @@ export function teamNation(team, playersById) {
   }
   return INTERNATIONAL;
 }
+
+// Pays d'une équipe d'après une liste de joueurs (roster actuel, effectif d'un tournoi…)
+export const nationOfPlayers = (playerIds, playersById) => teamNation({ playerIds }, playersById);
+
+// ---------- filtre par pays ou région ----------
+// clés : "c:FR" (pays) ou "r:europe" (région, continent ou International)
+const regionKeyOf = (nation) => {
+  if (!nation) return null;
+  if (nation.kind === "region") return `r:${nation.id}`;
+  const region = regionOf(nation.code);
+  return region ? `r:${region}` : null;
+};
+// continent d'une région (une région de continent, ex. « asia », est son propre continent)
+const continentOf = (id) => REGIONS[id]?.[0] || (CONTINENTS[id] ? id : null);
+// choix proposés d'après les équipes affichées : régions puis pays, chacun avec son nombre d'équipes
+export function nationFilterOptions(nations) {
+  const regions = new Map(), countries = new Map();
+  nations.filter(Boolean).forEach((n) => {
+    const rk = regionKeyOf(n);
+    // la région, et le continent quand il en regroupe plusieurs (Asie, Amériques)
+    const keys = rk ? [rk, `r:${continentOf(rk.slice(2))}`].filter((k, i, all) => k !== "r:null" && all.indexOf(k) === i) : [];
+    keys.forEach((k) => {
+      const id = k.slice(2);
+      const label = REGIONS[id]?.[1] || CONTINENTS[id]?.[0] || (id === INTERNATIONAL.id ? INTERNATIONAL.label : id);
+      const e = regions.get(k) || { key: k, label, count: 0 };
+      e.count += 1; regions.set(k, e);
+    });
+    if (n.kind === "country") {
+      const ck = `c:${n.code}`;
+      const e = countries.get(ck) || { key: ck, label: n.label, count: 0 };
+      e.count += 1; countries.set(ck, e);
+    }
+  });
+  const byLabel = (a, b) => a.label.localeCompare(b.label, "fr");
+  return { regions: [...regions.values()].sort(byLabel), countries: [...countries.values()].sort(byLabel) };
+}
+// l'équipe correspond-elle au filtre ? (pas de filtre : oui ; pas de pays connu : non)
+export function matchesNation(nation, key) {
+  if (!key) return true;
+  if (!nation) return false;
+  if (key.startsWith("c:")) return nation.kind === "country" && nation.code === key.slice(2);
+  const rk = regionKeyOf(nation);
+  return rk === key || (rk !== null && `r:${continentOf(rk.slice(2))}` === key);
+}
