@@ -61,3 +61,22 @@ export function tenureInTeam(player, teamNames, today) {
   const days = merged.reduce((sum, [s, e]) => sum + (Date.parse(e) - Date.parse(s)) / DAY, 0);
   return { years: days / 365.25, since: merged[0][0], until: merged[merged.length - 1][1], stints: merged.length };
 }
+
+// Le joueur avait-il une équipe à cette date ("AAAA-MM-JJ") d'après l'historique de son profil ?
+// Un passage court de « depuis » à « jusqu'à » (sinon jusqu'à l'arrivée dans l'équipe suivante,
+// sinon jusqu'à aujourd'hui). null = on ne sait pas (aucun historique, ou aucune date lisible).
+export function hadTeamOn(player, date, today = new Date().toISOString().slice(0, 10)) {
+  const history = player?.teamHistory || [];
+  if (!date || !history.length) return null;
+  let readable = false;
+  const covered = history.some((e, i) => {
+    if (!String(e.team || "").trim()) return false;
+    const start = parseLooseDate(e.since, "start");
+    const next = history[i + 1];
+    const end = parseLooseDate(e.until, "end") || (next ? parseLooseDate(next.since, "start") : today);
+    if (!start || !end || end < start) return false;
+    readable = true;
+    return start <= date && date <= end;
+  });
+  return covered ? true : readable ? false : null;
+}

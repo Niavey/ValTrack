@@ -13,10 +13,11 @@ export function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onO
   const [tournamentId, setTournamentId] = usePageState("elo-tournament", options.tournaments[0]?.tournamentId || "");
   const [minMatches, setMinMatches] = usePageState("elo-min", "3");
   const [limit, setLimit] = usePageState("elo-limit", 50);
+  const [hideTeamless, setHideTeamless] = usePageState("elo-teamless", true);
   const selected = options.tournaments.some((s) => s.tournamentId === tournamentId) ? tournamentId : options.tournaments[0]?.tournamentId;
   const ranking = useMemo(
-    () => (selected ? historicalRanking(tournaments, selected, { minMatches: Math.max(0, num(minMatches)) }) : null),
-    [tournaments, selected, minMatches],
+    () => (selected ? historicalRanking(tournaments, selected, { minMatches: Math.max(0, num(minMatches)), hideTeamless, players }) : null),
+    [tournaments, selected, minMatches, hideTeamless, players],
   );
   const byId = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
   const seasonLabel = new Map(options.seasons.map((s) => [s.tournamentId, s.ongoing ? `Saison ${s.year} (en cours)` : `Fin de saison ${s.year}`]));
@@ -48,6 +49,11 @@ export function EloHistoryView({ tournaments, players, onBack, onOpenPlayer, onO
           <Field label="Matchs joués minimum">
             <input type="number" min="0" className="vt-input vt-mono" style={{ width: "100%" }} value={minMatches} onChange={(e) => setMinMatches(e.target.value)} />
           </Field>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer", paddingBottom: 12 }}
+            title="D'après l'historique d'équipes du profil, à la date de la photo : un joueur retraité ensuite reste dans les classements d'avant. Un joueur sans historique renseigné reste affiché.">
+            <input type="checkbox" checked={hideTeamless} onChange={(e) => setHideTeamless(e.target.checked)} />
+            Masquer les joueurs sans équipe à cette date
+          </label>
         </div>
         <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 10 }}>
           {seasonLabel.has(selected) && <strong style={{ color: "var(--gold)" }}>{seasonLabel.get(selected)} · </strong>}
