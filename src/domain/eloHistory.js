@@ -1,4 +1,5 @@
 import { computeEloState, ELO_CONFIG } from "./elo.js";
+import { hadTeamOn } from "./tenure.js";
 
 // Classement Elo historique : le classement tel qu'il était à la fin de chaque tournoi
 // (photos prises pendant le rejeu chronologique de l'Elo, voir computeEloState).
@@ -39,15 +40,19 @@ export function eloSnapshotOptions(tournaments) {
 // Classement à la fin d'un tournoi : rang, Elo, variation et évolution du rang depuis la
 // photo précédente, meilleur Elo atteint jusque-là, équipe du moment.
 // minMatches : joueurs ayant joué au moins ce nombre de matchs à cette date.
-export function historicalRanking(tournaments, tournamentId, { minMatches = 0 } = {}) {
+// hideTeamless + players : sans les joueurs qui n'avaient pas d'équipe à la date de la photo
+// (historique d'équipes du profil) ; un joueur sans historique connu reste affiché.
+export function historicalRanking(tournaments, tournamentId, { minMatches = 0, hideTeamless = false, players = [] } = {}) {
   const snapshots = computeEloState(tournaments).snapshots || [];
   const index = snapshots.findIndex((s) => s.tournamentId === tournamentId);
   if (index === -1) return null;
   const snapshot = snapshots[index];
   const previous = index > 0 ? snapshots[index - 1] : null;
+  const byId = hideTeamless ? new Map(players.map((p) => [p.id, p])) : null;
+  const shown = (snap, id, p) => p.matches >= minMatches && (!byId || hadTeamOn(byId.get(id), snap.date) !== false);
   const rank = (snap) => {
     const ranks = new Map();
-    [...snap.players].filter(([, p]) => p.matches >= minMatches)
+    [...snap.players].filter(([id, p]) => shown(snap, id, p))
       .sort((a, b) => b[1].elo - a[1].elo).forEach(([id], i) => ranks.set(id, i + 1));
     return ranks;
   };

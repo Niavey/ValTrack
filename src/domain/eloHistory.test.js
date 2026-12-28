@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { computeEloState, chronologicalMatches } from "./elo.js";
 import { historicalRanking, eloSnapshotOptions } from "./eloHistory.js";
+import { hadTeamOn } from "./tenure.js";
 
 const five = (p) => [1, 2, 3, 4, 5].map((n) => p + n);
 const teamsOf = (s) => [{ id: "a" + s, name: "DRX", playerIds: five("d") }, { id: "b" + s, name: "T1", playerIds: five("t") }];
@@ -100,5 +101,48 @@ describe("saisons terminées aux Champions", () => {
       { year: "2026", tournamentId: "s26", ongoing: false },
       { year: "2025", tournamentId: "q25", ongoing: false },
     ]);
+  });
+});
+
+describe("masquer les joueurs sans équipe à la date de la photo", () => {
+  const tour = (id, type, date) => ({ id, name: id, type, date, teams: teamsOf(id[0]), finished: true, winnerTeamId: "a" + id[0], matches: [win(id[0] + "1", date)] });
+  const ts = [tour("a25", "Split", "2025-02-01"), tour("c25", "Champions", "2025-08-20"), tour("s26", "Split", "2026-02-01")];
+  const players = [
+    { id: "d1", teamHistory: [{ team: "DRX", since: "2020-01", until: "2025-12" }] }, // retraité fin 2025
+    { id: "d2", teamHistory: [{ team: "DRX", since: "2020", until: "2025-03" }, { team: "T1", since: "2025-12", until: "" }] }, // libre de mars à décembre 2025
+    { id: "d3", teamHistory: [] }, // aucun historique : on ne sait pas
+    { id: "d4", teamHistory: [{ team: "DRX", since: "2020-01", until: "" }] },
+  ];
+  const ids = (id, hide = true) => historicalRanking(ts, id, { hideTeamless: hide, players }).rows.map((r) => r.id).filter((x) => x.startsWith("d")).sort();
+
+  it("retraité ensuite : présent dans les photos d'avant, absent après son départ", () => {
+    expect(ids("a25")).toContain("d1");
+    expect(ids("c25")).toContain("d1");
+    expect(ids("s26")).not.toContain("d1");
+  });
+  it("agent libre entre deux équipes : absent seulement pendant cette période", () => {
+    expect(ids("a25")).toContain("d2");
+    expect(ids("c25")).not.toContain("d2");
+    expect(ids("s26")).toContain("d2");
+  });
+  it("sans historique : toujours affiché ; case décochée : tout le monde", () => {
+    expect(ids("s26")).toContain("d3");
+    expect(ids("s26", false)).toEqual(["d1", "d2", "d3", "d4", "d5"]);
+  });
+  it("rangs recalculés sans les joueurs masqués", () => {
+    const rows = historicalRanking(ts, "s26", { hideTeamless: true, players }).rows;
+    expect(rows.map((r) => r.rank)).toEqual(rows.map((_, i) => i + 1));
+  });
+});
+
+describe("hadTeamOn", () => {
+  it("passages, dates souples et cas inconnus", () => {
+    const p = { teamHistory: [{ team: "A", since: "Jan. 2021", until: "06/2022" }, { team: "B", since: "2023-01-15", until: "" }] };
+    expect(hadTeamOn(p, "2021-03-01")).toBe(true);
+    expect(hadTeamOn(p, "2022-09-01")).toBe(false);
+    expect(hadTeamOn(p, "2024-05-01", "2026-01-01")).toBe(true);
+    expect(hadTeamOn({ teamHistory: [] }, "2024-05-01")).toBe(null);
+    expect(hadTeamOn({ teamHistory: [{ team: "A", since: "?", until: "" }] }, "2024-05-01")).toBe(null);
+    expect(hadTeamOn(p, "")).toBe(null);
   });
 });
