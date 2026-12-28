@@ -12,7 +12,8 @@ export function updateTournamentTrophies(players, tournament, { oldWinnerId, new
       if (!oldIds.has(p.id) && !newIds.has(p.id)) return p;
       let trophies = p.trophies || [];
       if (oldIds.has(p.id)) trophies = trophies.filter((tr) => tr.tournamentId !== tournamentId);
-      if (newIds.has(p.id)) trophies = [...trophies, { id: newId(), type, detail: name, tournamentId }];
+      // jamais deux trophées du même tournoi
+      if (newIds.has(p.id)) trophies = [...trophies.filter((tr) => tr.tournamentId !== tournamentId), { id: newId(), type, detail: name, tournamentId }];
       return { ...p, trophies };
     });
   }
@@ -22,3 +23,6 @@ export function updateTournamentTrophies(players, tournament, { oldWinnerId, new
     return { ...p, trophies: p.trophies.map((tr) => (tr.tournamentId === tournamentId ? { ...tr, type, detail: name } : tr)) };
   });
 }
+
+// équipes proposées comme vainqueur : toutes, celles encore en lice d'abord
+export const winnerChoices = (teams) => [...teams.filter((t) => !t.eliminated), ...teams.filter((t) => t.eliminated)];

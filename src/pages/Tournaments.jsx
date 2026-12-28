@@ -26,6 +26,7 @@ import { buildSwissStandings } from "../domain/swiss.js";
 import { SwissStandings } from "../components/SwissStandings.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { teamNation } from "../domain/teamNation.js";
+import { winnerChoices } from "../domain/tournamentTrophies.js";
 import { TeamNation } from "../components/TeamNation.jsx";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
 import { useCanEdit, usePageTab, useNavigate, useViewParam, usePageState } from "../components/context.jsx";
@@ -71,6 +72,11 @@ export function CreateTournamentModal({ onClose, onSave }) {
       </div>
     </ModalShell>
   );
+}
+// équipes proposées comme vainqueur : toutes, celles encore en lice d'abord, puis celles marquées
+// éliminées (souvent toutes à la fin d'un tournoi, ou le vainqueur marqué par erreur)
+function WinnerOptions({ teams }) {
+  return winnerChoices(teams).map((t) => <option key={t.id} value={t.id}>{t.name}{t.eliminated ? " (éliminée)" : ""}</option>);
 }
 export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onClose, onSave }) {
   const [name, setName] = useState(tournament.name);
@@ -120,7 +126,8 @@ export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onCl
       {tournament.finished && (
         <Field label="Équipe gagnante">
           <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
-            {tournament.teams.filter((t) => !t.eliminated || t.id === winnerTeamId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            <option value="">— Aucun vainqueur —</option>
+            <WinnerOptions teams={tournament.teams} />
           </select>
           <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
             Changer le vainqueur met à jour automatiquement les trophées des joueurs concernés.
@@ -151,7 +158,7 @@ export function FinishTournamentModal({ tournament, onClose, onSave }) {
       <Field label="Équipe gagnante *">
         <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
           <option value="">— Choisir —</option>
-          {tournament.teams.filter((t) => !t.eliminated || t.id === winnerTeamId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          <WinnerOptions teams={tournament.teams} />
         </select>
       </Field>
       <div style={{ fontSize: 13, color: "var(--text-dim)" }}>
