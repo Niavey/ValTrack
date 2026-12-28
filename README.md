@@ -44,6 +44,7 @@ supabase/
   etape-c-organisations.sql  organisations (correction manuelle du roster)
   etape-e-reglages.sql       agents et maps ajoutés depuis l'appli
   etape-nul-forfait.sql      match nul et forfait / abandon
+  etape-index-stats.sql      index des stats de match (sauvegardes plus rapides)
 ```
 
 ## Sécurité

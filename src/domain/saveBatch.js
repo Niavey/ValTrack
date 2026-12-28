@@ -7,7 +7,7 @@ import { dataIndex, byId } from "./dataIndex.js";
 //   organizations, players, tournaments : objets de l'appli
 //   teams   : [{ tournamentId, team }]
 //   matches : [{ tournamentId, match }] — match complet, stats comprises
-//   matchUpdates : [{ tournamentId, matchId, applied?, order? }] — mises à jour partielles
+//   matchUpdates : [{ tournamentId, matchId, applied?, order?, phaseId? }] — mises à jour partielles
 export const emptyBatch = () => ({ organizations: [], players: [], tournaments: [], teams: [], matches: [], matchUpdates: [] });
 
 export function makeBatch(parts = {}) {
@@ -26,15 +26,16 @@ export function batchKeys(b) {
     ...b.tournaments.map((t) => saveKey.tournament(t.id)),
     ...b.teams.map(({ tournamentId, team }) => saveKey.team(tournamentId, team.id)),
     ...b.matches.flatMap(({ tournamentId, match }) => fullMatchKeys(tournamentId, match.id)),
-    ...b.matchUpdates.flatMap(({ tournamentId, matchId, applied, order }) => [
+    ...b.matchUpdates.flatMap(({ tournamentId, matchId, applied, order, phaseId }) => [
       ...(applied !== undefined ? [saveKey.matchApplied(tournamentId, matchId)] : []),
       ...(order !== undefined ? [saveKey.matchOrder(tournamentId, matchId)] : []),
+      ...(phaseId !== undefined ? [saveKey.matchPhase(tournamentId, matchId)] : []),
     ]),
   ];
   return [...new Set(keys)];
 }
 
-const BATCH_KINDS = new Set(["org", "player", "tournament", "team", "match", "matchOrder", "matchApplied"]);
+const BATCH_KINDS = new Set(["org", "player", "tournament", "team", "match", "matchOrder", "matchApplied", "matchPhase"]);
 
 // Nouvelle tentative : un seul lot avec la version ACTUELLE de chaque élément en échec.
 // Renvoie aussi les joueurs supprimés depuis (à supprimer à part) et les autres clés
@@ -71,6 +72,7 @@ export function retryBatch(keys, { players = [], tournaments = [], organizations
       const u = updates.get(match.id) || { tournamentId: t.id, matchId: match.id };
       if (kind === "matchApplied") u.applied = Boolean(match.appliedToStats);
       if (kind === "matchOrder") u.order = match.order;
+      if (kind === "matchPhase") u.phaseId = match.phaseId || null;
       updates.set(match.id, u);
     }
   });

@@ -831,10 +831,11 @@ export default function App() {
         changed = changedPlayers(players, nextPlayers);
       }
     }
-    // le tournoi et les trophées des joueurs ensemble
+    // le tournoi et les trophées des joueurs ensemble. Pour les matchs rattachés, seul
+    // l'identifiant de phase est envoyé : réécrire toutes leurs stats dépassait le délai de Supabase.
     persistBatch({
       tournaments: [updatedTournament], players: changed,
-      matches: attached.map((match) => ({ tournamentId, match })),
+      matchUpdates: attached.map((m) => ({ tournamentId, matchId: m.id, phaseId: m.phaseId })),
     }, `la modification du tournoi ${tournament.name}`);
     setModal(null);
   };
