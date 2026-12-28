@@ -15,7 +15,7 @@ describe("lot d'une action complète", () => {
   });
   it("clés couvertes : un match complet couvre aussi son ordre et son drapeau « appliqué »", () => {
     const keys = batchKeys(makeBatch({ players: [p1], matches: [{ tournamentId: "t1", match }], matchUpdates: [{ tournamentId: "t1", matchId: "m2", applied: true }] }));
-    expect(keys).toEqual(["player:p1", "match:t1:m1", "matchOrder:t1:m1", "matchApplied:t1:m1", "matchApplied:t1:m2"]);
+    expect(keys).toEqual(["player:p1", "match:t1:m1", "matchOrder:t1:m1", "matchApplied:t1:m1", "matchPhase:t1:m1", "matchApplied:t1:m2"]);
   });
   it("lignes envoyées à valtrack_save", () => {
     const payload = buildSavePayload(makeBatch({
@@ -58,6 +58,16 @@ describe("nouvelle tentative", () => {
     const keys = [saveKey.matchApplied("t1", "m1"), saveKey.matchOrder("t1", "m1")];
     const { batch } = retryBatch(keys, { tournaments: [tournament] });
     expect(batch.matchUpdates).toEqual([{ tournamentId: "t1", matchId: "m1", applied: true, order: 2 }]);
+  });
+  it("rattachement à une phase : seul l'identifiant de phase est envoyé, même en réessayant", () => {
+    const linked = { ...tournament, matches: [{ ...match, phaseId: "ph1" }] };
+    const sent = makeBatch({ tournaments: [linked], matchUpdates: [{ tournamentId: "t1", matchId: "m1", phaseId: "ph1" }] });
+    const { batch } = retryBatch(batchKeys(sent), { tournaments: [linked] });
+    [sent, batch].forEach((b) => {
+      const payload = buildSavePayload(b);
+      expect(payload.matches).toEqual([]);
+      expect(payload.match_updates).toEqual([{ id: "m1", phase_id: "ph1", updated_at: expect.any(String) }]);
+    });
   });
   it("la réussite d'un lot efface tous ses échecs", () => {
     const keys = batchKeys(makeBatch({ players: [p1], matches: [{ tournamentId: "t1", match }] }));

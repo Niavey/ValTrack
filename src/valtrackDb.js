@@ -580,6 +580,15 @@ export async function setMatchOrderDb(matchId, order) {
   throwIfError(error);
 }
 
+export async function setMatchPhaseDb(matchId, phaseId) {
+  ensureConfigured();
+  const { error } = await supabase
+    .from("matches")
+    .update({ phase_id: phaseId || null, updated_at: new Date().toISOString() })
+    .eq("id", matchId);
+  throwIfError(error);
+}
+
 // ---------- sauvegardes atomiques (script supabase/etape-sauvegardes-atomiques.sql) ----------
 // Une action complète (lot de src/domain/saveBatch.js) est envoyée d'un coup à la fonction
 // valtrack_save, qui écrit tout dans une seule transaction. Tant que le script n'a pas été
@@ -594,6 +603,7 @@ export const isMissingFunctionError = (error) => error?.code === "PGRST202" || e
 function checkBatch(batch) {
   if (batch.organizations.length && !organizationsEnabled) throw new Error("Les organisations ne sont pas encore activées : exécute supabase/etape-c-organisations.sql.");
   if (batch.matchUpdates.some((u) => u.order !== undefined) && !matchOrderEnabled) throw new Error("Ordre des matchs non activé : exécute d'abord supabase/etape-ordre-matchs.sql dans Supabase.");
+  if (batch.matchUpdates.some((u) => u.phaseId !== undefined) && !matchPhaseEnabled) throw new Error("Phase des matchs non activée : exécute d'abord supabase/etape-phases.sql dans Supabase.");
 }
 
 // Lignes envoyées à valtrack_save (mêmes colonnes que les écritures séparées)
@@ -609,6 +619,7 @@ export function buildSavePayload(batch) {
       id: u.matchId,
       ...(u.applied !== undefined ? { applied_to_stats: Boolean(u.applied) } : {}),
       ...(u.order !== undefined ? { sort_order: Number.isFinite(u.order) ? u.order : null } : {}),
+      ...(u.phaseId !== undefined ? { phase_id: u.phaseId || null } : {}),
       updated_at: now,
     })),
   };
@@ -624,6 +635,7 @@ async function saveBatchSequential(batch) {
   for (const u of batch.matchUpdates) {
     if (u.applied !== undefined) await setMatchAppliedDb(u.matchId, u.applied);
     if (u.order !== undefined) await setMatchOrderDb(u.matchId, u.order);
+    if (u.phaseId !== undefined) await setMatchPhaseDb(u.matchId, u.phaseId);
   }
 }
 
