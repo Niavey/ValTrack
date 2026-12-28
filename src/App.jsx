@@ -3,6 +3,7 @@ import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, T
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
+import { updateTournamentTrophies } from "./domain/tournamentTrophies.js";
 import { makeBatch, isEmptyBatch, batchKeys, retryBatch, splitBatch } from "./domain/saveBatch.js";
 import { computeMvpMjCounts } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames } from "./domain/elo.js";
@@ -810,22 +811,10 @@ export default function App() {
     let changed = [];
 
     if (tournament.finished) {
-      let nextPlayers = players;
-      if (winnerChanged) {
-        const oldWinnerTeam = tournament.teams.find((x) => x.id === oldWinnerId);
-        const newWinnerTeam = tournament.teams.find((x) => x.id === newWinnerId);
-        nextPlayers = players.map((p) => {
-          let trophies = p.trophies || [];
-          if (oldWinnerTeam?.playerIds.includes(p.id)) trophies = trophies.filter((tr) => tr.tournamentId !== tournamentId);
-          if (newWinnerTeam?.playerIds.includes(p.id)) trophies = [...trophies, { id: uid(), type: updates.type || tournament.type, detail: updates.name || tournament.name, tournamentId }];
-          return { ...p, trophies };
-        });
-      } else if (typeOrNameChanged) {
-        nextPlayers = players.map((p) => ({
-          ...p,
-          trophies: (p.trophies || []).map((tr) => (tr.tournamentId === tournamentId ? { ...tr, type: updates.type || tournament.type, detail: updates.name || tournament.name } : tr)),
-        }));
-      }
+      // seuls les joueurs dont les trophées changent sont modifiés (et donc enregistrés)
+      const nextPlayers = winnerChanged || typeOrNameChanged
+        ? updateTournamentTrophies(players, tournament, { oldWinnerId, newWinnerId, type: updates.type || tournament.type, name: updates.name || tournament.name, newId: uid })
+        : players;
 
       if (nextPlayers !== players) {
         setPlayers(nextPlayers);
