@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makeBatch, isEmptyBatch, batchKeys, retryBatch } from "./saveBatch.js";
+import { makeBatch, isEmptyBatch, batchKeys, retryBatch, splitBatch, emptyBatch } from "./saveBatch.js";
 import { saveKey, recordFailure, recordSuccess, retryPlan } from "./saveQueue.js";
 import { buildSavePayload, isMissingFunctionError } from "../valtrackDb.js";
 
@@ -73,5 +73,27 @@ describe("nouvelle tentative", () => {
     const keys = batchKeys(makeBatch({ players: [p1], matches: [{ tournamentId: "t1", match }] }));
     const failures = recordFailure(new Map(), keys, { seq: 1 });
     expect(recordSuccess(failures, keys, 2).size).toBe(0);
+  });
+});
+
+describe("lots découpés en paquets de mises à jour de matchs", () => {
+  const ups = (n) => Array.from({ length: n }, (_, i) => ({ tournamentId: "t1", matchId: `m${i}`, phaseId: "p" }));
+  it("petit lot : inchangé", () => {
+    const b = makeBatch({ tournaments: [{ id: "t1" }], matchUpdates: ups(15) });
+    expect(splitBatch(b)).toEqual([b]);
+  });
+  it("59 rattachements : 4 paquets, le tournoi et les joueurs dans le premier seulement", () => {
+    const b = makeBatch({ tournaments: [{ id: "t1" }], players: [{ id: "p1" }], matchUpdates: ups(59) });
+    const parts = splitBatch(b);
+    expect(parts.map((p) => p.matchUpdates.length)).toEqual([15, 15, 15, 14]);
+    expect(parts[0]).toMatchObject({ tournaments: [{ id: "t1" }], players: [{ id: "p1" }] });
+    parts.slice(1).forEach((p) => expect({ ...p, matchUpdates: [] }).toEqual(emptyBatch()));
+    expect(parts.flatMap((p) => p.matchUpdates)).toEqual(b.matchUpdates);
+  });
+  it("chaque paquet a ses propres clés : un échec ne concerne que ses matchs", () => {
+    const parts = splitBatch(makeBatch({ tournaments: [{ id: "t1" }], matchUpdates: ups(20) }));
+    const keys = parts.map(batchKeys);
+    expect(keys[0]).toContain(saveKey.tournament("t1"));
+    expect(keys[1]).toEqual(ups(20).slice(15).map((u) => saveKey.matchPhase("t1", u.matchId)));
   });
 });
