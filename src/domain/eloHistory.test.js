@@ -61,3 +61,44 @@ describe("classement historique", () => {
     expect(historicalRanking(all, "m", { minMatches: 3 }).rows).toHaveLength(0);
   });
 });
+
+describe("saisons terminées aux Champions", () => {
+  const tour = (id, type, date, finished = true) => ({ id, name: id, type, date, teams: teamsOf(id[0]), finished, winnerTeamId: finished ? "a" + id[0] : null,
+    matches: [win(id[0] + "1", date)] });
+  // ids : la 1re lettre sert de préfixe d'équipe, donc une lettre différente par tournoi
+  const s25 = tour("a25", "Split", "2025-02-01");
+  const c25 = tour("c25", "Champions", "2025-08-20");
+  const q25 = tour("q25", "Split T2", "2025-11-10"); // après les Champions 2025 → saison 2026
+  const s26 = tour("s26", "Split", "2026-02-01");
+  const c26 = tour("x26", "Champions", "2026-08-20");
+  const seasonsOf = (ts) => eloSnapshotOptions(ts).seasons;
+
+  it("fin de saison = photo juste après les Champions, à l'année des Champions", () => {
+    expect(seasonsOf([s25, c25, q25, s26, c26])).toEqual([
+      { year: "2026", tournamentId: "x26", ongoing: false },
+      { year: "2025", tournamentId: "c25", ongoing: false },
+    ]);
+  });
+  it("tournois après les derniers Champions : saison suivante, en cours", () => {
+    expect(seasonsOf([s25, c25, q25, s26])).toEqual([
+      { year: "2026", tournamentId: "s26", ongoing: true },
+      { year: "2025", tournamentId: "c25", ongoing: false },
+    ]);
+  });
+  it("Champions pas encore terminés : restent dans la saison en cours", () => {
+    expect(seasonsOf([s25, c25, q25, { ...c26, finished: false, winnerTeamId: null }])).toEqual([
+      { year: "2026", tournamentId: "x26", ongoing: true },
+      { year: "2025", tournamentId: "c25", ongoing: false },
+    ]);
+  });
+  it("deux Champions la même année : « (2) » pour le second", () => {
+    const c25b = tour("z25", "Champions", "2025-12-01");
+    expect(seasonsOf([s25, c25, c25b]).map((s) => s.year)).toEqual(["2025 (2)", "2025"]);
+  });
+  it("aucun Champions : saisons par année civile, comme avant", () => {
+    expect(seasonsOf([s25, q25, s26])).toEqual([
+      { year: "2026", tournamentId: "s26", ongoing: false },
+      { year: "2025", tournamentId: "q25", ongoing: false },
+    ]);
+  });
+});
