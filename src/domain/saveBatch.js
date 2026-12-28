@@ -79,3 +79,18 @@ export function retryBatch(keys, { players = [], tournaments = [], organizations
   batch.matchUpdates = [...updates.values()];
   return { batch, deletedPlayerIds, others };
 }
+
+// Mises à jour partielles de matchs envoyées au plus par paquets de cette taille : un gros lot
+// (ex. rattacher 59 matchs à leurs phases) dépassait le délai d'une requête Supabase.
+export const MATCH_UPDATES_PER_BATCH = 15;
+
+// Découpe un lot : le premier garde tout le reste (tournoi, joueurs, matchs complets…) et le
+// premier paquet de mises à jour ; les suivants ne contiennent qu'un paquet chacun. Chaque lot
+// est suivi à part : en cas d'échec, « Réessayer » ne renvoie que les paquets non enregistrés.
+export function splitBatch(batch, size = MATCH_UPDATES_PER_BATCH) {
+  const updates = batch.matchUpdates;
+  if (updates.length <= size) return [batch];
+  const out = [{ ...batch, matchUpdates: updates.slice(0, size) }];
+  for (let i = size; i < updates.length; i += size) out.push({ ...emptyBatch(), matchUpdates: updates.slice(i, i + size) });
+  return out;
+}

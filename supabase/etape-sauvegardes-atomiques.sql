@@ -13,6 +13,10 @@
 -- Les fonctions s'exécutent avec les droits de l'utilisateur connecté (security invoker) :
 -- les règles RLS actuelles s'appliquent (lecture seule pour les visiteurs non connectés).
 -- Sans ce script, l'appli continue de fonctionner comme avant (écritures séparées).
+-- Mise à jour (décembre 2026) : liste des colonnes lue dans le catalogue pg_attribute au lieu
+-- d'information_schema, et mises à jour partielles de matchs groupées en une requête. Un gros
+-- lot (ex. rattacher 59 matchs à leurs phases) dépassait le délai d'une requête (« statement
+-- timeout »). Si le script a déjà été exécuté, le réexécuter suffit.
 -- Pour revenir en arrière : drop function public.valtrack_save(jsonb);
 --                           drop function public.valtrack_upsert(text, jsonb, text[]);
 
@@ -37,13 +41,15 @@ begin
   end if;
 
   -- colonnes envoyées qui existent vraiment dans la table
-  select string_agg(format('%I', c.column_name), ', ' order by c.ordinal_position),
-         string_agg(format('%I = excluded.%I', c.column_name, c.column_name), ', ' order by c.ordinal_position)
-           filter (where c.column_name <> all (coalesce(p_conflict, '{}')))
+  -- (catalogue pg_attribute : bien plus rapide qu'information_schema sur Supabase)
+  select string_agg(format('%I', a.attname), ', ' order by a.attnum),
+         string_agg(format('%I = excluded.%I', a.attname, a.attname), ', ' order by a.attnum)
+           filter (where a.attname <> all (coalesce(p_conflict, '{}')))
     into cols, upd
-    from information_schema.columns c
-   where c.table_schema = 'public' and c.table_name = p_table
-     and exists (select 1 from jsonb_array_elements(p_rows) r where r ? c.column_name);
+    from pg_attribute a
+   where a.attrelid = format('public.%I', p_table)::regclass
+     and a.attnum > 0 and not a.attisdropped
+     and exists (select 1 from jsonb_array_elements(p_rows) r where r ? a.attname::text);
 
   if cols is null then return; end if;
 
@@ -76,7 +82,7 @@ set search_path = public
 as $$
 declare
   m jsonb;
-  u jsonb;
+  keyset text[];
   sets text;
 begin
   -- dans l'ordre des références : une organisation avant ses équipes, un tournoi avant ses matchs
@@ -93,15 +99,23 @@ begin
     perform public.valtrack_upsert('match_player_stats', m -> 'stats', '{}');
   end loop;
 
-  for u in select * from jsonb_array_elements(coalesce(payload -> 'match_updates', '[]'::jsonb)) loop
-    select string_agg(format('%I = r.%I', c.column_name, c.column_name), ', ')
+  -- mises à jour partielles : groupées par liste de colonnes envoyées (en pratique une ou deux),
+  -- une seule requête par groupe au lieu d'une par match
+  for keyset in
+    select distinct array(select k from jsonb_object_keys(e) k order by k)
+      from jsonb_array_elements(coalesce(payload -> 'match_updates', '[]'::jsonb)) e
+  loop
+    select string_agg(format('%I = r.%I', a.attname, a.attname), ', ')
       into sets
-      from information_schema.columns c
-     where c.table_schema = 'public' and c.table_name = 'matches'
-       and c.column_name <> 'id' and u ? c.column_name;
+      from pg_attribute a
+     where a.attrelid = 'public.matches'::regclass
+       and a.attnum > 0 and not a.attisdropped
+       and a.attname <> 'id' and a.attname::text = any (keyset);
     if sets is not null then
-      execute format('update public.matches t set %s from jsonb_populate_record(null::public.matches, $1) r where t.id = r.id', sets)
-        using u;
+      execute format('update public.matches t set %s from jsonb_populate_recordset(null::public.matches, $1) r where t.id = r.id', sets)
+        using (select jsonb_agg(e)
+                 from jsonb_array_elements(payload -> 'match_updates') e
+                where array(select k from jsonb_object_keys(e) k order by k) = keyset);
     end if;
   end loop;
 end;

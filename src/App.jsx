@@ -3,7 +3,7 @@ import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, T
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
-import { makeBatch, isEmptyBatch, batchKeys, retryBatch } from "./domain/saveBatch.js";
+import { makeBatch, isEmptyBatch, batchKeys, retryBatch, splitBatch } from "./domain/saveBatch.js";
 import { computeMvpMjCounts } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames } from "./domain/elo.js";
 import { clubStatusesForPlayer } from "./domain/teamPage.js";
@@ -318,11 +318,12 @@ export default function App() {
       })
       .finally(() => setPendingWrites((n) => Math.max(0, n - 1)));
   };
-  // Une action complète = un seul lot, écrit d'un coup dans Supabase (tout ou rien)
+  // Une action complète = un seul lot, écrit d'un coup dans Supabase (tout ou rien) ; beaucoup
+  // de mises à jour de matchs (rattachement aux phases, ordre) : envoyées par paquets
   const persistBatch = (parts, context) => {
     const batch = makeBatch(parts);
     if (isEmptyBatch(batch)) return;
-    persist(() => saveBatchDb(batch), context, batchKeys(batch));
+    splitBatch(batch).forEach((b) => persist(() => saveBatchDb(b), context, batchKeys(b)));
   };
   // relance les écritures en échec avec la version actuelle de chaque élément
   const retryFailedWrites = () => {
@@ -335,7 +336,7 @@ export default function App() {
     // joueurs, organisations, tournois, équipes et matchs : un seul lot (une seule transaction)
     const { batch, deletedPlayerIds, others } = retryBatch(retryPlan(failures), { players: ps, tournaments: ts, organizations: os });
     deletedPlayerIds.forEach((id) => persist(() => deletePlayerDb(id), "la suppression du joueur", [saveKey.player(id)]));
-    if (!isEmptyBatch(batch)) persist(() => saveBatchDb(batch), "la nouvelle tentative de sauvegarde", batchKeys(batch));
+    if (!isEmptyBatch(batch)) splitBatch(batch).forEach((b) => persist(() => saveBatchDb(b), "la nouvelle tentative de sauvegarde", batchKeys(b)));
     others.forEach((key) => {
       const { kind, parts } = parseSaveKey(key);
       const { write, context } = failures.get(key);
