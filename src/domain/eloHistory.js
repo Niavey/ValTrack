@@ -3,19 +3,37 @@ import { computeEloState, ELO_CONFIG } from "./elo.js";
 // Classement Elo historique : le classement tel qu'il était à la fin de chaque tournoi
 // (photos prises pendant le rejeu chronologique de l'Elo, voir computeEloState).
 
-// Photos disponibles, de la plus récente à la plus ancienne, avec les fins de saison
-// (dernier tournoi terminé de chaque année).
+// Photos disponibles, de la plus récente à la plus ancienne, avec les fins de saison.
+// Une saison se termine à chaque tournoi Champions terminé (photo juste après) et porte son
+// année ; les tournois d'après comptent pour la saison suivante (« en cours » jusqu'aux
+// prochains Champions). Sans aucun Champions terminé : une saison par année civile (dernier
+// tournoi de l'année).
 export function eloSnapshotOptions(tournaments) {
   const snapshots = computeEloState(tournaments).snapshots || [];
-  const seasons = new Map();
-  snapshots.forEach((s) => { const y = String(s.date || "").slice(0, 4); if (/^\d{4}$/.test(y)) seasons.set(y, s); });
+  const yearOf = (snap) => { const y = String(snap?.date || "").slice(0, 4); return /^\d{4}$/.test(y) ? y : null; };
+  const champions = snapshots.filter((snap) => snap.tournamentType === "Champions" && snap.finished && yearOf(snap));
   const last = snapshots[snapshots.length - 1];
-  return {
-    tournaments: [...snapshots].reverse(),
+  let seasons;
+  if (champions.length) {
+    const seen = new Map();
+    seasons = champions.map((snap) => {
+      const y = yearOf(snap);
+      seen.set(y, (seen.get(y) || 0) + 1);
+      return { year: seen.get(y) > 1 ? `${y} (${seen.get(y)})` : y, tournamentId: snap.tournamentId, ongoing: false };
+    });
+    const lastChampions = champions[champions.length - 1];
+    if (last && last !== lastChampions) {
+      seasons.push({ year: String(Number(yearOf(lastChampions)) + 1), tournamentId: last.tournamentId, ongoing: true });
+    }
+    seasons.reverse();
+  } else {
+    const byYear = new Map();
+    snapshots.forEach((snap) => { const y = yearOf(snap); if (y) byYear.set(y, snap); });
     // saison en cours : sa dernière photo est la plus récente et son tournoi n'est pas terminé
-    seasons: [...seasons].map(([year, s]) => ({ year, tournamentId: s.tournamentId, ongoing: s === last && !s.finished }))
-      .sort((a, b) => b.year.localeCompare(a.year)),
-  };
+    seasons = [...byYear].map(([year, snap]) => ({ year, tournamentId: snap.tournamentId, ongoing: snap === last && !snap.finished }))
+      .sort((a, b) => b.year.localeCompare(a.year));
+  }
+  return { tournaments: [...snapshots].reverse(), seasons };
 }
 
 // Classement à la fin d'un tournoi : rang, Elo, variation et évolution du rang depuis la
