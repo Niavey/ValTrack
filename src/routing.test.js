@@ -20,6 +20,10 @@ describe("adresses des pages", () => {
     // depuis le menu : sans joueur
     expect(viewToHash({ name: "compare" })).toBe("#/comparer");
     expect(hashToView("#/comparer")).toEqual({ name: "compare" });
+    // page IGL et fiche d'un IGL
+    expect(hashToView("#/igl")).toEqual({ name: "igl" });
+    expect(hashToView("#/igl/p1?periode=year:2026")).toEqual({ name: "iglPlayer", id: "p1", period: "year:2026" });
+    expect(viewToHash({ name: "iglPlayer", id: "p1" })).toBe("#/igl/p1");
   });
   it("adresse vide ou inconnue → rien (page par défaut)", () => {
     expect(hashToView("")).toBe(null);

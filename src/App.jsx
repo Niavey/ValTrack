@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
-import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, GitCompare, ClipboardCheck } from "lucide-react";
+import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, GitCompare, ClipboardCheck, Megaphone } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
@@ -49,6 +49,7 @@ const LOADERS = {
   quality: () => import("./pages/DataQuality.jsx"),
   agents: () => import("./pages/Agents.jsx"),
   maps: () => import("./pages/Maps.jsx"),
+  igl: () => import("./pages/IglPage.jsx"),
   modals: () => import("./components/modals.jsx"),
   editor: () => import("./components/MatchEditor.jsx"),
 };
@@ -70,6 +71,8 @@ const DataQualityView = page("quality", "DataQualityView");
 const AgentsView = page("agents", "AgentsView");
 const AgentDetail = page("agents", "AgentDetail");
 const MapsView = page("maps", "MapsView");
+const IglView = page("igl", "IglView");
+const IglDetail = page("igl", "IglDetail");
 const MapDetail = page("maps", "MapDetail");
 const PlayerFormModal = page("modals", "PlayerFormModal");
 const ProfileEditModal = page("modals", "ProfileEditModal");
@@ -933,6 +936,7 @@ export default function App() {
     { id: "teams", group: "Analyses", views: ["teams", "team"], icon: <Shield size={15} />, label: "Équipes", onClick: () => setView({ name: "teams" }) },
     { id: "agents", group: "Analyses", views: ["agents", "agent"], icon: <Crosshair size={15} />, label: "Agents", onClick: () => setView({ name: "agents" }) },
     { id: "maps", group: "Analyses", views: ["maps", "map"], icon: <MapIcon size={15} />, label: "Maps", onClick: () => setView({ name: "maps" }) },
+    { id: "igl", group: "Analyses", views: ["igl", "iglPlayer"], icon: <Megaphone size={15} />, label: "IGL", onClick: () => setView({ name: "igl" }) },
     { id: "records", group: "Analyses", views: ["records"], icon: <Flame size={15} />, label: "Records", onClick: () => setView({ name: "records" }) },
     { id: "compare", group: "Analyses", views: ["compare"], icon: <GitCompare size={15} />, label: "Comparateur", onClick: () => setView({ name: "compare" }) },
     { id: "quality", group: "Gestion", views: ["quality"], icon: <ClipboardCheck size={15} />, label: "Qualité des données", onClick: () => setView({ name: "quality" }) },
@@ -981,12 +985,13 @@ export default function App() {
   const closeMatchEditor = () => { setModal(null); setEditingMatch(null); setFixSession(null); };
   // Nom d'une page pour le bouton retour : « Nova Esports · Matchs », « Masters 2024 »…
   const viewTitle = (v) => {
-    const lists = { home: "Accueil", leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique" };
+    const lists = { home: "Accueil", leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique", igl: "IGL" };
     let title = lists[v.name] || "";
     if (v.name === "quality" && v.id) title = `Qualité · ${dataIndex(tournaments).tournament(v.id)?.name || "tournoi"}`;
     if (v.name === "player") title = byId(players).get(v.id)?.name || "Joueur";
     if (v.name === "tournament") title = dataIndex(tournaments).tournament(v.id)?.name || "Tournoi";
     if (v.name === "agent") title = v.agent;
+    if (v.name === "iglPlayer") title = `IGL · ${byId(players).get(v.id)?.name || "Joueur"}`;
     if (v.name === "compare") {
       const nameOf = (id) => byId(players).get(id)?.name || "?";
       title = v.b ? `${nameOf(v.a)} vs ${nameOf(v.b)}` : `Comparer ${nameOf(v.a)}`;
@@ -1130,6 +1135,8 @@ export default function App() {
             onOpenTeam={(team) => openTeam(orgKeyOf(team))}
           />
         )}
+        {view.name === "igl" && <IglView tournaments={tournaments} players={displayPlayers} />}
+        {view.name === "iglPlayer" && <IglDetail view={view} tournaments={tournaments} players={displayPlayers} onBack={() => setView({ name: "igl" })} />}
         {view.name === "quality" && <DataQualityView tournaments={tournaments} tournamentId={view.id || ""} onSelectTournament={(id) => setView(id ? { name: "quality", id } : { name: "quality" })} onBack={() => setView({ name: "tournaments" })} onFix={(tid, mid) => openFix(tid, mid)} />}
         {view.name === "maps" && (
           <MapsView tournaments={tournaments} gameDataVersion={gameDataVersion} settingsEnabled={gameSettingsEnabled}
