@@ -26,11 +26,11 @@ export function BackButton({ fallbackLabel, onFallback, style }) {
   );
 }
 // Lien vers la page d'un match (texte simple si l'identifiant est inconnu)
-export function MatchLink({ id, children }) {
+export function MatchLink({ id, children, title = "Voir le match", style }) {
   const navigate = useNavigate();
   if (!id) return <>{children}</>;
   return (
-    <button type="button" className="vt-link" title="Voir le match"
+    <button type="button" className="vt-link" title={title} style={style}
       onClick={(e) => { e.stopPropagation(); navigate({ name: "match", id }); }}>
       {children}
     </button>

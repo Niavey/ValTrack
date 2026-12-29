@@ -70,3 +70,19 @@ export function historicalRanking(tournaments, tournamentId, { minMatches = 0, h
   }).sort((a, b) => a.rank - b.rank);
   return { snapshot, previous, rows };
 }
+
+// Saison de chaque tournoi (tournamentId → libellé, ex. « 2026 »), mêmes coupures que les
+// fins de saison ci-dessus : un tournoi appartient à la saison qui se termine à ou après lui.
+export function tournamentSeasonMap(tournaments) {
+  const { tournaments: snaps, seasons } = eloSnapshotOptions(tournaments);
+  const chrono = [...snaps].reverse();
+  const ends = [...seasons].reverse();
+  const out = new Map();
+  let i = 0;
+  chrono.forEach((snap) => {
+    if (i >= ends.length) return;
+    out.set(snap.tournamentId, ends[i].year);
+    if (snap.tournamentId === ends[i].tournamentId) i += 1;
+  });
+  return out;
+}

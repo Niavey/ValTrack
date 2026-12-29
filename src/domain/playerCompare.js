@@ -3,6 +3,7 @@ import { isPlayedMap, computeParticipation } from "./participation.js";
 import { chronologicalMatches, matchResultFor, winRateOf } from "./elo.js";
 import { playerMatches } from "./insights.js";
 import { topAgents } from "./agents.js";
+import { ROLES } from "./valorant.js";
 
 // Comparaison de deux joueurs (page #/comparer/<a>/<b>).
 // matchIds (facultatif) : seulement les matchs de la période choisie.
@@ -31,19 +32,6 @@ export const COMPARE_GROUPS = [
   { key: "perf", title: "Performance", rows: ["rating", "acs", "kd", "kda", "kast"] },
   { key: "duels", title: "Par match", rows: ["killsPerMatch", "fkPerMatch", "fkDiffPerMatch", "clutchPct"] },
 ];
-
-// nombre de stats où chacun est devant (lignes comparables seulement : les deux valeurs connues)
-export function compareScore(valuesA, valuesB, rows = COMPARE_ROWS) {
-  const score = { A: 0, B: 0, total: 0 };
-  rows.forEach((row) => {
-    const a = valuesA[row.key] ?? null, b = valuesB[row.key] ?? null;
-    if (!row.better || a === null || b === null) return;
-    score.total += 1;
-    const w = rowWinner(row, a, b);
-    if (w) score[w] += 1;
-  });
-  return score;
-}
 
 // écart affiché à côté de la meilleure valeur (« +0.18 », « +12 % »), null si égalité ou inconnu
 export function rowGap(row, a, b) {
@@ -169,4 +157,74 @@ export function commonMaps(idA, idB, tournaments, { matchIds = null } = {}) {
 export function compareAgents(idA, idB, agentPlays = [], { matchIds = null, limit = 5 } = {}) {
   const of = (id) => agentPlays.filter((p) => p.playerId === id && (!matchIds || matchIds.has(p.matchId)));
   return { A: topAgents(of(idA), limit), B: topAgents(of(idB), limit) };
+}
+
+// ---------- espaces « Performances » et « Évolution » ----------
+// Matchs d'un joueur dans l'ordre chronologique, avec son Rating sur le match (null si non saisi).
+export function playerMatchSeries(playerId, tournaments, { matchIds = null } = {}) {
+  return playerMatches(playerId, tournaments)
+    .filter((it) => !matchIds || matchIds.has(it.m.id))
+    .map((it) => ({
+      matchId: it.m.id, tournamentId: it.t.id, tournamentName: it.t.name, label: it.m.label,
+      date: it.m.date || it.t.date || "", result: it.result,
+      opponent: it.opponent?.name || "?",
+      rating: hasValue(it.row?.rating) ? num(it.row.rating) : null,
+    }));
+}
+
+// Régularité : meilleur et pire match au Rating, moyenne et écart-type (matchs notés seulement)
+export function ratingRegularity(series) {
+  const rated = series.filter((x) => x.rating !== null);
+  if (!rated.length) return { count: 0, mean: null, stdDev: null, best: null, worst: null };
+  const mean = rated.reduce((s, x) => s + x.rating, 0) / rated.length;
+  const stdDev = Math.sqrt(rated.reduce((s, x) => s + (x.rating - mean) ** 2, 0) / rated.length);
+  let best = rated[0], worst = rated[0];
+  rated.forEach((x) => { if (x.rating > best.rating) best = x; if (x.rating < worst.rating) worst = x; });
+  return { count: rated.length, mean, stdDev: rated.length >= 2 ? stdDev : null, best, worst };
+}
+
+// Forme récente : les n derniers matchs (le plus récent en dernier), bilan et Rating moyen
+export function recentForm(series, n = 10) {
+  const last = series.slice(-n);
+  const rated = last.filter((x) => x.rating !== null);
+  return {
+    matches: last,
+    wins: last.filter((x) => x.result === "W").length,
+    losses: last.filter((x) => x.result === "L").length,
+    rating: rated.length ? rated.reduce((s, x) => s + x.rating, 0) / rated.length : null,
+  };
+}
+
+// Rating moyen par saison (moyenne par match, comme le Rating du classement)
+// seasonOf : tournamentId → libellé de saison (voir tournamentSeasonMap)
+export function ratingBySeason(series, seasonOf) {
+  const bySeason = new Map();
+  series.forEach((x) => {
+    const season = seasonOf.get(x.tournamentId);
+    if (!season) return;
+    if (!bySeason.has(season)) bySeason.set(season, { season, matches: 0, ratingSum: 0, rated: 0 });
+    const e = bySeason.get(season);
+    e.matches += 1;
+    if (x.rating !== null) { e.ratingSum += x.rating; e.rated += 1; }
+  });
+  return [...bySeason.values()].map((e) => ({ season: e.season, matches: e.matches, rating: e.rated ? e.ratingSum / e.rated : null }));
+}
+
+// Saisons des deux joueurs côte à côte, la plus récente d'abord
+export function seasonsSideBySide(seasonsA, seasonsB, seasonOrder) {
+  const a = new Map(seasonsA.map((x) => [x.season, x])), b = new Map(seasonsB.map((x) => [x.season, x]));
+  return seasonOrder.filter((s) => a.has(s) || b.has(s)).map((season) => ({ season, A: a.get(season) || null, B: b.get(season) || null }));
+}
+
+// ---------- espace « Style de jeu » ----------
+// Polyvalence : agents et rôles différents joués, part de chaque rôle (maps où l'agent est saisi)
+export function playstyle(playerId, agentPlays = [], { matchIds = null } = {}) {
+  const mine = agentPlays.filter((p) => p.playerId === playerId && (!matchIds || matchIds.has(p.matchId)));
+  const agents = new Set(mine.map((p) => p.agent));
+  const counts = {};
+  mine.forEach((p) => { if (p.role) counts[p.role] = (counts[p.role] || 0) + 1; });
+  const withRole = Object.values(counts).reduce((s, n) => s + n, 0);
+  const roles = Object.keys(ROLES).filter((r) => counts[r]).map((r) => ({ role: r, maps: counts[r], share: counts[r] / withRole }))
+    .sort((x, y) => y.maps - x.maps);
+  return { maps: mine.length, agentCount: agents.size, roleCount: roles.length, roles };
 }

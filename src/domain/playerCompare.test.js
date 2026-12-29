@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { playerCompareValues, rowWinner, sharedMatches, commonMaps, compareAgents, COMPARE_ROWS, COMPARE_GROUPS, compareScore, rowGap } from "./playerCompare.js";
+import { playerCompareValues, rowWinner, sharedMatches, commonMaps, compareAgents, COMPARE_ROWS, COMPARE_GROUPS, rowGap,
+  playerMatchSeries, ratingRegularity, recentForm, ratingBySeason, seasonsSideBySide, playstyle } from "./playerCompare.js";
+import { tournamentSeasonMap } from "./eloHistory.js";
 
 // d1, d2 chez DRX ; t1 chez T1. d2 passe chez T1 dans le second tournoi.
 const drx = { id: "a", name: "DRX", playerIds: ["d1", "d2"] };
@@ -91,15 +93,10 @@ describe("comparateur : maps et agents", () => {
   });
 });
 
-describe("blocs, score et écarts du face-à-face", () => {
+describe("blocs et écarts du face-à-face", () => {
   it("chaque ligne est dans exactement un bloc", () => {
     const keys = COMPARE_GROUPS.flatMap((g) => g.rows);
     expect([...keys].sort()).toEqual(COMPARE_ROWS.map((r) => r.key).sort());
-  });
-  it("score : seulement les lignes comparables, égalités comptées dans le total", () => {
-    const A = { elo: 1300, match: 20, winRate: 60, rating: 1.2, acs: 250, kd: null };
-    const B = { elo: 1250, match: 22, winRate: 60, rating: 1.3, acs: 240, kd: 1.1 };
-    expect(compareScore(A, B)).toEqual({ A: 2, B: 1, total: 4 });
   });
   it("écart : décimales de la ligne, points pour les pourcentages", () => {
     const row = (k) => COMPARE_ROWS.find((r) => r.key === k);
@@ -107,5 +104,53 @@ describe("blocs, score et écarts du face-à-face", () => {
     expect(rowGap(row("winRate"), 50, 62)).toEqual({ side: "B", text: "+12 pts" });
     expect(rowGap(row("match"), 20, 22)).toBe(null);
     expect(rowGap(row("rating"), 1.2, 1.2)).toBe(null);
+  });
+});
+
+describe("espaces Performances / Évolution / Style", () => {
+  it("série de matchs, régularité et forme récente", () => {
+    const series = playerMatchSeries("d1", tournaments);
+    expect(series.map((x) => [x.matchId, x.rating, x.result])).toEqual([["m1", 1.4, "W"], ["m2", 1.0, "L"], ["m3", 1.2, "W"]]);
+    const reg = ratingRegularity(series);
+    expect(reg.count).toBe(3);
+    expect(reg.mean).toBeCloseTo(1.2);
+    expect(reg.best.matchId).toBe("m1");
+    expect(reg.worst.matchId).toBe("m2");
+    expect(reg.stdDev).toBeCloseTo(Math.sqrt((0.04 + 0.04 + 0) / 3));
+    const form = recentForm(series, 2);
+    expect(form.matches.map((x) => x.matchId)).toEqual(["m2", "m3"]);
+    expect(form).toMatchObject({ wins: 1, losses: 1 });
+    expect(form.rating).toBeCloseTo(1.1);
+    // période : seulement ces matchs ; un seul match noté → pas d'écart-type
+    expect(ratingRegularity(playerMatchSeries("d1", tournaments, { matchIds: new Set(["m3"]) })).stdDev).toBe(null);
+    expect(ratingRegularity([])).toMatchObject({ count: 0, best: null });
+  });
+  it("saisons coupées aux Champions terminés", () => {
+    const tt = [
+      { ...tournaments[0], type: "Champions", finished: true, date: "2025-08-01" },
+      tournaments[1],
+    ];
+    const seasons = tournamentSeasonMap(tt);
+    expect(seasons.get("x")).toBe("2025");
+    expect(seasons.get("y")).toBe("2026");
+    const a = ratingBySeason(playerMatchSeries("d1", tt), seasons);
+    expect(a).toEqual([{ season: "2025", matches: 2, rating: 1.2 }, { season: "2026", matches: 1, rating: 1.2 }]);
+    const b = ratingBySeason(playerMatchSeries("t1", tt), seasons);
+    const rows = seasonsSideBySide(a, b, ["2026", "2025"]);
+    expect(rows.map((r) => r.season)).toEqual(["2026", "2025"]);
+    expect(rows[1].B).toEqual({ season: "2025", matches: 1, rating: 0.8 }); // m2 : t1 sans stats, non compté présent
+  });
+  it("polyvalence : agents et rôles différents", () => {
+    const plays = [
+      { playerId: "d1", matchId: "m1", agent: "Jett", role: "duelist" },
+      { playerId: "d1", matchId: "m1", agent: "Raze", role: "duelist" },
+      { playerId: "d1", matchId: "m2", agent: "Omen", role: "controller" },
+      { playerId: "t1", matchId: "m2", agent: "Sova", role: "initiator" },
+    ];
+    const s = playstyle("d1", plays);
+    expect(s).toMatchObject({ maps: 3, agentCount: 3, roleCount: 2 });
+    expect(s.roles[0]).toMatchObject({ role: "duelist", maps: 2 });
+    expect(s.roles[0].share).toBeCloseTo(2 / 3);
+    expect(playstyle("d1", plays, { matchIds: new Set(["m2"]) })).toMatchObject({ agentCount: 1, roleCount: 1 });
   });
 });
