@@ -1,4 +1,7 @@
 // Page Classement des joueurs.
+import { searchKey, matchScore } from "../domain/search.js";
+import { useProgressiveRows } from "../components/progressiveRows.js";
+import { MoreRows } from "../components/progressive.jsx";
 import { useState, useMemo, useDeferredValue } from "react";
 import { ArrowUp, ArrowDown, Crosshair, Globe } from "lucide-react";
 import { STAT_FIELDS, num, fmtStat, evolutionColor, currentTeam, isFreeAgent, statCompareAsc, hasStatValue, getLogo, countryLabel } from "../domain/stats.js";
@@ -55,9 +58,10 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
   const columns = visibleKeys.map((k) => fieldOf.get(k));
 
   const rows = useMemo(() => {
-    const normalizedQuery = deferredQuery.trim().toLowerCase();
+    // sans accents ni majuscules, une faute de frappe tolérée à partir de 4 lettres
+    const normalizedQuery = searchKey(deferredQuery);
     const filtered = normalizedQuery
-      ? players.filter((p) => p.name.toLowerCase().includes(normalizedQuery))
+      ? players.filter((p) => matchScore(searchKey(p.name), normalizedQuery) !== null)
       : players;
     return [...filtered].sort((a, b) => {
       let compareAsc;
@@ -78,6 +82,7 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
     });
   }, [players, sortKey, sortDir, deferredQuery]);
 
+  const progressive = useProgressiveRows(rows, "leaderboard");
   if (players.length === 0) {
     return (
       <div className="vt-panel vt-cut" style={{ padding: 48, textAlign: "center", color: "var(--text-dim)" }}>
@@ -130,7 +135,7 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
             </tr>
           </thead>
           <tbody>
-            {rows.map((player, i) => {
+            {progressive.visible.map((player, i) => {
               const rank = i + 1;
               const medal = rank === 1 ? "vt-medal-1" : rank === 2 ? "vt-medal-2" : rank === 3 ? "vt-medal-3" : "";
               const logo = getLogo(teamLogos, currentTeam(player));
@@ -157,6 +162,7 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
                 </tr>
               );
             })}
+            <MoreRows remaining={progressive.remaining} step={progressive.step} onMore={progressive.more} colSpan={columns.length + 2} />
           </tbody>
         </table>
       </div>

@@ -1,3 +1,5 @@
+import { useProgressiveRows } from "./progressiveRows.js";
+import { MoreRows } from "./progressive.jsx";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { sortRows, nextSort, isMissing } from "../domain/tableSort.js";
@@ -43,6 +45,7 @@ export default function DataTable({ columns: allColumns, rows, rowKey, initialSo
     return col ? sortRows(rows, valueOf(col), sort.dir) : rows;
   }, [rows, sort, allColumns]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const progressive = useProgressiveRows(sorted, columnsId);
   if (!rows.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>{empty}</div>;
 
   const cell = (col, row) => {
@@ -96,7 +99,7 @@ export default function DataTable({ columns: allColumns, rows, rowKey, initialSo
           </tr>
         </thead>
         <tbody>
-          {sorted.map((row, r) => (
+          {progressive.visible.map((row, r) => (
             <tr key={rowKey ? rowKey(row) : r} className={onRowClick ? "vt-row" : undefined}
               style={{ cursor: onRowClick ? "pointer" : "default", ...(rowStyle ? rowStyle(row) : {}) }}
               onClick={onRowClick ? () => onRowClick(row) : undefined}>
@@ -111,6 +114,7 @@ export default function DataTable({ columns: allColumns, rows, rowKey, initialSo
               })}
             </tr>
           ))}
+          <MoreRows remaining={progressive.remaining} step={progressive.step} onMore={progressive.more} colSpan={columns.length} />
         </tbody>
       </table>
       {footer && <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "8px 12px" }}>{footer}</div>}

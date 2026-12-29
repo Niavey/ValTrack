@@ -76,7 +76,8 @@ export function filterTournamentScope(tournaments, filters, appliedOnly = false)
         if (filters.team !== "all" && !selectedTeamIds.includes(m.teamAId) && !selectedTeamIds.includes(m.teamBId)) return false;
         return true;
       });
-      return { ...t, matches };
+      // rien de retiré : le même objet (les calculs gardés en mémoire par tournoi restent valables)
+      return matches.length === (t.matches || []).length ? t : { ...t, matches };
     })
     .filter((t) => t.matches.length > 0);
 }
@@ -117,21 +118,24 @@ export function eligiblePlayerIdsForFilters(tournaments, filters) {
 export function trimTournamentStatsForFilters(tournaments, filters, eligibleIds = null) {
   return (tournaments || []).map((t) => {
     const teamPlayerIds = playerIdsForSelectedTeam(t, filters);
-    return {
-      ...t,
-      matches: (t.matches || []).map((m) => ({
-        ...m,
-        stats: Object.fromEntries(
-          Object.entries(m.stats || {}).filter(([playerId]) => {
-            if (teamPlayerIds && !teamPlayerIds.has(playerId)) return false;
-            if (eligibleIds && !eligibleIds.has(playerId)) return false;
-            return true;
-          })
-        ),
-      })),
-    };
+    const keep = (playerId) => !(teamPlayerIds && !teamPlayerIds.has(playerId)) && !(eligibleIds && !eligibleIds.has(playerId));
+    // aucun joueur retiré : le même objet de tournoi (et les mêmes matchs)
+    let changed = false;
+    const matches = (t.matches || []).map((m) => {
+      const entries = Object.entries(m.stats || {});
+      if (entries.every(([playerId]) => keep(playerId))) return m;
+      changed = true;
+      return { ...m, stats: Object.fromEntries(entries.filter(([playerId]) => keep(playerId))) };
+    });
+    return changed ? { ...t, matches } : t;
   });
 }
+
+// minimum de rounds : simple filtre d'affichage, appliqué après le calcul des stats
+export const filterMinRounds = (rows, minRounds) => {
+  const minimum = Math.max(0, num(minRounds));
+  return minimum > 0 ? rows.filter((p) => num(p.stats.round) >= minimum) : rows;
+};
 
 export function buildFilteredLeaderboardPlayers(players, tournaments, filters) {
   const minimum = Math.max(0, num(filters.minRounds));

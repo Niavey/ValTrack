@@ -59,83 +59,109 @@ export function computeMvpMj(matchStats, teamA, teamB = null, config = MVP_CONFI
   return { mvpId: mvp.pid, mjId: mj?.pid || null, status: "confirmed" };
 }
 
+// Calculs par tournoi gardés en mémoire : les tournois ne sont jamais modifiés en place (une
+// modification remplace l'objet du tournoi), donc modifier un match ne recalcule que son tournoi.
+const perTournament = (compute) => {
+  const cache = new WeakMap();
+  return (t) => {
+    let v = cache.get(t);
+    if (v === undefined) { v = compute(t); cache.set(t, v); }
+    return v;
+  };
+};
+
+const tournamentMvpMj = perTournament((t) => {
+  const counts = {};
+  (t.matches || []).forEach((m) => {
+    if (!m.stats || Object.keys(m.stats).length === 0) return;
+    const teamA = t.teams.find((x) => x.id === m.teamAId);
+    const teamB = t.teams.find((x) => x.id === m.teamBId);
+    const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
+    if (mvpId) { counts[mvpId] = counts[mvpId] || { mvp: 0, mj: 0 }; counts[mvpId].mvp += 1; }
+    if (mjId) { counts[mjId] = counts[mjId] || { mvp: 0, mj: 0 }; counts[mjId].mj += 1; }
+  });
+  return counts;
+});
+
 // live tally across every recorded match, applied to the classement or not — same philosophy
 // as the BO3/BO5 records, which also don't care about the "applied" toggle
 export function computeMvpMjCounts(tournaments) {
   const counts = {};
   tournaments.forEach((t) => {
-    (t.matches || []).forEach((m) => {
-      if (!m.stats || Object.keys(m.stats).length === 0) return;
-      const teamA = t.teams.find((x) => x.id === m.teamAId);
-      const teamB = t.teams.find((x) => x.id === m.teamBId);
-      const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
-      if (mvpId) { counts[mvpId] = counts[mvpId] || { mvp: 0, mj: 0 }; counts[mvpId].mvp += 1; }
-      if (mjId) { counts[mjId] = counts[mjId] || { mvp: 0, mj: 0 }; counts[mjId].mj += 1; }
+    Object.entries(tournamentMvpMj(t)).forEach(([id, c]) => {
+      const total = counts[id] || (counts[id] = { mvp: 0, mj: 0 });
+      total.mvp += c.mvp;
+      total.mj += c.mj;
     });
   });
   return counts;
 }
 
+// lignes de records d'un tournoi (sans le nom du joueur, ajouté ensuite : une modification de
+// joueur ne recalcule donc pas les records)
+const tournamentRecordRows = perTournament((t) => {
+  const rows = [];
+  (t.matches || []).forEach((m) => {
+    const format = classifyMatchFormat(m.mapScores);
+    if (!format) return;
+    const teamA = t.teams.find((x) => x.id === m.teamAId);
+    const teamB = t.teams.find((x) => x.id === m.teamBId);
+    Object.entries(m.stats || {}).forEach(([playerId, vals]) => {
+      const onTeamA = teamA?.playerIds.includes(playerId);
+      const kill = num(vals.kill), death = num(vals.death), assist = num(vals.assist);
+      const clutch = num(vals.clutch), clutchAttempt = num(vals.clutchAttempt);
+      rows.push({ format, entry: {
+        playerId,
+        matchId: m.id,
+        tournamentName: t.name,
+        matchLabel: m.label,
+        opponentName: (onTeamA ? teamB?.name : teamA?.name) || "",
+        kill, death, assist,
+        multiKill: num(vals.multiKill) || (num(vals.doubleKill) + num(vals.tripleKill) + num(vals.quadKill) + num(vals.ace)),
+        acs: num(vals.acs),
+        rating: hasStatValue(vals.rating) ? num(vals.rating) : null,
+        kast: hasStatValue(vals.kast) ? normPct(vals.kast) : null,
+        fk: num(vals.fk),
+        fd: num(vals.fd),
+        clutch, clutchAttempt,
+        kd: death > 0 ? kill / death : kill,
+        kda: death > 0 ? (kill + assist) / death : kill + assist,
+        clutchPct: clutchAttempt > 0 ? (clutch / clutchAttempt) * 100 : 0,
+      } });
+    });
+  });
+  return rows;
+});
 
 export function collectMatchRecords(tournaments, players) {
   const buckets = { BO3: [], BO5: [] };
+  const index = byId(players);
   tournaments.forEach((t) => {
-    (t.matches || []).forEach((m) => {
-      const format = classifyMatchFormat(m.mapScores);
-      if (!format) return;
-      const teamA = t.teams.find((x) => x.id === m.teamAId);
-      const teamB = t.teams.find((x) => x.id === m.teamBId);
-      Object.entries(m.stats || {}).forEach(([playerId, vals]) => {
-        const player = byId(players).get(playerId);
-        if (!player) return;
-        const onTeamA = teamA?.playerIds.includes(playerId);
-        const kill = num(vals.kill), death = num(vals.death), assist = num(vals.assist);
-        const clutch = num(vals.clutch), clutchAttempt = num(vals.clutchAttempt);
-        buckets[format].push({
-          playerId,
-          playerName: player.name,
-          matchId: m.id,
-          tournamentName: t.name,
-          matchLabel: m.label,
-          opponentName: (onTeamA ? teamB?.name : teamA?.name) || "",
-          kill, death, assist,
-          multiKill: num(vals.multiKill) || (num(vals.doubleKill) + num(vals.tripleKill) + num(vals.quadKill) + num(vals.ace)),
-          acs: num(vals.acs),
-          rating: hasStatValue(vals.rating) ? num(vals.rating) : null,
-          kast: hasStatValue(vals.kast) ? normPct(vals.kast) : null,
-          fk: num(vals.fk),
-          fd: num(vals.fd),
-          clutch, clutchAttempt,
-          kd: death > 0 ? kill / death : kill,
-          kda: death > 0 ? (kill + assist) / death : kill + assist,
-          clutchPct: clutchAttempt > 0 ? (clutch / clutchAttempt) * 100 : 0,
-        });
-      });
+    tournamentRecordRows(t).forEach(({ format, entry }) => {
+      const player = index.get(entry.playerId);
+      if (player) buckets[format].push({ ...entry, playerName: player.name });
     });
   });
   return buckets;
 }
 
 // match-level (not player-level) records: which BO3/BO5 went the longest or shortest, by rounds
+const tournamentDurations = perTournament((t) => {
+  const rows = [];
+  (t.matches || []).forEach((m) => {
+    const format = classifyMatchFormat(m.mapScores);
+    if (!format) return;
+    const teamA = t.teams.find((x) => x.id === m.teamAId);
+    const teamB = t.teams.find((x) => x.id === m.teamBId);
+    const totalRounds = (m.mapScores || []).reduce((s, ms) => s + num(ms.a) + num(ms.b), 0);
+    rows.push({ format, entry: { matchId: m.id, tournamentName: t.name, matchLabel: m.label, teamAName: teamA?.name || "?", teamBName: teamB?.name || "?", totalRounds } });
+  });
+  return rows;
+});
+
 export function collectMatchDurationRecords(tournaments) {
   const buckets = { BO3: [], BO5: [] };
-  tournaments.forEach((t) => {
-    (t.matches || []).forEach((m) => {
-      const format = classifyMatchFormat(m.mapScores);
-      if (!format) return;
-      const teamA = t.teams.find((x) => x.id === m.teamAId);
-      const teamB = t.teams.find((x) => x.id === m.teamBId);
-      const totalRounds = (m.mapScores || []).reduce((s, ms) => s + num(ms.a) + num(ms.b), 0);
-      buckets[format].push({
-        matchId: m.id,
-        tournamentName: t.name,
-        matchLabel: m.label,
-        teamAName: teamA?.name || "?",
-        teamBName: teamB?.name || "?",
-        totalRounds,
-      });
-    });
-  });
+  tournaments.forEach((t) => tournamentDurations(t).forEach(({ format, entry }) => buckets[format].push(entry)));
   return buckets;
 }
 

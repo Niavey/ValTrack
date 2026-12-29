@@ -16,11 +16,12 @@ import { viewToHash, hashToView, pageKey, tabLabel, restoredView } from "./routi
 import { sortTournamentMatches, nextMatchOrder, moveMatch } from "./domain/matchOrder.js";
 import { clearSavedMatchDrafts } from "./domain/matchDraft.js";
 import { saveKey, parseSaveKey, recordFailure, recordSuccess, retryPlan } from "./domain/saveQueue.js";
+import { storeUnsaved, readUnsaved, clearUnsaved, summarizeUnsaved } from "./domain/unsavedStore.js";
 import { ConfirmHost } from "./components/ui.jsx";
 import { findMatch } from "./domain/matchPage.js";
 import { dataIndex, byId } from "./domain/dataIndex.js";
 import { matchesToFix, nextMatchToFix } from "./domain/dataQuality.js";
-import { hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, buildFilteredLeaderboardPlayers } from "./domain/filters.js";
+import { hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, buildFilteredLeaderboardPlayers, filterMinRounds } from "./domain/filters.js";
 import { uid, normalizeHeader, COUNTRIES, STAT_FIELDS, computeDerived, emptyStats, currentTeam, transferPlayer, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 import { CanEditContext, NavigateContext, ViewContext, BackContext } from "./components/context.jsx";
 import { DataFiltersPanel } from "./components/common.jsx";
@@ -328,6 +329,41 @@ export default function App() {
     if (isEmptyBatch(batch)) return;
     splitBatch(batch).forEach((b) => persist(() => saveBatchDb(b), context, batchKeys(b)));
   };
+  // Protection des sauvegardes :
+  // - copie dans le navigateur des éléments dont la sauvegarde a échoué (version actuelle),
+  //   proposée au prochain lancement si la page est fermée avant une nouvelle tentative réussie ;
+  // - avertissement du navigateur si on quitte pendant une sauvegarde ou après un échec.
+  const [previousUnsaved] = useState(() => readUnsaved());
+  const [previousUnsavedOpen, setPreviousUnsavedOpen] = useState(true);
+  const [resendState, setResendState] = useState("");
+  const hadFailures = useRef(false);
+  useEffect(() => {
+    if (failedCount > 0) {
+      hadFailures.current = true;
+      storeUnsaved(retryBatch(retryPlan(failedWrites.current), { players, tournaments, organizations }).batch);
+    } else if (hadFailures.current) {
+      hadFailures.current = false;
+      storeUnsaved(null);
+    }
+  }, [failedCount, players, tournaments, organizations]);
+  useEffect(() => {
+    if (!pendingWrites && !failedCount) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pendingWrites, failedCount]);
+  const resendPreviousUnsaved = async () => {
+    setResendState("sending");
+    try {
+      for (const b of splitBatch(previousUnsaved.batch)) await saveBatchDb(b);
+      clearUnsaved();
+      window.location.reload();
+    } catch (error) {
+      setResendState(`Échec du renvoi : ${error?.message || String(error)}`);
+    }
+  };
+  const dismissPreviousUnsaved = () => { if (!hadFailures.current) clearUnsaved(); setPreviousUnsavedOpen(false); };
+
   // relance les écritures en échec avec la version actuelle de chaque élément
   const retryFailedWrites = () => {
     const failures = failedWrites.current;
@@ -861,9 +897,16 @@ export default function App() {
     },
   })), [players, mvpMjCounts, playerElo, historyLoaded]);
 
+  // stats du périmètre calculées une fois ; le minimum de rounds ne fait que masquer des lignes
+  const { minRounds: leaderboardMinRounds, ...scopeFilters } = dataFilters;
+  const scopeFiltersKey = JSON.stringify(scopeFilters);
+  const scopedLeaderboardPlayers = useMemo(
+    () => buildFilteredLeaderboardPlayers(displayPlayers, tournaments, { ...JSON.parse(scopeFiltersKey), minRounds: "" }),
+    [displayPlayers, tournaments, scopeFiltersKey]
+  );
   const filteredLeaderboardPlayers = useMemo(
-    () => buildFilteredLeaderboardPlayers(displayPlayers, tournaments, dataFilters),
-    [displayPlayers, tournaments, dataFilters]
+    () => filterMinRounds(scopedLeaderboardPlayers, leaderboardMinRounds),
+    [scopedLeaderboardPlayers, leaderboardMinRounds]
   );
 
   const activePlayer = view.name === "player" ? displayPlayers.find((p) => p.id === view.id) : null;
@@ -1002,6 +1045,28 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {previousUnsaved && previousUnsavedOpen && canEdit && (() => {
+          const summary = summarizeUnsaved(previousUnsaved.batch, tournaments);
+          return (
+            <div className="vt-cut-sm" style={{ background: "var(--panel)", border: "1px solid var(--gold)", padding: "10px 14px", fontSize: 13, marginBottom: 18 }}>
+              <div style={{ color: "var(--gold)", fontWeight: 600, marginBottom: 4 }}>
+                ⚠ {summary.count} modification{summary.count > 1 ? "s" : ""} non enregistrée{summary.count > 1 ? "s" : ""} lors de ta dernière session ({new Date(previousUnsaved.savedAt).toLocaleString("fr-FR")})
+              </div>
+              <div style={{ color: "var(--text-dim)", marginBottom: 8 }}>
+                {summary.items.slice(0, 5).join(" · ")}{summary.count > 5 ? ` · et ${summary.count - 5} autre${summary.count - 5 > 1 ? "s" : ""}` : ""}.
+                {" "}Renvoyer remplace la version en ligne de ces éléments, même si elle a été modifiée depuis un autre appareil.
+              </div>
+              {resendState && resendState !== "sending" && <div style={{ color: "var(--red)", marginBottom: 8 }}>{resendState}</div>}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="vt-btn vt-btn-primary vt-cut-sm" disabled={resendState === "sending"} onClick={resendPreviousUnsaved}>
+                  {resendState === "sending" ? "Envoi…" : "Renvoyer"}
+                </button>
+                <button className="vt-btn vt-cut-sm" disabled={resendState === "sending"} onClick={dismissPreviousUnsaved}>Ignorer</button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* menu principal : défile horizontalement sur petit écran au lieu de déborder */}
         <nav className="vt-nav vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 22, overflowX: "auto", paddingBottom: 2 }}>
