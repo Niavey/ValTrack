@@ -145,6 +145,13 @@ export const Styles = () => (
     .vt-side-link[aria-current="page"] { color: var(--text); border-left-color: var(--red); background: var(--panel-raised); }
     /* barre de filtres qui reste visible en haut pendant le défilement */
     .vt-sticky-filters { position: sticky; top: 0; z-index: 20; background: rgba(10,14,19,0.94); backdrop-filter: blur(4px); padding: 8px 0; }
+    /* comparateur : quatre espaces empilés sur ordinateur, en onglets sur petit écran */
+    .vt-cmp-tabs { display: none; }
+    @media (max-width: 899px) {
+      .vt-cmp-tabs { display: flex; }
+      .vt-cmp-space:not(.active) { display: none; }
+      .vt-cmp-title { display: none; }
+    }
     .vt-chip {
       display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 4px 3px 9px;
       background: var(--panel-raised); border: 1px solid var(--line); border-radius: 999px; color: var(--text);
