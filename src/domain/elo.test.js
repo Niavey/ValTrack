@@ -143,3 +143,23 @@ describe("Elo sans plafond", () => {
     expect(computePlayerElo([tournament({ matches })], config).get("p3").elo).toBe(0);
   });
 });
+
+describe("MVP : fiabilité et départages", () => {
+  const A = { id: "a", playerIds: ["a1", "a2", "a3", "a4", "a5"] };
+  const B = { id: "b", playerIds: ["b1", "b2", "b3", "b4", "b5"] };
+  const line = (rating, extra = {}) => ({ rating, kill: 15, death: 15, assist: 5, acs: 200, fk: 2, fd: 2, ...extra });
+  const all = (over = {}) => ({ ...Object.fromEntries([...A.playerIds, ...B.playerIds].map((id) => [id, line(0.9)])), ...over });
+  it("moins de 8 Ratings sur 10 : MVP indéterminé", () => {
+    const seven = Object.fromEntries(Object.entries(all({ a1: line(1.5) })).slice(0, 7));
+    expect(computeMvpMj(seven, A, B)).toMatchObject({ mvpId: null, mjId: null, status: "undetermined", rated: 7, players: 10 });
+    const eight = Object.fromEntries(Object.entries(all({ a1: line(1.5) })).slice(0, 8));
+    expect(computeMvpMj(eight, A, B)).toMatchObject({ mvpId: "a1", status: "confirmed" });
+  });
+  it("égalité de Rating : KDA, puis ACS, puis KD diff, puis FK diff", () => {
+    const pick = (x, y) => computeMvpMj(all({ a1: line(1.3, x), b1: line(1.3, y) }), A, B).mvpId;
+    expect(pick({ assist: 10 }, {})).toBe("a1"); // KDA
+    expect(pick({}, { acs: 250 })).toBe("b1"); // ACS
+    expect(pick({ kill: 20, death: 18, assist: 0, acs: 200 }, { kill: 18, death: 18, assist: 2, acs: 200 })).toBe("a1"); // même KDA (20/18) et ACS : KD diff +2 contre 0
+    expect(pick({ fk: 5 }, { fd: 0 })).toBe("a1"); // FK diff +3 vs +2
+  });
+});
