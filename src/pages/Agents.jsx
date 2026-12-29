@@ -2,7 +2,9 @@
 import { useMemo } from "react";
 import { X, ChevronDown, ChevronUp } from "lucide-react";
 import { getAgents, ROLES } from "../domain/valorant.js";
-import { computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "../domain/agents.js";
+import { computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG, collectAgentMaps } from "../domain/agents.js";
+import { agentMapHeatmap } from "../domain/meta.js";
+import { FILTER_TYPES } from "../domain/filters.js";
 import { useConfirm } from "../components/uiHelpers.js";
 import { getLogo } from "../domain/stats.js";
 import { useCanEdit, usePeriod, usePageState } from "../components/context.jsx";
@@ -49,6 +51,84 @@ export function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenA
             </button>
           )}
         </>)} />
+      <MetaHeatmap tournaments={scoped} teamLogos={teamLogos} onOpenAgent={onOpenAgent} gameDataVersion={gameDataVersion} />
+    </div>
+  );
+}
+
+// Heatmap des pick rates agents × maps, filtrable par type de tournoi (la période vient de la barre)
+function MetaHeatmap({ tournaments, teamLogos, onOpenAgent, gameDataVersion }) {
+  const [types, setTypes] = usePageState("meta-types", Object.fromEntries(FILTER_TYPES.map((t) => [t, true])));
+  const typesKey = JSON.stringify(types);
+  const heat = useMemo(() => {
+    const on = JSON.parse(typesKey);
+    // un type hors de la liste (ex. « Autre ») reste toujours compté
+    const kept = tournaments.filter((t) => !FILTER_TYPES.includes(t.type) || on[t.type] !== false);
+    return agentMapHeatmap(collectAgentMaps(kept));
+  }, [tournaments, typesKey, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cell = (rate) => {
+    if (rate === null) return { background: "transparent", color: "var(--text-dim)" };
+    const a = Math.min(1, rate);
+    return { background: `rgba(255,70,85,${(0.08 + a * 0.82).toFixed(3)})`, color: a > 0.45 ? "#fff" : a > 0 ? "var(--text)" : "var(--text-dim)" };
+  };
+  return (
+    <div style={{ marginTop: 26 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+        <div className="vt-section">Pick rate par map</div>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          {FILTER_TYPES.map((type) => (
+            <label key={type} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={types[type] !== false} onChange={() => setTypes({ ...types, [type]: types[type] === false })} />{type}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+        Part des compositions (une par équipe et par map) qui contiennent l'agent, sur les {heat.totalComps} compositions saisies. La période choisie en haut s'applique aussi.
+      </div>
+      {heat.maps.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13 }}>Aucune map avec des agents saisis sur ce périmètre.</div>
+      ) : (
+        <div className="vt-panel vt-cut-sm vt-scroll" style={{ overflowX: "auto" }}>
+          <table style={{ borderCollapse: "separate", borderSpacing: 2, fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th className="vt-th" style={{ padding: "6px 10px", textAlign: "left", position: "sticky", left: 0, background: "var(--panel)", zIndex: 1 }}>Map</th>
+                {heat.agents.map((a) => (
+                  <th key={a.agent} title={`${a.agent} · ${Math.round(a.rate * 100)} % des compositions`} style={{ padding: "4px 2px", verticalAlign: "bottom", cursor: "pointer" }} onClick={() => onOpenAgent?.(a.agent)}>
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+                      <AgentIcon agent={a.agent} teamLogos={teamLogos} size={24} />
+                      <span style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", fontSize: 11, color: ROLES[a.role]?.color || "var(--text-dim)", fontWeight: 500, whiteSpace: "nowrap" }}>{a.agent}</span>
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {heat.maps.map((m) => (
+                <tr key={m.map}>
+                  <td style={{ padding: "6px 10px", whiteSpace: "nowrap", position: "sticky", left: 0, background: "var(--panel)", zIndex: 1 }}>
+                    <span className="vt-display" style={{ fontWeight: 700, fontSize: 14 }}>{m.map}</span>
+                    <span className="vt-mono" style={{ fontSize: 10, color: "var(--text-dim)", marginLeft: 6 }}>{m.comps}</span>
+                  </td>
+                  {heat.agents.map((a) => {
+                    const rate = heat.rate(m.map, a.agent);
+                    return (
+                      <td key={a.agent} className="vt-mono" title={`${a.agent} sur ${m.map} : ${rate === null ? "—" : Math.round(rate * 100) + " %"}`}
+                        style={{ ...cell(rate), width: 38, minWidth: 38, height: 28, textAlign: "center", borderRadius: 2, fontSize: 11 }}>
+                        {rate ? Math.round(rate * 100) : "·"}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", fontSize: 11, color: "var(--text-dim)" }}>
+            Rare <span style={{ width: 120, height: 8, borderRadius: 2, background: "linear-gradient(90deg, rgba(255,70,85,0.08), rgba(255,70,85,0.9))" }} /> Fréquent · en %
+          </div>
+        </div>
+      )}
     </div>
   );
 }

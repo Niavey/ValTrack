@@ -11,6 +11,7 @@ import { useConfirm } from "../components/uiHelpers.js";
 import { historyInPeriod } from "../domain/period.js";
 import { playerMatchHistory } from "../domain/matchHistory.js";
 import { recentForm, playerEloSeries, computePlayerSplits } from "../domain/insights.js";
+import { playerDuos } from "../domain/meta.js";
 import { CAREER_METRICS, playerStatSeries, rollingAverage, playerSeasonSplits, bestSeason, playerIglPeriods } from "../domain/playerCareer.js";
 import { tournamentSeasonMap, eloSnapshotOptions } from "../domain/eloHistory.js";
 import { computeEloState } from "../domain/elo.js";
@@ -238,7 +239,7 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
       {tab === "matches" ? (
         <PlayerMatchesTab playerId={player.id} tournaments={tournaments} teamLogos={teamLogos} matchIds={period.ids} exportName={`${player.name} matchs`} />
       ) : tab === "performance" ? (
-        <PlayerPerformance player={player} tournaments={tournaments} eloHistory={eloHistory} matchIds={period.ids} onOpenTeam={onOpenTeam} />
+        <PlayerPerformance player={player} players={players} tournaments={tournaments} eloHistory={eloHistory} matchIds={period.ids} onOpenTeam={onOpenTeam} />
       ) : tab === "records" ? (
         <PlayerRecordsSection player={player} tournaments={tournaments} players={players} />
       ) : (
@@ -435,7 +436,10 @@ function SplitsTable({ rows, firstLabel, onOpen, showPeriod }) {
 }
 // Onglet « Performances » du profil joueur : meilleure saison, forme, courbe au choix, saisons,
 // splits par équipe, périodes d'IGL, splits par type
-function PlayerPerformance({ player, tournaments, eloHistory, matchIds = null, onOpenTeam }) {
+function PlayerPerformance({ player, players = [], tournaments, eloHistory, matchIds = null, onOpenTeam }) {
+  const navigate = useNavigate();
+  const duos = useMemo(() => playerDuos(player.id, tournaments, { matchIds, minMatches: 3 }), [player.id, tournaments, matchIds]);
+  const nameOf = (id) => players.find((p) => p.id === id)?.name || "Joueur supprimé";
   // période : stats sur ses matchs ; l'Elo reste celui de tout l'historique, seule la courbe est réduite
   const splits = useMemo(() => computePlayerSplits(player.id, tournaments, { matchIds }), [player.id, tournaments, matchIds]);
   const history = useMemo(() => historyInPeriod(eloHistory, matchIds), [eloHistory, matchIds]);
@@ -507,6 +511,40 @@ function PlayerPerformance({ player, tournaments, eloHistory, matchIds = null, o
         Les stats ajoutées à la main sur le profil n'y figurent pas. La colonne Elo additionne les gains et pertes de ces matchs.
       </InfoTip>
       <SplitsTable rows={splits.byTeam} firstLabel="Équipe" showPeriod onOpen={onOpenTeam} />
+
+      <div className="vt-section" style={{ marginBottom: 4 }}>Duos</div>
+      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>Ses coéquipiers les plus fréquents (au moins 3 matchs ensemble) : bilan ensemble, et son Rating avec et sans eux.</div>
+      {duos.length === 0 ? (
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 13, marginBottom: 22 }}>Pas assez de matchs avec un même coéquipier (compositions non saisies ?).</div>
+      ) : (
+        <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
+            <thead><tr style={{ borderBottom: "1px solid var(--line)" }}>
+              <th className="vt-th" style={thStyle("left")}>Coéquipier</th>
+              <th className="vt-th" style={thStyle()}>Matchs</th>
+              <th className="vt-th" style={thStyle()}>Bilan</th>
+              <th className="vt-th" style={thStyle()} title="Son Rating sur les matchs avec ce coéquipier">Rating avec</th>
+              <th className="vt-th" style={thStyle()} title="Son Rating sur ses autres matchs">Rating sans</th>
+              <th className="vt-th" style={thStyle()}>Écart</th>
+            </tr></thead>
+            <tbody>
+              {duos.slice(0, 12).map((d) => {
+                const gap = d.ratingWith !== null && d.ratingWithout !== null ? d.ratingWith - d.ratingWithout : null;
+                return (
+                  <tr key={d.id} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer" }} onClick={() => navigate({ name: "player", id: d.id })}>
+                    <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{nameOf(d.id)}</span></td>
+                    <td className="vt-mono" style={tdStyle()}>{d.matches}</td>
+                    <td className="vt-mono" style={tdStyle()}><span style={{ color: winColor(d.winRate) }}>{d.wins}-{d.draws ? `${d.draws}-` : ""}{d.losses}</span></td>
+                    <td className="vt-mono" style={{ ...tdStyle(), fontWeight: 700 }}>{d.ratingWith === null ? "—" : d.ratingWith.toFixed(2)}</td>
+                    <td className="vt-mono" style={tdStyle()}>{d.ratingWithout === null ? "—" : d.ratingWithout.toFixed(2)}</td>
+                    <td className="vt-mono" style={{ ...tdStyle(), color: gap === null ? "var(--text-dim)" : gap >= 0 ? "var(--green)" : "var(--red)" }}>{gap === null ? "—" : `${gap > 0 ? "+" : ""}${gap.toFixed(2)}`}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {iglPeriods.length > 0 && (<>
         <div className="vt-section" style={{ marginBottom: 4 }}>Périodes en tant qu'IGL</div>
