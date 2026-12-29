@@ -1,6 +1,7 @@
 // Contenu de l'onglet Phases d'un tournoi aux phases réglées : un tableau par phase, calculé sur
 // ses seuls matchs (poules, groupes GSL, suisse, arbre, gauntlet), puis les matchs rattachés à
 // aucune phase, rangés d'après leur étiquette.
+
 import { splitMatchesByPhase, phaseHeading, phaseDetail, labelType, hasConfiguredPhases, phaseName, phaseTitle } from "./phases.js";
 import { buildGroupStandings, groupOf } from "./groups.js";
 import { buildSwissStandings } from "./swiss.js";
@@ -151,5 +152,5 @@ export function phaseScopes(t) {
 export function scopeTournament(t, scopes, key) {
   const scope = key && key !== "all" ? scopes.find((s) => s.key === key) : null;
   if (!scope) return t;
-  return { ...t, winnerTeamId: null, matches: (t.matches || []).filter((m) => scope.matchIds.has(m.id)) };
+  return { ...t, winnerTeamId: null, winnerTeamIds: [], matches: (t.matches || []).filter((m) => scope.matchIds.has(m.id)) };
 }

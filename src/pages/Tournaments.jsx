@@ -27,6 +27,7 @@ import { SwissStandings } from "../components/SwissStandings.jsx";
 import { computeTournamentPlayers, tournamentMvp, tournamentAllStar, TOURNAMENT_AWARDS_CONFIG, computeTournamentTeams } from "../domain/tournamentSummary.js";
 import { teamNation } from "../domain/teamNation.js";
 import { winnerChoices } from "../domain/tournamentTrophies.js";
+import { winnersOf, winnerTeams, isTournamentWinner } from "../domain/winners.js";
 import { TeamNation } from "../components/TeamNation.jsx";
 import { uid, TROPHY_TYPES, TROPHY_COLOR, getLogo, STAT_FIELDS, fmtStat, round, computeDerived, hasStatValue, num, normPct, RECORD_FIELDS } from "../domain/stats.js";
 import { useCanEdit, usePageTab, useNavigate, useViewParam, usePageState } from "../components/context.jsx";
@@ -73,12 +74,31 @@ export function CreateTournamentModal({ onClose, onSave }) {
     </ModalShell>
   );
 }
-// équipes proposées comme vainqueur : toutes, celles encore en lice d'abord, puis celles marquées
-// éliminées (souvent toutes à la fin d'un tournoi, ou le vainqueur marqué par erreur)
-function WinnerOptions({ teams }) {
-  return winnerChoices(teams).map((t) => <option key={t.id} value={t.id}>{t.name}{t.eliminated ? " (éliminée)" : ""}</option>);
+// Choix des vainqueurs : une case par équipe (celles en lice d'abord, puis les éliminées). Plusieurs
+// vainqueurs possibles (ex. un gagnant par groupe d'un qualifier) une fois le script
+// etape-vainqueurs.sql exécuté ; sinon un seul.
+function WinnerPicker({ teams, value, onChange, multiple }) {
+  const toggle = (id) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  return (<>
+    <div className="vt-panel vt-cut-sm vt-scroll" style={{ padding: "6px 10px", maxHeight: 220, overflowY: "auto" }}>
+      {teams.length === 0 && <div style={{ fontSize: 13, color: "var(--text-dim)" }}>Aucune équipe inscrite.</div>}
+      {winnerChoices(teams).map((t) => (
+        <label key={t.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", fontSize: 14, cursor: "pointer" }}>
+          <input type="checkbox" checked={value.includes(t.id)} onChange={() => toggle(t.id)} />
+          <span>{t.name}</span>
+          {t.eliminated && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>(éliminée)</span>}
+          {value.includes(t.id) && <Crown size={13} color="#E8B95E" />}
+        </label>
+      ))}
+    </div>
+    {!multiple && value.length > 1 && (
+      <div style={{ fontSize: 12, color: "var(--red)", marginTop: 6 }}>
+        Plusieurs vainqueurs : exécute d'abord supabase/etape-vainqueurs.sql dans Supabase (un seul vainqueur en attendant).
+      </div>
+    )}
+  </>);
 }
-export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onClose, onSave }) {
+export function EditTournamentModal({ tournament, phaseLinkEnabled = false, multipleWinners = false, onClose, onSave }) {
   const [name, setName] = useState(tournament.name);
   const [type, setType] = useState(tournament.type);
   const [date, setDate] = useState(tournament.date || "");
@@ -88,7 +108,8 @@ export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onCl
   const [phases, setPhases] = useState(() => phasesOf(tournament).map((p, i) => ({ ...p, id: initialIds[i] })));
   const toAttach = useMemo(() => (phaseLinkEnabled ? attachMatchesToPhases(tournament, initialIds) : []), [phaseLinkEnabled, tournament, initialIds]);
   const [attach, setAttach] = useState(true);
-  const [winnerTeamId, setWinnerTeamId] = useState(tournament.winnerTeamId || "");
+  const [winnerIds, setWinnerIds] = useState(() => winnersOf(tournament));
+  const tooManyWinners = !multipleWinners && winnerIds.length > 1;
 
   return (
     <ModalShell title={`Modifier — ${tournament.name}`} onClose={onClose} wide>
@@ -124,13 +145,10 @@ export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onCl
       <div style={{ height: 12 }} />
 
       {tournament.finished && (
-        <Field label="Équipe gagnante">
-          <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
-            <option value="">— Aucun vainqueur —</option>
-            <WinnerOptions teams={tournament.teams} />
-          </select>
+        <Field label={multipleWinners ? "Équipes gagnantes (une ou plusieurs)" : "Équipe gagnante"}>
+          <WinnerPicker teams={tournament.teams} value={winnerIds} onChange={setWinnerIds} multiple={multipleWinners} />
           <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
-            Changer le vainqueur met à jour automatiquement les trophées des joueurs concernés.
+            Changer les vainqueurs met à jour automatiquement les trophées des joueurs concernés.
           </div>
         </Field>
       )}
@@ -138,10 +156,10 @@ export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onCl
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
         <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
         <button
-          className="vt-btn vt-btn-primary vt-cut-sm"
+          className="vt-btn vt-btn-primary vt-cut-sm" disabled={tooManyWinners}
           onClick={() => {
-            if (!name.trim()) return;
-            onSave({ name: name.trim(), type, date, format: formatFromPhases(phases), ...(tournament.finished ? { winnerTeamId: winnerTeamId || null } : {}) },
+            if (!name.trim() || tooManyWinners) return;
+            onSave({ name: name.trim(), type, date, format: formatFromPhases(phases), ...(tournament.finished ? { winnerTeamIds: winnerIds } : {}) },
               attach ? toAttach : []);
           }}
         >
@@ -151,24 +169,22 @@ export function EditTournamentModal({ tournament, phaseLinkEnabled = false, onCl
     </ModalShell>
   );
 }
-export function FinishTournamentModal({ tournament, onClose, onSave }) {
-  const [winnerTeamId, setWinnerTeamId] = useState("");
+export function FinishTournamentModal({ tournament, multipleWinners = false, onClose, onSave }) {
+  const [winnerIds, setWinnerIds] = useState([]);
+  const valid = winnerIds.length > 0 && (multipleWinners || winnerIds.length === 1);
   return (
     <ModalShell title={`Terminer — ${tournament.name}`} onClose={onClose}>
-      <Field label="Équipe gagnante *">
-        <select className="vt-select" style={{ width: "100%" }} value={winnerTeamId} onChange={(e) => setWinnerTeamId(e.target.value)}>
-          <option value="">— Choisir —</option>
-          <WinnerOptions teams={tournament.teams} />
-        </select>
+      <Field label={multipleWinners ? "Équipes gagnantes * (une ou plusieurs)" : "Équipe gagnante *"}>
+        <WinnerPicker teams={tournament.teams} value={winnerIds} onChange={setWinnerIds} multiple={multipleWinners} />
       </Field>
       <div style={{ fontSize: 13, color: "var(--text-dim)" }}>
-        Chaque joueur de l'équipe gagnante recevra automatiquement un trophée
+        Chaque joueur {multipleWinners ? "des équipes gagnantes" : "de l'équipe gagnante"} recevra automatiquement un trophée
         « {tournament.type} — {tournament.name} » sur son profil.
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
         <button className="vt-btn vt-cut-sm" onClick={onClose}>Annuler</button>
-        <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={() => { if (winnerTeamId) onSave(winnerTeamId); }}>
-          <Crown size={14} /> Valider le vainqueur
+        <button className="vt-btn vt-btn-primary vt-cut-sm" disabled={!valid} onClick={() => { if (valid) onSave(winnerIds); }}>
+          <Crown size={14} /> {winnerIds.length > 1 ? "Valider les vainqueurs" : "Valider le vainqueur"}
         </button>
       </div>
     </ModalShell>
@@ -187,8 +203,10 @@ export function TournamentsList({ tournaments, onOpen, teamLogos }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {[...chronologicalTournaments(tournaments)].reverse().map((t) => {
-        const winner = t.teams.find((x) => x.id === t.winnerTeamId);
-        const logo = winner ? getLogo(teamLogos, winner.name) : null;
+        // plusieurs vainqueurs possibles : logo du premier, noms de tous
+        const winners = winnerTeams(t);
+        const winner = winners.length ? { ...winners[0], name: winners.map((x) => x.name).join(" · ") } : null;
+        const logo = winners.length ? getLogo(teamLogos, winners[0].name) : null;
         return (
           <div key={t.id} className="vt-panel vt-cut vt-row" style={{ padding: "16px 18px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }} onClick={() => onOpen(t.id)}>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -267,7 +285,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
               {formatTags(tournament).map((tag) => <span key={tag} className="vt-label">{tag}</span>)}
               {tournament.finished ? (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--gold)", fontSize: 13 }}>
-                  <Crown size={13} /> Terminé — {tournament.teams.find((t) => t.id === tournament.winnerTeamId)?.name}
+                  <Crown size={13} /> Terminé — {winnerTeams(tournament).map((t) => t.name).join(" · ")}
                 </span>
               ) : (
                 <span className="vt-label" style={{ color: "var(--steel)" }}>En cours</span>
@@ -315,7 +333,7 @@ export function TournamentDetail({ tournament, tournaments, players, agentPlays 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10, marginBottom: 22 }}>
             {tournament.teams.map((team) => {
               const logo = getLogo(teamLogos, team.name);
-              const isWinner = tournament.winnerTeamId === team.id;
+              const isWinner = isTournamentWinner(tournament, team.id);
               return (
                 <div key={team.id} className="vt-panel vt-cut-sm" style={{ padding: 14, opacity: team.eliminated ? 0.55 : 1, border: isWinner ? "1px solid var(--gold)" : team.eliminated ? "1px solid var(--red)" : undefined }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, cursor: "pointer" }} onClick={() => canEdit && onEditTeam(team)}>
@@ -450,7 +468,6 @@ function TournamentAwards({ tournament, players, agentPlays, teamLogos, onOpenPl
   const mvp = useMemo(() => tournamentMvp(tournament, rows), [tournament, rows]);
   const allStar = useMemo(() => tournamentAllStar(tournament, agentPlays, rows), [tournament, agentPlays, rows]);
   const nameOf = (id) => players.find((p) => p.id === id)?.name || "?";
-  const winner = tournament.teams.find((t) => t.id === tournament.winnerTeamId);
   const share = Math.round(TOURNAMENT_AWARDS_CONFIG.minShare * 100);
   if (!rows.length) return null;
   return (
@@ -461,14 +478,14 @@ function TournamentAwards({ tournament, players, agentPlays, teamLogos, onOpenPl
           <div className="vt-label" style={{ color: "var(--gold)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Crown size={13} /> MVP du tournoi</div>
           {mvp ? (<>
             <div className="vt-display" style={{ fontSize: 26, fontWeight: 700 }}>{nameOf(mvp.id)}</div>
-            <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>{winner?.name} · {mvp.matches} match{mvp.matches > 1 ? "s" : ""}</div>
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 10 }}>{mvp.teamName} · {mvp.matches} match{mvp.matches > 1 ? "s" : ""}</div>
             {[["Rating", "rating"], ["ACS", "acs"], ["KAST", "kast"]].map(([label, key]) => (
               <div key={key} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span>{label}</span><strong className="vt-mono">{statText(mvp.stats, key)}</strong></div>
             ))}
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span>K/D</span><strong className="vt-mono">{round(computeDerived(mvp.stats).kd, 2)}</strong></div>
           </>) : (
             <div style={{ color: "var(--text-dim)", fontSize: 13 }}>
-              {tournament.winnerTeamId ? "Aucun joueur du vainqueur n'a de Rating saisi sur assez de matchs." : "Désigné quand le tournoi a un vainqueur : le meilleur Rating de l'équipe qui gagne."}
+              {winnersOf(tournament).length ? "Aucun joueur des vainqueurs n'a de Rating saisi sur assez de matchs." : "Désigné quand le tournoi a un vainqueur : le meilleur Rating de l'équipe qui gagne."}
             </div>
           )}
         </div>

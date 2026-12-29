@@ -1,3 +1,4 @@
+import { winnersOf } from "./domain/winners.js";
 import { sortTournamentMatches } from "./domain/matchOrder.js";
 import { supabase, isSupabaseConfigured } from "./supabaseClient";
 
@@ -225,7 +226,9 @@ const tournamentToRow = (t) => ({
   type: t.type || "Split",
   tournament_date: t.date || null,
   format: t.format || { groups: false, doubleElim: false },
-  winner_team_id: t.winnerTeamId || null,
+  // premier vainqueur dans l'ancienne colonne ; liste complète seulement si la colonne existe
+  winner_team_id: winnersOf(t)[0] || null,
+  ...(tournamentWinnersEnabled ? { winner_team_ids: winnersOf(t) } : {}),
   finished: Boolean(t.finished),
   updated_at: new Date().toISOString(),
 });
@@ -267,6 +270,17 @@ async function detectMatchOutcome() {
   const { error } = await limited(() => supabase.from("matches").select("outcome").limit(1));
   matchOutcomeEnabled = !error;
   if (error) console.info("[ValTrack] Match nul et forfait désactivés (script etape-nul-forfait.sql non exécuté) :", error.message);
+}
+
+// Plusieurs vainqueurs par tournoi : colonne tournaments.winner_team_ids (script
+// etape-vainqueurs.sql). Tant qu'elle n'existe pas, un seul vainqueur (winner_team_id).
+let tournamentWinnersEnabled = false;
+export const hasTournamentWinners = () => tournamentWinnersEnabled;
+
+async function detectTournamentWinners() {
+  const { error } = await limited(() => supabase.from("tournaments").select("winner_team_ids").limit(1));
+  tournamentWinnersEnabled = !error;
+  if (error) console.info("[ValTrack] Plusieurs vainqueurs par tournoi désactivé (script etape-vainqueurs.sql non exécuté) :", error.message);
 }
 
 // Phase d'un match : colonne matches.phase_id (script etape-phases.sql).
@@ -375,7 +389,7 @@ export async function loadValtrackData({ onEssential } = {}) {
   const started = performance.now();
 
   const essential = Promise.all([
-    fetchAll("players"), fetchAll("hidden_teams"), loadOrganizations(), loadGameSettings(), detectTeamIgl(), detectMatchOrder(), detectMatchOutcome(), detectMatchPhase(),
+    fetchAll("players"), fetchAll("hidden_teams"), loadOrganizations(), loadGameSettings(), detectTeamIgl(), detectMatchOrder(), detectMatchOutcome(), detectMatchPhase(), detectTournamentWinners(),
   ]);
   const history = Promise.all([
     fetchAll("tournaments"), fetchAll("tournament_teams"), fetchAll("matches"), fetchAll("match_player_stats"),
@@ -398,7 +412,7 @@ export async function loadValtrackData({ onEssential } = {}) {
   }));
 
   const hiddenTeams = hiddenRows.map((r) => r.team_key);
-  const flags = { organizationsEnabled, teamIglEnabled, matchOrderEnabled, matchOutcomeEnabled, matchPhaseEnabled, gameSettingsEnabled };
+  const flags = { organizationsEnabled, teamIglEnabled, matchOrderEnabled, matchOutcomeEnabled, matchPhaseEnabled, tournamentWinnersEnabled, gameSettingsEnabled };
   console.info(`[ValTrack] Essentiel chargé en ${Math.round(performance.now() - started)} ms`);
   if (typeof onEssential === "function") onEssential({ players, hiddenTeams, organizations, gameSettings, ...flags });
 
@@ -457,6 +471,7 @@ export async function loadValtrackData({ onEssential } = {}) {
     teams: teamsByTournament.get(r.id) || [],
     matches: sortTournamentMatches(matchesByTournament.get(r.id) || [], r.tournament_date || ""),
     winnerTeamId: r.winner_team_id || null,
+    winnerTeamIds: Array.isArray(r.winner_team_ids) && r.winner_team_ids.length ? r.winner_team_ids : (r.winner_team_id ? [r.winner_team_id] : []),
     finished: Boolean(r.finished),
   }));
 

@@ -1,3 +1,4 @@
+import { isTournamentWinner } from "./winners.js";
 import { num } from "./stats.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
 import { chronologicalTournaments, computeEloState, matchResultFor, orgKeyOf } from "./elo.js";
@@ -64,7 +65,7 @@ function tournamentEntry(t, team, eloHistory, config) {
   const igl = [...iglMaps].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   return {
     tournamentId: t.id, tournamentName: t.name, type: t.type, date: t.date || "",
-    title: Boolean(t.finished && t.winnerTeamId === team.id),
+    title: Boolean(t.finished && isTournamentWinner(t, team.id)),
     core, registered: [...team.playerIds], lineupsKnown, igl, record,
   };
 }

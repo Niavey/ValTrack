@@ -372,6 +372,7 @@ export function migrateTournament(t) {
     teams: (t.teams || []).map((team) => ({ ...team, eliminated: !!team.eliminated })),
     matches: (t.matches || []).map((m) => ({ ...m, appliedToStats: m.appliedToStats !== undefined ? m.appliedToStats : true })),
     winnerTeamId: t.winnerTeamId || null,
+    winnerTeamIds: Array.isArray(t.winnerTeamIds) && t.winnerTeamIds.length ? t.winnerTeamIds : (t.winnerTeamId ? [t.winnerTeamId] : []),
     finished: !!t.finished,
   };
 }
