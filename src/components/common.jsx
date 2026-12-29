@@ -1,6 +1,6 @@
 // Petits composants réutilisés par plusieurs pages (liens, badges, cartes, tableaux d'historique…).
 import { useContext, useState, useEffect, useRef, useMemo } from "react";
-import { ChevronLeft, Award, UserX, Image as ImageIcon, Flame, Plus } from "lucide-react";
+import { ChevronLeft, Award, UserX, Image as ImageIcon, Flame, Plus, X } from "lucide-react";
 import { validRecordEntries, pickBest, pickWorst } from "../domain/records.js";
 import { RESULT_LETTER, RESULT_WORD, winRateOf } from "../domain/elo.js";
 import { agentLogoKey, ROLES } from "../domain/valorant.js";
@@ -235,11 +235,14 @@ export function AgentTable({ overview, rows = overview.agents, teamLogos, nameOf
         { key: "agent", label: "Agent", defaultDir: "asc", render: (a) => (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             {face ? face(a) : <AgentFace agent={a.agent} teamLogos={teamLogos} size={26} />}
-            <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>{a.agent}</span>
+            {/* rôle sous le nom (plus de colonne à part) */}
+            <span style={{ display: "inline-flex", flexDirection: "column", lineHeight: 1.15 }}>
+              <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>{a.agent}</span>
+              <span style={{ fontSize: 10 }}><RoleBadge role={a.role} /></span>
+            </span>
             {nameExtra && nameExtra(a)}
           </span>
-        ) },
-        { key: "role", label: "Rôle", align: "left", defaultDir: "asc", exportValue: (a) => (a.role ? ROLES[a.role]?.label : ""), render: (a) => <RoleBadge role={a.role} /> },
+        ), exportValue: (a) => a.agent },
         { key: "pickRate", label: "Pick rate", strong: true, title: "Part des maps où au moins une équipe a pris l'agent", format: pct },
         { key: "maps", label: "Maps" },
         { key: "winRate", label: "Victoires", value: (a) => (a.maps ? a.winRate : null), format: pct },
@@ -392,9 +395,18 @@ export function MapNameLink({ name }) {
   return <button type="button" className="vt-link" onClick={() => navigate({ name: "map", map: name })}>{name}</button>;
 }
 // ---------- ajout d'agents / de maps ----------
-export function AddGameItemForm({ kind, enabled, onAdd }) {
+// compact : un petit bouton « + Agent » qui ouvre le formulaire
+export function AddGameItemForm({ kind, enabled, onAdd, compact = false }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState("duelist");
+  const [open, setOpen] = useState(!compact);
+  if (compact && !open) {
+    return (
+      <button className="vt-btn vt-cut-sm" onClick={() => setOpen(true)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <Plus size={14} /> {kind === "agent" ? "Agent" : "Map"}
+      </button>
+    );
+  }
   if (!enabled) {
     return (
       <div className="vt-panel vt-cut-sm" style={{ padding: 12, fontSize: 12, color: "var(--text-dim)", marginBottom: 16 }}>
@@ -419,6 +431,7 @@ export function AddGameItemForm({ kind, enabled, onAdd }) {
         </select>
       )}
       <button className="vt-btn vt-btn-primary vt-cut-sm" onClick={submit}><Plus size={14} /> Ajouter</button>
+      {compact && <button className="vt-btn vt-cut-sm" title="Fermer" onClick={() => setOpen(false)}><X size={14} /></button>}
     </div>
   );
 }

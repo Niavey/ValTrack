@@ -1,7 +1,7 @@
 // Comparateur de deux joueurs : stats face à face, bilan commun, Elo, agents, maps.
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Search, X } from "lucide-react";
-import { COMPARE_ROWS, playerCompareValues, rowWinner, sharedMatches, commonMaps, compareAgents } from "../domain/playerCompare.js";
+import { COMPARE_ROWS, COMPARE_GROUPS, compareScore, rowGap, playerCompareValues, rowWinner, sharedMatches, commonMaps, compareAgents } from "../domain/playerCompare.js";
 import { historyInPeriod } from "../domain/period.js";
 import { playerEloSeries } from "../domain/insights.js";
 import { ELO_START } from "../domain/elo.js";
@@ -47,7 +47,7 @@ function PlayerPicker({ players, exclude, onPick, onCancel, autoFocus = true }) 
   );
 }
 
-function PlayerHead({ player, side, teamLogos, onChange }) {
+function PlayerHead({ player, side, teamLogos, elo, onChange }) {
   const navigate = useNavigate();
   const logo = getLogo(teamLogos, currentTeam(player));
   return (
@@ -60,6 +60,7 @@ function PlayerHead({ player, side, teamLogos, onChange }) {
           <div style={{ fontSize: 13, color: "var(--text-dim)", display: "flex", gap: 6, alignItems: "center", justifyContent: side === "A" ? "flex-start" : "flex-end" }}>
             {player.nationality && <CountryFlag code={player.nationality} />}{currentTeam(player) || "Sans équipe"}
           </div>
+          {elo != null && <div className="vt-mono" style={{ fontSize: 13, color: COLOR[side], marginTop: 2 }}>{Math.round(elo)} Elo</div>}
         </div>
       </div>
       <button className="vt-btn vt-cut-sm" style={{ fontSize: 12, padding: "4px 10px" }} onClick={onChange}>Changer</button>
@@ -67,29 +68,35 @@ function PlayerHead({ player, side, teamLogos, onChange }) {
   );
 }
 
-// une ligne de stat : valeur A | barre | libellé | barre | valeur B
-function StatRow({ row, a, b }) {
+// une ligne de stat : valeur A · libellé (+ écart) · valeur B, puis deux barres rapportées à la
+// meilleure des deux valeurs (la plus courte montre l'écart)
+function StatRow({ row, a, b, last }) {
   const winner = rowWinner(row, a, b);
-  const total = Math.abs(a ?? 0) + Math.abs(b ?? 0);
-  const share = (v) => (total > 0 && v !== null ? (Math.abs(v) / total) * 100 : 0);
-  const cell = (v, side) => (
-    <span className="vt-mono" style={{ width: 64, flexShrink: 0, textAlign: side === "A" ? "right" : "left", fontWeight: winner === side ? 700 : 400,
-      color: winner === side ? "var(--text)" : winner ? "var(--text-dim)" : "var(--text)" }}>{fmt(v, row)}</span>
+  const gap = rowGap(row, a, b);
+  const max = Math.max(Math.abs(a ?? 0), Math.abs(b ?? 0));
+  const share = (v) => (max > 0 && v !== null ? (Math.abs(v) / max) * 100 : 0);
+  const value = (v, side) => (
+    <span className="vt-mono" style={{ fontSize: 17, fontWeight: winner === side ? 700 : 500, textAlign: side === "A" ? "left" : "right",
+      color: winner === side ? COLOR[side] : winner ? "var(--text-dim)" : "var(--text)" }}>{fmt(v, row)}</span>
   );
   const bar = (v, side) => (
-    <div style={{ flex: 1, height: 8, background: "rgba(255,255,255,0.05)", display: "flex", justifyContent: side === "A" ? "flex-end" : "flex-start" }}>
-      <div style={{ width: `${share(v)}%`, background: COLOR[side], opacity: winner && winner !== side ? 0.35 : 0.9 }} />
+    <div style={{ height: 4, background: "rgba(255,255,255,0.05)", display: "flex", justifyContent: side === "A" ? "flex-end" : "flex-start" }}>
+      <div style={{ width: `${share(v)}%`, background: COLOR[side], opacity: winner && winner !== side ? 0.3 : 0.85 }} />
     </div>
   );
   return (
-    <div style={{ padding: "6px 0 8px", borderBottom: "1px solid var(--line)" }}>
-      <div className="vt-label" style={{ textAlign: "center", fontSize: 10, marginBottom: 2 }}>{row.label}</div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        {cell(a, "A")}
+    <div style={{ padding: "8px 0", borderBottom: last ? "none" : "1px solid var(--line)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 8 }}>
+        {value(a, "A")}
+        <div style={{ textAlign: "center", lineHeight: 1.2 }}>
+          <div className="vt-label" style={{ fontSize: 10 }}>{row.label}</div>
+          {gap && <div className="vt-mono" style={{ fontSize: 11, color: COLOR[gap.side] }}>{gap.side === "A" ? "◂ " : ""}{gap.text}{gap.side === "B" ? " ▸" : ""}</div>}
+        </div>
+        {value(b, "B")}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginTop: 5 }}>
         {bar(a, "A")}
-        <span style={{ width: 2, height: 14, background: "var(--line)", flexShrink: 0 }} />
         {bar(b, "B")}
-        {cell(b, "B")}
       </div>
     </div>
   );
@@ -140,6 +147,7 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
     );
   }
 
+  const score = data ? compareScore(data.A.values, data.B.values) : null;
   const header = (
     <div className="vt-panel vt-cut" style={{ padding: "18px 22px", marginBottom: 16 }}>
       <div className="vt-label" style={{ marginBottom: 10 }}>Comparateur de joueurs</div>
@@ -156,33 +164,48 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
         </div>
       ) : (
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-          <PlayerHead player={playerA} side="A" teamLogos={teamLogos} onChange={() => setPicking("A")} />
+          <PlayerHead player={playerA} side="A" teamLogos={teamLogos} elo={data?.A.values.elo} onChange={() => setPicking("A")} />
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, flex: "0 0 auto" }}>
-            <span className="vt-display" style={{ fontSize: 22, fontWeight: 700, color: "var(--text-dim)" }}>VS</span>
+            {score ? (
+              <div style={{ textAlign: "center" }} title={`Stats où chacun est devant, sur ${score.total} comparables (égalités non comptées)`}>
+                <div className="vt-mono" style={{ fontSize: "clamp(22px, 6vw, 32px)", fontWeight: 700, lineHeight: 1 }}>
+                  <span style={{ color: COLOR.A }}>{score.A}</span><span style={{ color: "var(--text-dim)" }}> – </span><span style={{ color: COLOR.B }}>{score.B}</span>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 2 }}>stats devant</div>
+              </div>
+            ) : <span className="vt-display" style={{ fontSize: 22, fontWeight: 700, color: "var(--text-dim)" }}>VS</span>}
             <button className="vt-btn vt-cut-sm" title="Échanger les deux joueurs" onClick={() => go(playerB.id, playerA.id)}><ArrowLeftRight size={14} /></button>
           </div>
-          <PlayerHead player={playerB} side="B" teamLogos={teamLogos} onChange={() => setPicking("B")} />
+          <PlayerHead player={playerB} side="B" teamLogos={teamLogos} elo={data?.B.values.elo} onChange={() => setPicking("B")} />
         </div>
       )}
     </div>
   );
 
   return (
-    <div>
+    <div style={{ maxWidth: 1180, margin: "0 auto" }}>
       <BackButton fallbackLabel={playerA.name} onFallback={() => navigate({ name: "player", id: playerA.id })} style={{ marginBottom: 16 }} />
       {header}
       {data && (<>
         {period.bar("Carrière : stats du profil. Période : stats recalculées sur les matchs de la période. L'Elo reste l'Elo actuel.")}
 
-        <Panel title="Face à face">
-          <div className="vt-panel vt-cut-sm" style={{ padding: "4px 14px" }}>
-            {COMPARE_ROWS.map((row) => <StatRow key={row.key} row={row} a={data.A.values[row.key]} b={data.B.values[row.key]} />)}
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-dim)", padding: "8px 0 6px", gap: 10, flexWrap: "wrap" }}>
-              <span>Bilan : <b style={{ color: "var(--text)" }}>{recordText(data.A.record)}</b></span>
-              <span>Bilan : <b style={{ color: "var(--text)" }}>{recordText(data.B.record)}</b></span>
-            </div>
-          </div>
-        </Panel>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16, alignItems: "start", marginBottom: 22 }}>
+          {COMPARE_GROUPS.map((group) => {
+            const rows = group.rows.map((k) => COMPARE_ROWS.find((r) => r.key === k));
+            return (
+              <div key={group.key} className="vt-panel vt-cut-sm" style={{ padding: "10px 14px 6px" }}>
+                <div className="vt-label" style={{ marginBottom: 2 }}>{group.title}</div>
+                {rows.map((row, i) => <StatRow key={row.key} row={row} a={data.A.values[row.key]} b={data.B.values[row.key]} last={i === rows.length - 1 && group.key !== "general"} />)}
+                {group.key === "general" && (
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-dim)", padding: "8px 0 4px", gap: 10 }}>
+                    <span>Bilan <b className="vt-mono" style={{ color: "var(--text)" }}>{recordText(data.A.record)}</b></span>
+                    <span><b className="vt-mono" style={{ color: "var(--text)" }}>{recordText(data.B.record)}</b> Bilan</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", gap: 16 }}>
           <Panel title={`L'un contre l'autre — ${data.shared.againstRecord.matches} match${data.shared.againstRecord.matches > 1 ? "s" : ""}`}>
@@ -234,8 +257,9 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
           <MultiLineChart series={data.elo} format={(v) => String(Math.round(v))} reference={ELO_START} />
         </Panel>
 
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 480px), 1fr))", gap: 16, alignItems: "start" }}>
         <Panel title="Agents les plus joués">
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 12 }}>
             {["A", "B"].map((side) => {
               const list = data.agents[side];
               const p = side === "A" ? playerA : playerB;
@@ -245,9 +269,11 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
                   {list.length === 0 ? <div style={{ fontSize: 13, color: "var(--text-dim)", padding: "6px 0" }}>Aucun agent saisi.</div> : list.map((a) => (
                     <div key={a.agent} style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 0", borderBottom: "1px solid var(--line)" }}>
                       <AgentIcon agent={a.agent} teamLogos={teamLogos} size={28} />
-                      <span style={{ flex: 1, fontSize: 14 }}>{a.agent}</span>
-                      <span className="vt-mono" style={{ fontSize: 12, color: "var(--text-dim)" }}>{a.maps} map{a.maps > 1 ? "s" : ""} · {Math.round(a.share * 100)} %</span>
-                      <span className="vt-mono" style={{ fontSize: 12, width: 52, textAlign: "right" }} title="Maps gagnées">{Math.round(a.winRate * 100)} % V</span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 14 }}>{a.agent}</div>
+                        <div className="vt-mono" style={{ fontSize: 11, color: "var(--text-dim)" }}>{a.maps} map{a.maps > 1 ? "s" : ""} · {Math.round(a.share * 100)} %</div>
+                      </div>
+                      <span className="vt-mono" style={{ fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }} title="Maps gagnées">{Math.round(a.winRate * 100)} % V</span>
                     </div>
                   ))}
                 </div>
@@ -293,6 +319,7 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
             </div>
           )}
         </Panel>
+        </div>
       </>)}
     </div>
   );

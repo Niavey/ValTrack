@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { playerCompareValues, rowWinner, sharedMatches, commonMaps, compareAgents, COMPARE_ROWS } from "./playerCompare.js";
+import { playerCompareValues, rowWinner, sharedMatches, commonMaps, compareAgents, COMPARE_ROWS, COMPARE_GROUPS, compareScore, rowGap } from "./playerCompare.js";
 
 // d1, d2 chez DRX ; t1 chez T1. d2 passe chez T1 dans le second tournoi.
 const drx = { id: "a", name: "DRX", playerIds: ["d1", "d2"] };
@@ -88,5 +88,24 @@ describe("comparateur : maps et agents", () => {
     expect(a.A[0]).toMatchObject({ agent: "Jett", maps: 2, wins: 1 });
     expect(a.B[0]).toMatchObject({ agent: "Omen", maps: 1 });
     expect(compareAgents("d1", "d2", plays, { matchIds: new Set(["m3"]) }).B).toEqual([]);
+  });
+});
+
+describe("blocs, score et écarts du face-à-face", () => {
+  it("chaque ligne est dans exactement un bloc", () => {
+    const keys = COMPARE_GROUPS.flatMap((g) => g.rows);
+    expect([...keys].sort()).toEqual(COMPARE_ROWS.map((r) => r.key).sort());
+  });
+  it("score : seulement les lignes comparables, égalités comptées dans le total", () => {
+    const A = { elo: 1300, match: 20, winRate: 60, rating: 1.2, acs: 250, kd: null };
+    const B = { elo: 1250, match: 22, winRate: 60, rating: 1.3, acs: 240, kd: 1.1 };
+    expect(compareScore(A, B)).toEqual({ A: 2, B: 1, total: 4 });
+  });
+  it("écart : décimales de la ligne, points pour les pourcentages", () => {
+    const row = (k) => COMPARE_ROWS.find((r) => r.key === k);
+    expect(rowGap(row("rating"), 1.28, 1.1)).toEqual({ side: "A", text: "+0.18" });
+    expect(rowGap(row("winRate"), 50, 62)).toEqual({ side: "B", text: "+12 pts" });
+    expect(rowGap(row("match"), 20, 22)).toBe(null);
+    expect(rowGap(row("rating"), 1.2, 1.2)).toBe(null);
   });
 });
