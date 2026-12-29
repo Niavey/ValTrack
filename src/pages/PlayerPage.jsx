@@ -10,9 +10,12 @@ import { roleLabel } from "../domain/agents.js";
 import { useConfirm } from "../components/uiHelpers.js";
 import { historyInPeriod } from "../domain/period.js";
 import { playerMatchHistory } from "../domain/matchHistory.js";
-import { recentForm, playerEloSeries, playerRatingSeries, computePlayerSplits } from "../domain/insights.js";
+import { recentForm, playerEloSeries, computePlayerSplits } from "../domain/insights.js";
+import { CAREER_METRICS, playerStatSeries, rollingAverage, playerSeasonSplits, bestSeason, playerIglPeriods } from "../domain/playerCareer.js";
+import { tournamentSeasonMap, eloSnapshotOptions } from "../domain/eloHistory.js";
+import { computeEloState } from "../domain/elo.js";
 import { uid, TROPHY_TYPES, TROPHY_RANK, TROPHY_COLOR, num, STAT_FIELDS, HEADLINE_KEYS, fmtStat, currentTeam, isFreeAgent, teamPeriodLabel, getLogo, getRank, countryLabel, round } from "../domain/stats.js";
-import { useCanEdit, usePageTab, usePeriod, useNavigate } from "../components/context.jsx";
+import { useCanEdit, usePageTab, usePeriod, useNavigate, usePageState } from "../components/context.jsx";
 import { AgentIcon, RoleBadge, MatchLink, ResultMark, BackButton, CountryFlag, RankBadge, StatCard, FreeAgentIcon, IglBadge, FreeAgentBadge, MatchHistoryTab, RecordsSection, InfoTip, FormStrip } from "../components/common.jsx";
 import { signed, winColor, thStyle, tdStyle, formatPeriod } from "../components/format.js";
 import { LineChart } from "../components/charts.jsx";
@@ -430,29 +433,73 @@ function SplitsTable({ rows, firstLabel, onOpen, showPeriod }) {
     </div>
   );
 }
-// Onglet « Performances » du profil joueur : courbes Elo et Rating, forme, splits
+// Onglet « Performances » du profil joueur : meilleure saison, forme, courbe au choix, saisons,
+// splits par équipe, périodes d'IGL, splits par type
 function PlayerPerformance({ player, tournaments, eloHistory, matchIds = null, onOpenTeam }) {
   // période : stats sur ses matchs ; l'Elo reste celui de tout l'historique, seule la courbe est réduite
   const splits = useMemo(() => computePlayerSplits(player.id, tournaments, { matchIds }), [player.id, tournaments, matchIds]);
-  const ratingSeries = useMemo(() => playerRatingSeries(player.id, tournaments).filter((p) => !matchIds || matchIds.has(p.matchId)), [player.id, tournaments, matchIds]);
   const history = useMemo(() => historyInPeriod(eloHistory, matchIds), [eloHistory, matchIds]);
   const eloSeries = useMemo(() => playerEloSeries(history), [history]);
   const form = useMemo(() => recentForm(history, 10), [history]);
+  const [metric, setMetric] = usePageState("player-metric", "elo");
+  const [smooth, setSmooth] = usePageState("player-smooth", false);
+  const metricDef = CAREER_METRICS.find((m) => m.key === metric) || null;
+  const statSeries = useMemo(() => (metricDef ? playerStatSeries(player.id, tournaments, metricDef.key, { matchIds }) : []), [player.id, tournaments, metricDef, matchIds]);
+  const shown = metricDef ? (smooth ? rollingAverage(statSeries, 5) : statSeries) : eloSeries;
+  // saisons (coupées aux Champions, sur tout l'historique) et gains Elo par match
+  const seasons = useMemo(() => {
+    const eloDelta = new Map();
+    (computeEloState(tournaments).players.get(player.id)?.history || []).forEach((h) => { if (h.type === "match") eloDelta.set(h.matchId, num(h.delta)); });
+    return playerSeasonSplits(player.id, tournaments, tournamentSeasonMap(tournaments), eloSnapshotOptions(tournaments).seasons.map((x) => x.year), { matchIds, eloDelta });
+  }, [player.id, tournaments, matchIds]);
+  const best = useMemo(() => bestSeason(seasons), [seasons]);
+  const iglPeriods = useMemo(() => playerIglPeriods(player.id, tournaments, { matchIds }), [player.id, tournaments, matchIds]);
   return (
     <div>
+      {best && (
+        <div className="vt-panel vt-cut-sm" style={{ padding: "12px 16px", marginBottom: 22, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap", borderLeft: "3px solid var(--gold)" }}>
+          <div>
+            <div className="vt-label">Meilleure saison</div>
+            <div className="vt-display" style={{ fontSize: 26, fontWeight: 700, color: "var(--gold)", lineHeight: 1.1 }}>{best.label}</div>
+          </div>
+          <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+            {[["Rating", fmtStat(best.stats.rating, { decimals: 2 })], ["ACS", fmtStat(best.stats.acs, { decimals: 0 })], ["K/D", fmtStat(best.stats.kd, { decimals: 2 })], ["Bilan", `${best.wins}-${best.draws ? `${best.draws}-` : ""}${best.losses}`], ["Matchs", best.matches]].map(([k, v]) => (
+              <div key={k}><div className="vt-label">{k}</div><div className="vt-mono" style={{ fontSize: 17, fontWeight: 600 }}>{v}</div></div>
+            ))}
+          </div>
+          <span style={{ fontSize: 12, color: "var(--text-dim)", marginLeft: "auto" }}>Meilleur Rating sur une saison (au moins 5 matchs notés)</span>
+        </div>
+      )}
+
       <div className="vt-section" style={{ marginBottom: 8 }}>Forme récente</div>
       <div style={{ marginBottom: 22 }}><FormStrip form={form} /></div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14, marginBottom: 22 }}>
-        <div>
-          <div className="vt-section" style={{ marginBottom: 8 }}>Évolution de l'Elo</div>
-          <LineChart points={eloSeries} format={(v) => String(Math.round(v))} color="var(--red)" reference={ELO_START} referenceLabel={`départ ${ELO_START}`} />
-        </div>
-        <div>
-          <div className="vt-section" style={{ marginBottom: 8 }}>Rating match par match</div>
-          <LineChart points={ratingSeries} format={(v) => v.toFixed(2)} color="var(--steel)" reference={1} referenceLabel="1,00" emptyText="Pas encore assez de matchs avec un Rating saisi." />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+        <div className="vt-section">Évolution · {metricDef ? metricDef.label : "Elo"}{metricDef && smooth ? " (moyenne sur 5 matchs)" : ""}</div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          {[{ key: "elo", label: "Elo" }, ...CAREER_METRICS].map((m) => (
+            <button key={m.key} type="button" className="vt-btn vt-cut-sm" aria-pressed={metric === m.key} onClick={() => setMetric(m.key)}
+              style={{ padding: "5px 10px", fontSize: 11, background: metric === m.key ? "var(--panel-raised)" : "transparent", borderColor: metric === m.key ? "var(--steel)" : "var(--line)" }}>{m.label}</button>
+          ))}
+          {metricDef && (
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--text-dim)", cursor: "pointer", marginLeft: 4 }}>
+              <input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} /> Lisser (5 matchs)
+            </label>
+          )}
         </div>
       </div>
+      <div style={{ marginBottom: 22 }}>
+        {metricDef ? (
+          <LineChart key={metric + smooth} points={shown} format={(v) => `${v.toFixed(metricDef.decimals)}${metricDef.suffix || ""}`} color="var(--steel)"
+            reference={metricDef.reference} referenceLabel={metricDef.reference != null ? String(metricDef.reference).replace(".", ",") : ""} emptyText={`Pas encore assez de matchs avec cette stat saisie (${metricDef.label}).`} />
+        ) : (
+          <LineChart key="elo" points={eloSeries} format={(v) => String(Math.round(v))} color="var(--red)" reference={ELO_START} referenceLabel={`départ ${ELO_START}`} />
+        )}
+      </div>
+
+      <div className="vt-section" style={{ marginBottom: 4 }}>Par saison</div>
+      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>Une saison se termine à chaque Champions, comme dans le classement historique.</div>
+      <SplitsTable rows={seasons} firstLabel="Saison" showPeriod />
 
       <div className="vt-section" style={{ marginBottom: 4 }}>Par équipe</div>
       <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
@@ -460,6 +507,33 @@ function PlayerPerformance({ player, tournaments, eloHistory, matchIds = null, o
         Les stats ajoutées à la main sur le profil n'y figurent pas. La colonne Elo additionne les gains et pertes de ces matchs.
       </InfoTip>
       <SplitsTable rows={splits.byTeam} firstLabel="Équipe" showPeriod onOpen={onOpenTeam} />
+
+      {iglPeriods.length > 0 && (<>
+        <div className="vt-section" style={{ marginBottom: 4 }}>Périodes en tant qu'IGL</div>
+        <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>Matchs consécutifs où il était l'IGL de son équipe (coché dans le match, sinon IGL du tournoi).</div>
+        <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
+            <thead><tr style={{ borderBottom: "1px solid var(--line)" }}>
+              <th className="vt-th" style={thStyle("left")}>Équipe</th>
+              <th className="vt-th" style={thStyle("left")}>Période</th>
+              <th className="vt-th" style={thStyle()}>Matchs</th>
+              <th className="vt-th" style={thStyle()}>Bilan</th>
+              <th className="vt-th" style={thStyle()}>Rating</th>
+            </tr></thead>
+            <tbody>
+              {iglPeriods.map((p, i) => (
+                <tr key={i} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer" }} onClick={() => onOpenTeam?.(p.org)}>
+                  <td style={tdStyle("left")}><span className="vt-display" style={{ fontWeight: 600, fontSize: 15 }}>{p.teamName}</span></td>
+                  <td style={{ ...tdStyle("left"), fontSize: 12, color: "var(--text-dim)" }}>{formatPeriod(p.first, p.last, false)}</td>
+                  <td className="vt-mono" style={tdStyle()}>{p.matches}</td>
+                  <td className="vt-mono" style={tdStyle()}><span style={{ color: winColor(p.wins + p.losses ? p.wins / (p.wins + p.losses) : null) }}>{p.wins}-{p.draws ? `${p.draws}-` : ""}{p.losses}</span></td>
+                  <td className="vt-mono" style={{ ...tdStyle(), fontWeight: 700 }}>{p.rating === null ? "—" : p.rating.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>)}
 
       <div className="vt-section" style={{ marginBottom: 8 }}>Par type de tournoi</div>
       <SplitsTable rows={splits.byType} firstLabel="Type" />
