@@ -256,7 +256,8 @@ export function AddMatchModal({ player, onClose, onSave }) {
     <ModalShell title={`Ajouter un match — ${player.name}`} onClose={onClose} wide>
       <p style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 12 }}>
         Entre les chiffres de ce match : les totaux (Kill, Death, Round…) s'additionnent, et
-        ACS / Rating / KAST deviennent une moyenne pondérée par le nombre de matchs joués. KD, KDA,
+        ACS et KAST deviennent une moyenne pondérée par les rounds joués (un match de 60 rounds pèse
+        trois fois un match de 20), le Rating une moyenne par match. KD, KDA,
         KD Diff, FK Diff et Clutch % sont recalculés automatiquement.
       </p>
       <div className="vt-input-flow" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>

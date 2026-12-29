@@ -19,21 +19,44 @@ export function classifyMatchFormat(mapScores) {
 
 // flattens every player-in-a-match stat line across all tournaments into BO3/BO5 buckets,
 // each entry carrying enough context (tournament, match label, opponent) to trace the record
-// MVP = highest rating in the match, all players combined. MJ = highest rating among the
-// players NOT on the MVP's team (i.e. the best performer on the opposing side).
-export function computeMvpMj(matchStats, teamA, teamB = null) {
-  const entries = Object.entries(matchStats || {})
+// MVP = meilleur Rating du match, toutes équipes confondues. MJ = meilleur Rating de l'équipe
+// adverse au MVP. Égalité de Rating : KDA, puis ACS, puis KD diff, puis FK diff.
+// Fiabilité : il faut un Rating pour au moins 80 % des joueurs du match (8 sur 10) ; sinon le
+// MVP est indéterminé (status "undetermined") : un seul Rating saisi sur dix ne désigne personne.
+// (5 titulaires par équipe ; moins si l'équipe a moins de joueurs inscrits)
+export const MVP_CONFIG = { minRatedShare: 0.8, startersPerTeam: 5 };
+const MVP_TIEBREAK = [
+  (v) => num(v.rating),
+  (v) => (num(v.death) > 0 ? (num(v.kill) + num(v.assist)) / num(v.death) : num(v.kill) + num(v.assist)),
+  (v) => num(v.acs),
+  (v) => num(v.kill) - num(v.death),
+  (v) => num(v.fk) - num(v.fd),
+];
+const byMvpOrder = (a, b) => {
+  for (const key of MVP_TIEBREAK) {
+    const d = key(b.vals) - key(a.vals);
+    if (Math.abs(d) > 1e-9) return d;
+  }
+  return 0;
+};
+
+export function computeMvpMj(matchStats, teamA, teamB = null, config = MVP_CONFIG) {
+  // avec teamB connue, un joueur qui n'est dans aucune des deux équipes est ignoré
+  const lines = Object.entries(matchStats || {})
+    .filter(([pid]) => !teamB || teamA?.playerIds.includes(pid) || teamB.playerIds.includes(pid));
+  const entries = lines
     .filter(([, vals]) => hasStatValue(vals?.rating))
-    // avec teamB connue, un joueur qui n'est dans aucune des deux équipes est ignoré
-    .filter(([pid]) => !teamB || teamA?.playerIds.includes(pid) || teamB.playerIds.includes(pid))
-    .map(([pid, vals]) => ({
-      pid, rating: num(vals.rating), onTeamA: !!teamA?.playerIds.includes(pid),
-    }));
-  if (entries.length === 0) return { mvpId: null, mjId: null };
-  const mvp = [...entries].sort((a, b) => b.rating - a.rating)[0];
+    .map(([pid, vals]) => ({ pid, vals, onTeamA: !!teamA?.playerIds.includes(pid) }));
+  if (entries.length === 0) return { mvpId: null, mjId: null, status: "none" };
+  const starters = (team) => (team ? Math.min(config.startersPerTeam, team.playerIds.length) : config.startersPerTeam);
+  const players = Math.max(starters(teamA) + starters(teamB), lines.length);
+  if (entries.length < Math.ceil(config.minRatedShare * players - 1e-9)) {
+    return { mvpId: null, mjId: null, status: "undetermined", rated: entries.length, players };
+  }
+  const mvp = [...entries].sort(byMvpOrder)[0];
   const opponents = entries.filter((e) => e.onTeamA !== mvp.onTeamA);
-  const mj = opponents.length ? [...opponents].sort((a, b) => b.rating - a.rating)[0] : null;
-  return { mvpId: mvp.pid, mjId: mj?.pid || null };
+  const mj = opponents.length ? [...opponents].sort(byMvpOrder)[0] : null;
+  return { mvpId: mvp.pid, mjId: mj?.pid || null, status: "confirmed" };
 }
 
 // live tally across every recorded match, applied to the classement or not — same philosophy

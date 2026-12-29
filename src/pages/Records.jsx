@@ -92,8 +92,10 @@ export function RecordsView({ tournaments, players, organizations = [], filters,
       <div className="vt-label" style={{ marginBottom: 4 }}>MVP & MJ</div>
       <InfoTip label="Qui est MVP / MJ ?" style={{ marginBottom: 10 }}>
         Sur chaque match, le meilleur rating toutes équipes confondues est le MVP ; le meilleur
-        rating de l'équipe adverse au MVP est nommé MJ. Comptés sur tous les matchs enregistrés,
-        ajoutés aux statistiques carrière ou non.
+        rating de l'équipe adverse au MVP est nommé MJ. Égalité de rating : KDA, puis ACS, puis
+        KD diff, puis FK diff. Il faut un rating saisi pour au moins 8 joueurs sur 10, sinon le
+        match n'a pas de MVP (indéterminé). Comptés sur tous les matchs enregistrés, ajoutés aux
+        statistiques carrière ou non.
       </InfoTip>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10 }}>
         <RankedCountList title="Plus de MVP" rows={topMvp} countKey="mvp" unit="MVP" />

@@ -181,6 +181,11 @@ export function MatchPage({ matchId, tournaments, players, teamLogos, onBack, on
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>Aucune stat de joueur saisie.</div>
       ) : (
         <>
+          {data.mvpUndetermined && (
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+              MVP indéterminé : Rating saisi pour {data.mvpUndetermined.rated} joueur{data.mvpUndetermined.rated > 1 ? "s" : ""} sur {data.mvpUndetermined.players} (il en faut au moins 80 %).
+            </div>
+          )}
           {statsTable(teamA, rowsA)}
           {statsTable(teamB, rowsB)}
         </>

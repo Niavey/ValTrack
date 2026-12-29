@@ -85,3 +85,16 @@ describe("l'Elo ne dépend pas de la période", () => {
     expect(teamMemberStatsInPeriod("name:drx", all, null).get("d2").played).toBe(4);
   });
 });
+
+describe("période de plusieurs joueurs (comparateur)", () => {
+  it("couvre les matchs de l'un ou de l'autre", () => {
+    const team = (id, ids) => ({ id, name: id, playerIds: ids });
+    const t = (id, year, a) => ({ id, name: id, type: "Split", date: `${year}-01-01`, teams: [team(id + "a", [a]), team(id + "b", ["z"])],
+      matches: [{ id: id + "m", teamAId: id + "a", teamBId: id + "b", date: `${year}-01-02`, mapScores: [{ a: 13, b: 5, lineupA: [a], lineupB: ["z"] }] }] });
+    const ts = [t("x", 2024, "p1"), t("y", 2025, "p2")];
+    const years = (pid) => periodOptions(ts, { playerId: pid }).map((o) => o.value).filter((v) => v.startsWith("year:"));
+    expect(years("p1")).toEqual(["year:2024"]);
+    expect(years(["p1", "p2"]).sort()).toEqual(["year:2024", "year:2025"]);
+    expect([...periodMatchIds(ts, "year:2025", { playerId: ["p1", "p2"] })]).toEqual(["ym"]);
+  });
+});

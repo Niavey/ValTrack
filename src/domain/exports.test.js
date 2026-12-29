@@ -51,7 +51,9 @@ describe("stats de joueur exportées", async () => {
   const { statExportValue } = await import("./exports.js");
   it("arrondi comme à l'écran, pourcentages en 0–100", () => {
     expect(statExportValue(1.2345, { decimals: 2 })).toBe(1.23);
-    expect(statExportValue(0.734, { decimals: 0, suffix: "%" })).toBe(73);
+    expect(statExportValue(0.734, { key: "kast", decimals: 0, suffix: "%" })).toBe(73);
+    // clutch % calculé, déjà sur 100 : 1 % reste 1 %
+    expect(statExportValue(1, { key: "clutchPct", decimals: 0, suffix: "%" })).toBe(1);
     expect(statExportValue("71,5", { decimals: 1, suffix: "%" })).toBe(71.5);
     expect(statExportValue("", { decimals: 0 })).toBe(null);
   });

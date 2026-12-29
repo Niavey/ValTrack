@@ -116,10 +116,10 @@ describe("Elo individuel", () => {
 describe("MVP / MJ", () => {
   it("MVP = meilleur rating, MJ = meilleur rating de l'équipe adverse", () => {
     const stats = { p1: { rating: 1.5 }, p2: { rating: 1.3 }, p3: { rating: 1.1 }, p4: { rating: 0.9 } };
-    expect(computeMvpMj(stats, teams[0])).toEqual({ mvpId: "p1", mjId: "p3" });
+    expect(computeMvpMj(stats, teams[0], teams[1])).toMatchObject({ mvpId: "p1", mjId: "p3", status: "confirmed" });
   });
   it("compte les MVP/MJ sur tous les matchs", () => {
-    const stats = { p1: { rating: 1.5 }, p3: { rating: 1.1 } };
+    const stats = { p1: { rating: 1.5 }, p2: { rating: 1.0 }, p3: { rating: 1.1 }, p4: { rating: 0.9 } };
     const t = tournament({ matches: [{ id: "m1", teamAId: "a", teamBId: "b", stats }, { id: "m2", teamAId: "a", teamBId: "b", stats }] });
     expect(computeMvpMjCounts([t])).toEqual({ p1: { mvp: 2, mj: 0 }, p3: { mvp: 0, mj: 2 } });
   });
