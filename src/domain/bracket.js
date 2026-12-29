@@ -1,3 +1,4 @@
+import { winnerTeams } from "./winners.js";
 import { sortTournamentMatches } from "./matchOrder.js";
 import { matchCardData } from "./matchCard.js";
 
@@ -121,7 +122,9 @@ export function buildBracket(t, formatOverride = null, opts = {}) {
   const sections = [["upper", upper], ...others.map((k) => [k, sorted(cols[k])])]
     .filter(([, c]) => c.length)
     .map(([key, columns]) => layoutSection({ key, title: multi ? SECTION_TITLES[key] : "", columns }));
-  let champion = t.finished && !opts.phaseWinner ? t.teams.find((x) => x.id === t.winnerTeamId) || null : null;
+  // champion du tournoi seulement s'il est unique (plusieurs vainqueurs : un par groupe, par ex.)
+  const winners = winnerTeams(t);
+  let champion = t.finished && !opts.phaseWinner && winners.length === 1 ? winners[0] : null;
   if (opts.phaseWinner) {
     const lastCol = multi ? upper.find((c) => c.key === "grand") : upper.find((c) => c.key === "final");
     const last = lastCol?.matches[lastCol.matches.length - 1];

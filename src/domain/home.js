@@ -1,3 +1,4 @@
+import { winnerTeams } from "./winners.js";
 import { num, hasStatValue, RECORD_FIELDS } from "./stats.js";
 import { matchCardData } from "./matchCard.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
@@ -65,7 +66,7 @@ export function buildHome(tournaments, players, { organizations = [], hiddenTeam
     const mvp = ft.finished ? tournamentMvp(ft, rows) : provisionalMvp(ft, rows);
     featured = {
       id: ft.id, name: ft.name, type: ft.type, date: ft.date, finished: Boolean(ft.finished),
-      matches: ft.matches.length, winner: ft.teams.find((x) => x.id === ft.winnerTeamId)?.name || null,
+      matches: ft.matches.length, winner: winnerTeams(ft).map((x) => x.name).join(" · ") || null,
       teams: computeTournamentTeams(ft, tournaments).slice(0, 4),
       mvp: mvp ? { id: mvp.id, teamName: mvp.teamName, rating: num(mvp.stats.rating), matches: mvp.matches } : null,
     };

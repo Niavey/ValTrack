@@ -1,3 +1,4 @@
+import { isTournamentWinner } from "./winners.js";
 import { emptyStats, applyMatchToStats } from "./stats.js";
 import { collectIglStats, isIgl, iglShare } from "./igl.js";
 import { computeParticipation } from "./participation.js";
@@ -61,7 +62,7 @@ export function buildTeamPage(key, tournaments, players, { organizations = [], p
       if (mjId && participation.get(mjId)?.side === side) stintOf(mjId).mj += 1;
     });
 
-    if (t.finished && t.winnerTeamId === team.id) {
+    if (t.finished && isTournamentWinner(t, team.id)) {
       palmares.push({ tournamentId: t.id, tournamentName: t.name, type: t.type, date: t.date, playerIds: [...team.playerIds] });
       // le trophée reste attribué à tout le roster vainqueur, avec la part des maps du tournoi
       // jouées : elle pondère son poids dans le calcul des Légendes

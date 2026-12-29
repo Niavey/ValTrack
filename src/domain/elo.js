@@ -1,3 +1,4 @@
+import { winnerTeams } from "./winners.js";
 import { num, currentTeam, isFreeAgent } from "./stats.js";
 import { computeParticipation, playedMaps } from "./participation.js";
 
@@ -350,8 +351,8 @@ function computeEloStateUncached(tournaments, config) {
   // chacun), puis photo du classement à ce moment-là (classement historique).
   const snapshots = [];
   const closeTournament = (t, date) => {
-    const winnerTeam = t.finished && t.winnerTeamId ? t.teams.find((x) => x.id === t.winnerTeamId) : null;
-    if (winnerTeam) {
+    // bonus de victoire en entier pour chaque équipe gagnante (plusieurs vainqueurs possibles)
+    (t.finished ? winnerTeams(t) : []).forEach((winnerTeam) => {
       const bonus = config.tournamentBonus[t.type] ?? 0;
       const shares = tournamentParticipation(t, winnerTeam);
       winnerTeam.playerIds.forEach((id) => {
@@ -363,7 +364,7 @@ function computeEloStateUncached(tournaments, config) {
         record(entry, { type: "trophy", tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? t.date || "" : date, teamName: winnerTeam.name, delta: entry.elo - before, eloAfter: entry.elo, participation: share });
       });
       teamEntry(winnerTeam).history.push({ type: "trophy", tournamentId: t.id, date: t.date || "", tournamentName: t.name, tournamentType: t.type, delta: bonus });
-    }
+    });
     snapshots.push({
       tournamentId: t.id, tournamentName: t.name, tournamentType: t.type, date: date === NO_DATE ? "" : date, finished: Boolean(t.finished),
       // par joueur déjà classé : Elo, meilleur Elo atteint jusque-là, dernière équipe, matchs joués

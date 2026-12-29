@@ -4,6 +4,7 @@ import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
 import { updateTournamentTrophies } from "./domain/tournamentTrophies.js";
+import { winnersOf, withWinners } from "./domain/winners.js";
 import { makeBatch, isEmptyBatch, batchKeys, retryBatch, splitBatch } from "./domain/saveBatch.js";
 import { computeMvpMjCounts } from "./domain/records.js";
 import { ELO_START, computeTeamElo, computePlayerElo, orgKeyOf, orgNames } from "./domain/elo.js";
@@ -244,6 +245,7 @@ export default function App() {
   const [matchOrderEnabled, setMatchOrderEnabled] = useState(false);
   const [matchOutcomeEnabled, setMatchOutcomeEnabled] = useState(false);
   const [matchPhaseEnabled, setMatchPhaseEnabled] = useState(false);
+  const [tournamentWinnersEnabled, setTournamentWinnersEnabled] = useState(false);
   // agents / maps ajoutés depuis l'appli ; la version force le recalcul des stats qui en dépendent
   const [gameSettings, setGameSettings] = useState({ agents: [], maps: [] });
   const [gameSettingsEnabled, setGameSettingsEnabled] = useState(false);
@@ -380,6 +382,7 @@ export default function App() {
           setMatchOrderEnabled(Boolean(essential.matchOrderEnabled));
           setMatchOutcomeEnabled(Boolean(essential.matchOutcomeEnabled));
           setMatchPhaseEnabled(Boolean(essential.matchPhaseEnabled));
+          setTournamentWinnersEnabled(Boolean(essential.tournamentWinnersEnabled));
           setLoaded(true);
         };
         let data = await loadValtrackData({ onEssential: applyEssential });
@@ -422,6 +425,7 @@ export default function App() {
         setMatchOrderEnabled(Boolean(data.matchOrderEnabled));
         setMatchOutcomeEnabled(Boolean(data.matchOutcomeEnabled));
         setMatchPhaseEnabled(Boolean(data.matchPhaseEnabled));
+        setTournamentWinnersEnabled(Boolean(data.tournamentWinnersEnabled));
         setHistoryLoaded(true);
 
         // Les logos sont chargés après les données essentielles. Ils peuvent donc apparaître
@@ -774,21 +778,18 @@ export default function App() {
     }, "l'ordre des matchs");
   };
 
-  const finishTournament = (tournamentId, winnerTeamId) => {
+  // winnerIds : une ou plusieurs équipes gagnantes (ex. un gagnant par groupe d'un qualifier)
+  const finishTournament = (tournamentId, winnerIds) => {
     const tournament = dataIndex(tournaments).tournament(tournamentId);
     if (!tournament) return;
-    const winnerTeam = tournament.teams.find((t) => t.id === winnerTeamId);
-    const updatedTournament = { ...tournament, winnerTeamId, finished: true };
+    const updatedTournament = { ...withWinners(tournament, winnerIds), finished: true };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
 
-    // vainqueur et trophées ensemble
+    // vainqueurs et trophées ensemble (seuls les joueurs des équipes gagnantes sont modifiés)
+    const nextPlayers = updateTournamentTrophies(players, tournament, { oldWinnerIds: [], newWinnerIds: winnersOf(updatedTournament), type: tournament.type, name: tournament.name, newId: uid });
     let changed = [];
-    if (winnerTeam) {
-      const trophy = { id: uid(), type: tournament.type, detail: tournament.name, tournamentId };
-      const nextPlayers = players.map((p) => (
-        winnerTeam.playerIds.includes(p.id) ? { ...p, trophies: [...(p.trophies || []), trophy] } : p
-      ));
+    if (nextPlayers !== players) {
       setPlayers(nextPlayers);
       changed = changedPlayers(players, nextPlayers);
     }
@@ -800,12 +801,14 @@ export default function App() {
   const updateTournamentInfo = (tournamentId, updates, attached = []) => {
     const tournament = dataIndex(tournaments).tournament(tournamentId);
     if (!tournament) return;
-    const oldWinnerId = tournament.winnerTeamId;
-    const newWinnerId = updates.winnerTeamId !== undefined ? updates.winnerTeamId : oldWinnerId;
-    const winnerChanged = tournament.finished && newWinnerId !== oldWinnerId;
+    // updates.winnerTeamIds : nouvelle liste des vainqueurs (tournoi terminé)
+    const oldWinnerIds = winnersOf(tournament);
+    const newWinnerIds = updates.winnerTeamIds !== undefined ? winnersOf(withWinners({}, updates.winnerTeamIds)) : oldWinnerIds;
+    const winnerChanged = tournament.finished && (newWinnerIds.length !== oldWinnerIds.length || newWinnerIds.some((id) => !oldWinnerIds.includes(id)));
     const typeOrNameChanged = updates.type !== tournament.type || updates.name !== tournament.name;
     const attachedById = new Map(attached.map((m) => [m.id, m]));
-    const updatedTournament = { ...tournament, ...updates, ...(attached.length ? { matches: tournament.matches.map((m) => attachedById.get(m.id) || m) } : {}) };
+    const { winnerTeamIds: _w, ...otherUpdates } = updates;
+    const updatedTournament = { ...withWinners(tournament, newWinnerIds), ...otherUpdates, ...(attached.length ? { matches: tournament.matches.map((m) => attachedById.get(m.id) || m) } : {}) };
 
     setTournaments((prev) => prev.map((t) => (t.id === tournamentId ? updatedTournament : t)));
     let changed = [];
@@ -813,7 +816,7 @@ export default function App() {
     if (tournament.finished) {
       // seuls les joueurs dont les trophées changent sont modifiés (et donc enregistrés)
       const nextPlayers = winnerChanged || typeOrNameChanged
-        ? updateTournamentTrophies(players, tournament, { oldWinnerId, newWinnerId, type: updates.type || tournament.type, name: updates.name || tournament.name, newId: uid })
+        ? updateTournamentTrophies(players, tournament, { oldWinnerIds, newWinnerIds, type: updates.type || tournament.type, name: updates.name || tournament.name, newId: uid })
         : players;
 
       if (nextPlayers !== players) {
@@ -1200,6 +1203,7 @@ export default function App() {
           tournament={activeTournament}
           onClose={() => setModal(null)}
           phaseLinkEnabled={matchPhaseEnabled}
+          multipleWinners={tournamentWinnersEnabled}
           onSave={(updates, attached) => updateTournamentInfo(activeTournament.id, updates, attached)}
         />
       )}
@@ -1255,7 +1259,8 @@ export default function App() {
         <FinishTournamentModal
           tournament={activeTournament}
           onClose={() => setModal(null)}
-          onSave={(winnerTeamId) => finishTournament(activeTournament.id, winnerTeamId)}
+          multipleWinners={tournamentWinnersEnabled}
+          onSave={(winnerIds) => finishTournament(activeTournament.id, winnerIds)}
         />
       )}
       </Suspense>

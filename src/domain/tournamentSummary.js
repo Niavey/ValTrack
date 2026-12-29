@@ -1,3 +1,4 @@
+import { winnersOf, isTournamentWinner } from "./winners.js";
 import { num, emptyStats, applyMatchToStats } from "./stats.js";
 import { computeParticipation, isPlayedMap } from "./participation.js";
 import { computeEloState, matchWinnerTeamId, matchResultFor, isDraw, isWalkover, orgKeyOf } from "./elo.js";
@@ -49,12 +50,13 @@ const eligible = (r, config) => r.matches >= Math.ceil(config.minShare * r.teamM
   && ratingCount(r) >= Math.ceil(config.minRatingShare * r.matches);
 const byRating = (a, b) => num(b.stats.rating) - num(a.stats.rating) || num(b.stats.acs) - num(a.stats.acs) || b.matches - a.matches;
 
-// MVP du tournoi : le meilleur Rating de l'équipe qui a gagné le tournoi
+// MVP du tournoi : le meilleur Rating des équipes qui ont gagné le tournoi (une ou plusieurs)
 // (parmi ceux qui ont joué au moins la moitié de ses matchs, avec un Rating saisi sur au moins
 // 70 % de leurs matchs : un Rating sur un seul match n'est pas représentatif). null tant qu'il n'y a pas de vainqueur.
 export function tournamentMvp(t, players = computeTournamentPlayers(t), config = TOURNAMENT_AWARDS_CONFIG) {
-  if (!t.winnerTeamId) return null;
-  const candidates = players.filter((r) => r.teamId === t.winnerTeamId && eligible(r, config)).sort(byRating);
+  const winners = winnersOf(t);
+  if (!winners.length) return null;
+  const candidates = players.filter((r) => winners.includes(r.teamId) && eligible(r, config)).sort(byRating);
   return candidates[0] || null;
 }
 
@@ -77,7 +79,7 @@ export function computeTournamentTeams(t, tournaments) {
   const elo = computeEloState(tournaments);
   const matchIds = new Set((t.matches || []).map((m) => m.id));
   return t.teams.map((team) => {
-    const r = { id: team.id, name: team.name, orgKey: orgKeyOf(team), matches: 0, wins: 0, draws: 0, losses: 0, forfeits: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0, eliminated: Boolean(team.eliminated), winner: t.winnerTeamId === team.id };
+    const r = { id: team.id, name: team.name, orgKey: orgKeyOf(team), matches: 0, wins: 0, draws: 0, losses: 0, forfeits: 0, mapsWon: 0, mapsLost: 0, roundsFor: 0, roundsAgainst: 0, eliminated: Boolean(team.eliminated), winner: isTournamentWinner(t, team.id) };
     (t.matches || []).forEach((m) => {
       const side = m.teamAId === team.id ? "A" : m.teamBId === team.id ? "B" : null;
       if (!side) return;
