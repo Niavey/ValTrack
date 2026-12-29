@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   num, normPct, computeDerived, computeMatchDerived, applyMatchToStats, removeMatchFromStats,
-  emptyStats, fmtStat, STAT_FIELDS, statCompareAsc, mapRow, currentTeam, resetAverageCounts, transferPlayer, isFreeAgent,
+  emptyStats, fmtStat, STAT_FIELDS, statCompareAsc, mapRow, currentTeam, resetAverageCounts, transferPlayer, isFreeAgent, getRank, sortPlayersByStat,
 } from "./stats.js";
 
 const field = (key) => STAT_FIELDS.find((f) => f.key === key);
@@ -66,9 +66,10 @@ describe("applyMatchToStats", () => {
     // le rating du match B n'est pas saisi : il est ignoré dans la moyenne
     expect(s2.rating).toBe(1.2);
     expect(s2._ratingCount).toBe(1);
-    // KAST : 75 et 0.7 (=70%) → 72.5
-    expect(s2.kast).toBeCloseTo(72.5);
-    expect(s2.acs).toBe(230);
+    // KAST : 75 % sur 45 rounds et 0.7 (=70 %) sur 60 rounds → moyenne pondérée par les rounds
+    expect(s2.kast).toBeCloseTo((75 * 45 + 70 * 60) / 105);
+    // ACS pondéré par les rounds : 250 sur 45 rounds, 210 sur 60
+    expect(s2.acs).toBeCloseTo((250 * 45 + 210 * 60) / 105);
     expect(s2.kd).toBeCloseTo(90 / 75);
     expect(s2.clutchPct).toBeCloseTo((3 / 9) * 100);
   });
@@ -158,5 +159,49 @@ describe("pays", () => {
     expect(countryLabel("WL")).toBe("Pays de Galles");
     expect(flagClass("WL")).toBe("gb-wls");
     expect(flagClass("fr")).toBe("fr");
+  });
+});
+
+describe("audit fiabilité", () => {
+  it("clutch % : 1 sur 100 s'affiche 1 %, KAST en fraction reste converti", () => {
+    expect(fmtStat(computeDerived({ clutch: 1, clutchAttempt: 100 }).clutchPct, field("clutchPct"))).toBe("1%");
+    expect(fmtStat(0.72, field("kast"))).toBe("72%");
+  });
+  it("multikills : un recalcul garde les anciens totaux sans détail", () => {
+    let s = { ...emptyStats(), match: 3, multiKill: 7 };
+    s = applyMatchToStats(s, { doubleKill: 3, tripleKill: 1 });
+    expect(s.multiKill).toBe(11);
+    expect(computeDerived(s).multiKill).toBe(11);
+    // une ligne de match : le détail fait foi
+    expect(computeMatchDerived({ multiKill: 9, doubleKill: 2 }).multiKill).toBe(2);
+  });
+  it("ACS et KAST pondérés par les rounds, Rating par match", () => {
+    let t = { ...emptyStats() };
+    t = applyMatchToStats(t, { round: 20, acs: 300, kast: 80, rating: 1.4 });
+    t = applyMatchToStats(t, { round: 60, acs: 100, kast: 60, rating: 1.0 });
+    expect(t.acs).toBeCloseTo(150);
+    expect(t.kast).toBeCloseTo(65);
+    expect(t.rating).toBeCloseTo(1.2);
+    // retirer le second match rend la valeur du premier
+    const back = removeMatchFromStats(t, { round: 60, acs: 100, kast: 60, rating: 1.0 });
+    expect(back.acs).toBeCloseTo(300);
+    expect(back.kast).toBeCloseTo(80);
+  });
+  it("ancienne moyenne sans rounds mémorisés : pèse ses matchs × rounds moyens", () => {
+    // 2 matchs, 80 rounds, ACS 200 (import) + un match de 40 rounds à 100 → (200×80 + 100×40) / 120
+    const s = applyMatchToStats({ ...emptyStats(), match: 2, round: 80, acs: 200 }, { round: 40, acs: 100 });
+    expect(s.acs).toBeCloseTo((200 * 80 + 100 * 40) / 120);
+  });
+  it("rang de la fiche = rang du classement (valeurs arrondies, départages, non renseignés en dernier)", () => {
+    const ps = [
+      { id: "A", name: "A", stats: { rating: 1.204, round: 10 } },
+      { id: "B", name: "B", stats: { rating: 1.2, round: 100 } },
+      { id: "C", name: "C", stats: { rating: "", round: 300 } },
+    ];
+    expect(getRank(ps, "rating", "B")).toBe(1);
+    expect(getRank(ps, "rating", "A")).toBe(2);
+    expect(getRank(ps, "rating", "C")).toBe(null);
+    expect(sortPlayersByStat(ps, "rating", "asc").map((p) => p.id)).toEqual(["A", "B", "C"]);
+    expect(sortPlayersByStat(ps, "rating", "desc").map((p) => p.id)).toEqual(["B", "A", "C"]);
   });
 });

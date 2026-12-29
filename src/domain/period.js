@@ -32,7 +32,11 @@ function entityMatches(tournaments, { teamKey = null, playerId = null } = {}) {
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
     if (teamKey) return (teamA && orgKeyOf(teamA) === teamKey) || (teamB && orgKeyOf(teamB) === teamKey);
-    if (playerId) return Boolean(computeParticipation(m, teamA, teamB).get(playerId)?.side);
+    // playerId : un joueur, ou plusieurs (comparateur : matchs de l'un OU de l'autre)
+    if (playerId) {
+      const participation = computeParticipation(m, teamA, teamB);
+      return (Array.isArray(playerId) ? playerId : [playerId]).some((id) => Boolean(participation.get(id)?.side));
+    }
     return true;
   });
 }

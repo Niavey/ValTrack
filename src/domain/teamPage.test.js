@@ -52,7 +52,15 @@ describe("page équipe", () => {
   });
 
   it("MVP compté seulement dans l'équipe où il a été obtenu", () => {
-    expect(page.former.find((r) => r.id === "a").stats.mvp).toBe(2);
+    // Ratings saisis pour tous les joueurs (sinon MVP indéterminé) ; « a » reste le meilleur
+    const full = tournaments.map((t) => ({ ...t, matches: t.matches.map((m) => {
+      const ids = [m.teamAId, m.teamBId].flatMap((id) => t.teams.find((x) => x.id === id).playerIds.slice(0, 5));
+      return { ...m, stats: { ...Object.fromEntries(ids.map((id) => [id, row(0.5, 5)])), ...m.stats } };
+    }) }));
+    const fullPage = buildTeamPage(key, full, players);
+    expect(fullPage.former.find((r) => r.id === "a").stats.mvp).toBe(2);
+    // sans assez de Ratings : aucun MVP compté
+    expect(page.former.find((r) => r.id === "a").stats.mvp).toBe(0);
   });
 
   it("une organisation rattachée garde son historique même renommée", () => {

@@ -119,7 +119,9 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
   const playerB = players.find((p) => p.id === view.b) || null;
   // sans second joueur (ou joueur introuvable) : choix du second joueur
   const picking = choosing || (playerB ? null : "B");
-  const period = usePeriod(tournaments, { playerId: view.a });
+  // périodes construites sur les matchs des DEUX joueurs (avant : ceux du premier seulement)
+  const bothIds = useMemo(() => [view.a, view.b].filter(Boolean), [view.a, view.b]);
+  const period = usePeriod(tournaments, { playerId: bothIds });
   const go = (a, b) => { setPicking(null); navigate({ name: "compare", a, ...(b ? { b } : {}), ...(view.period ? { period: view.period } : {}) }); };
 
   const ids = period.ids;

@@ -17,6 +17,12 @@ export const normPct = (v) => {
   return n !== 0 && Math.abs(n) <= 1 ? n * 100 : n;
 };
 
+// Pourcentage d'une stat pour l'affichage, le tri et l'export : seul le KAST est SAISI (et peut
+// donc arriver en fraction 0.72 depuis un tableur) ; le clutch % est calculé, toujours sur 100
+// (1 clutch sur 100 = 1 %, jamais 100 %).
+const FRACTION_PCT_KEYS = new Set(["kast"]);
+export const statPctValue = (field, v) => (field && FRACTION_PCT_KEYS.has(field.key) ? normPct(v) : num(v));
+
 export function normalizeHeader(h) {
   return String(h || "")
     .toLowerCase()
@@ -142,6 +148,7 @@ export function clutchFromDetails(stats) {
   return num(stats.clutch1v1) + num(stats.clutch1v2) + num(stats.clutch1v3) + num(stats.clutch1v4) + num(stats.clutch1v5);
 }
 
+// une ligne de match : le détail saisi fait foi (pas d'ancien total à préserver)
 export function computeMatchDerived(stats) {
   const multiKill = hasEnteredDetail(stats, MULTI_KILL_DETAIL_FIELDS.map((f) => f.key))
     ? multiKillFromDetails(stats)
@@ -149,15 +156,17 @@ export function computeMatchDerived(stats) {
   const clutch = hasEnteredDetail(stats, CLUTCH_DETAIL_FIELDS.map((f) => f.key))
     ? clutchFromDetails(stats)
     : num(stats.clutch);
-  return computeDerived({ ...stats, multiKill, clutch });
+  return { ...computeDerived({ ...stats, multiKill: 0, clutch }), multiKill };
 }
 
 export function computeDerived(stats) {
   const kill = num(stats.kill), death = num(stats.death), assist = num(stats.assist);
   const fk = num(stats.fk), fd = num(stats.fd);
   const clutch = num(stats.clutch), clutchAttempt = num(stats.clutchAttempt);
+  // le total enregistré peut contenir d'anciens multikills saisis sans détail : on ne descend
+  // jamais sous ce total (le détail ne couvre parfois qu'une partie de la carrière)
   const multiKill = hasEnteredDetail(stats, MULTI_KILL_DETAIL_FIELDS.map((f) => f.key))
-    ? multiKillFromDetails(stats)
+    ? Math.max(multiKillFromDetails(stats), num(stats.multiKill))
     : num(stats.multiKill);
   return {
     ...stats,
@@ -218,8 +227,7 @@ export function emptyStats() {
 
 export function fmtStat(v, field) {
   if (v === "" || v === undefined || v === null) return "—";
-  let n = num(v);
-  if (field.suffix === "%" && n !== 0 && Math.abs(n) <= 1) n *= 100;
+  const n = statPctValue(field, v);
   return round(n, field.decimals) + (field.suffix || "");
 }
 
@@ -230,11 +238,7 @@ export const NO_EVOLUTION_KEYS = new Set(["match", "maps", "round", "elo"]);
 // match was added — green if it rose, red if it fell, null (default color) if unchanged or unknown
 export function evolutionColor(player, field) {
   if (NO_EVOLUTION_KEYS.has(field.key) || !player.prevStats) return null;
-  const displayed = (v) => {
-    let n = num(v);
-    if (field.suffix === "%" && n !== 0 && Math.abs(n) <= 1) n *= 100;
-    return round(n, field.decimals);
-  };
+  const displayed = (v) => round(statPctValue(field, v), field.decimals);
   const cur = displayed(player.stats[field.key]);
   const prev = displayed(player.prevStats[field.key]);
   if (cur === prev) return null;
@@ -306,8 +310,8 @@ export function statCompareAsc(a, b, key) {
   const decimals = field ? field.decimals : 2;
   // percentage fields may be stored as a fraction (0.72) or as a full value (72) depending on
   // where the number came from — normalize both the same way fmtStat displays them
-  const rawA = field && field.suffix === "%" ? normPct(a.stats[key]) : num(a.stats[key]);
-  const rawB = field && field.suffix === "%" ? normPct(b.stats[key]) : num(b.stats[key]);
+  const rawA = statPctValue(field, a.stats[key]);
+  const rawB = statPctValue(field, b.stats[key]);
   // compare the rounded (displayed) value first — two players both showing "1.20" should
   // count as tied, even if their raw stored values differ by an invisible fraction
   const diff = round(rawA, decimals) - round(rawB, decimals);
@@ -325,17 +329,26 @@ export function getLogo(teamLogos, teamName) {
 }
 
 // rank of a player on a given stat among players who have entered a value for it
+// Tri d'un classement de joueurs sur une stat : même ordre partout (classement, rang de la
+// fiche joueur) — valeurs arrondies comme à l'écran, puis départages. Une stat non renseignée
+// est toujours en dernier, quel que soit le sens du tri.
+export function sortPlayersByStat(players, key, dir = "desc") {
+  const known = (p) => hasStatValue(p.stats?.[key]);
+  return [...players].sort((a, b) => {
+    const ka = known(a), kb = known(b);
+    if (ka !== kb) return ka ? -1 : 1;
+    const c = statCompareAsc(a, b, key);
+    return dir === "asc" ? c : -c;
+  });
+}
+
+// rang affiché sur la fiche : position dans le classement trié par défaut sur cette stat
 export function getRank(players, key, playerId) {
   if (!RANKABLE_KEYS.has(key)) return null;
-  const ascending = RANK_ASCENDING.has(key);
-  const withVal = players.filter((p) => p.stats[key] !== "" && p.stats[key] !== undefined && p.stats[key] !== null);
-  if (withVal.length < 2) return null;
-  const sorted = [...withVal].sort((a, b) => {
-    const av = num(a.stats[key]), bv = num(b.stats[key]);
-    return ascending ? av - bv : bv - av;
-  });
-  const idx = sorted.findIndex((p) => p.id === playerId);
-  return idx === -1 ? null : idx + 1;
+  const withVal = players.filter((p) => hasStatValue(p.stats?.[key]));
+  if (withVal.length < 2 || !withVal.some((p) => p.id === playerId)) return null;
+  const sorted = sortPlayersByStat(withVal, key, RANK_ASCENDING.has(key) ? "asc" : "desc");
+  return sorted.findIndex((p) => p.id === playerId) + 1;
 }
 
 // Classe du drapeau (flag-icons) pour un code pays
@@ -416,6 +429,30 @@ function combineAverage(stats, m, key, sign, normalize = num) {
   return { value, count };
 }
 
+// ACS et KAST : moyenne pondérée par les rounds (un match de 60 rounds pèse 3 fois un match de
+// 20). _<clé>Rounds garde les rounds couverts par la moyenne ; sans lui (stats d'avant, import,
+// correction), l'ancienne moyenne pèse ses matchs × la moyenne de rounds par match du joueur.
+// Un match sans rounds saisis pèse cette même moyenne. Le Rating reste une moyenne par match.
+const DEFAULT_MATCH_ROUNDS = 40;
+export function averageRounds(stats, key) {
+  const stored = stats?.[`_${key}Rounds`];
+  if (stored !== undefined && stored !== null && stored !== "") return Math.max(0, num(stored));
+  const perMatch = num(stats?.match) > 0 && num(stats?.round) > 0 ? num(stats.round) / num(stats.match) : DEFAULT_MATCH_ROUNDS;
+  return averageCount(stats, key) * perMatch;
+}
+function combineRoundAverage(stats, m, key, sign, normalize = num) {
+  const { count } = combineAverage(stats, m, key, sign, normalize);
+  const oldWeight = averageRounds(stats, key);
+  const has = hasStatValue(m[key]);
+  const perMatch = num(stats?.match) > 0 && num(stats?.round) > 0 ? num(stats.round) / num(stats.match) : DEFAULT_MATCH_ROUNDS;
+  const w = has ? (num(m.round) > 0 ? num(m.round) : perMatch) : 0;
+  const weight = count > 0 ? Math.max(0, oldWeight + sign * w) : 0;
+  const value = count > 0 && weight > 0
+    ? (normalize(stats[key]) * oldWeight + sign * w * (has ? normalize(m[key]) : 0)) / weight
+    : "";
+  return { value, count, weight };
+}
+
 // sign = +1 adds a match to the running totals, -1 takes it back out
 function combineMatch(stats, m, sign) {
   const oldMatch = num(stats.match);
@@ -428,9 +465,8 @@ function combineMatch(stats, m, sign) {
   const clutch = total(num(stats.clutch), matchClutch(m));
 
   const rating = combineAverage(stats, m, "rating", sign);
-  const kast = combineAverage(stats, m, "kast", sign, normPct);
-
-  const acs = combineAverage(stats, m, "acs", sign);
+  const kast = combineRoundAverage(stats, m, "kast", sign, normPct);
+  const acs = combineRoundAverage(stats, m, "acs", sign);
 
   const { kill, death, assist, fk, fd, clutchAttempt } = totals;
   return {
@@ -441,8 +477,10 @@ function combineMatch(stats, m, sign) {
     _ratingCount: rating.count,
     acs: acs.value,
     _acsCount: acs.count,
+    _acsRounds: acs.weight,
     kast: kast.value,
     _kastCount: kast.count,
+    _kastRounds: kast.weight,
     multiKill,
     clutch,
     kd: death > 0 ? kill / death : kill,
@@ -468,6 +506,6 @@ export function removeMatchFromStats(stats, m) {
 export function resetAverageCounts(nextStats, prevStats) {
   const changed = ["match", "rating", "acs", "kast"].some((key) => String(nextStats[key] ?? "") !== String(prevStats?.[key] ?? ""));
   if (!changed) return nextStats;
-  const { _ratingCount, _acsCount, _kastCount, ...rest } = nextStats;
+  const { _ratingCount, _acsCount, _kastCount, _acsRounds, _kastRounds, ...rest } = nextStats;
   return rest;
 }

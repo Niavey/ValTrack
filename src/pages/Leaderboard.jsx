@@ -1,7 +1,7 @@
 // Page Classement des joueurs.
 import { useState, useMemo, useDeferredValue } from "react";
 import { ArrowUp, ArrowDown, Crosshair, Globe } from "lucide-react";
-import { STAT_FIELDS, num, fmtStat, evolutionColor, currentTeam, isFreeAgent, statCompareAsc, getLogo, countryLabel } from "../domain/stats.js";
+import { STAT_FIELDS, num, fmtStat, evolutionColor, currentTeam, isFreeAgent, statCompareAsc, hasStatValue, getLogo, countryLabel } from "../domain/stats.js";
 import { CountryFlag, FreeAgentIcon } from "../components/common.jsx";
 import { ExportButton } from "../components/ExportButton.jsx";
 import { statExportValue } from "../domain/exports.js";
@@ -69,6 +69,9 @@ export function Leaderboard({ players, onOpenPlayer, query, sortKey, sortDir, on
         compareAsc = an.localeCompare(bn, "fr", { sensitivity: "base" });
         if (compareAsc === 0) compareAsc = num(b.stats.rating) - num(a.stats.rating);
       } else {
+        // stat non renseignée toujours en dernier, quel que soit le sens (même règle que le rang de la fiche)
+        const ka = hasStatValue(a.stats[sortKey]), kb = hasStatValue(b.stats[sortKey]);
+        if (ka !== kb) return ka ? -1 : 1;
         compareAsc = statCompareAsc(a, b, sortKey);
       }
       return sortDir === "asc" ? compareAsc : -compareAsc;

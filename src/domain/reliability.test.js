@@ -116,7 +116,9 @@ describe("A6 · joueur dans aucune des deux équipes", () => {
     expect(p.get("d1").side).toBe("A");
   });
   it("n'est ni MVP ni MJ", () => {
-    const stats = { d1: { rating: 1.2 }, t1: { rating: 1.0 }, intrus: { rating: 2.5 } };
-    expect(computeMvpMj(stats, teamA, teamB)).toEqual({ mvpId: "d1", mjId: "t1" });
+    // tous les titulaires ont un Rating (règle des 8 sur 10) ; l'intrus a le meilleur
+    const low = Object.fromEntries([...five("d"), ...five("t")].map((id) => [id, { rating: 0.5 }]));
+    const stats = { ...low, d1: { rating: 1.2 }, t1: { rating: 1.0 }, intrus: { rating: 2.5 } };
+    expect(computeMvpMj(stats, teamA, teamB)).toMatchObject({ mvpId: "d1", mjId: "t1" });
   });
 });

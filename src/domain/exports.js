@@ -1,6 +1,7 @@
 // Export des données : tableaux en CSV (ouverts directement par Excel / LibreOffice en
 // français : point-virgule, virgule décimale, accents conservés) et sauvegarde complète en JSON.
 
+import { statPctValue } from "./stats.js";
 export const CSV_SEPARATOR = ";";
 const BOM = "\uFEFF"; // indique l'UTF-8 à Excel (accents)
 
@@ -57,7 +58,7 @@ export function statExportValue(v, field) {
   if (v === "" || v === undefined || v === null) return null;
   let n = Number(String(v).replace(",", "."));
   if (!Number.isFinite(n)) return null;
-  if (field.suffix === "%" && n !== 0 && Math.abs(n) <= 1) n *= 100;
+  if (field.suffix === "%") n = statPctValue(field, n);
   const f = 10 ** (field.decimals ?? 2);
   return Math.round(n * f) / f;
 }

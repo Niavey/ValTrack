@@ -27,7 +27,8 @@ export function buildMatchPage(matchId, tournaments) {
   const outcome = isDraw(m) ? "draw" : isWalkover(m) ? "walkover" : isForfeit(m) ? "abandon" : null;
 
   const participation = computeParticipation(m, teamA, teamB);
-  const { mvpId, mjId } = computeMvpMj(m.stats, teamA, teamB);
+  const mvpResult = computeMvpMj(m.stats, teamA, teamB);
+  const { mvpId, mjId } = mvpResult;
   const igl = effectiveMatchIgl(m, teamA, teamB);
 
   // impact Elo : on retrouve ce match dans l'historique rejoué
@@ -62,6 +63,8 @@ export function buildMatchPage(matchId, tournaments) {
     })),
     veto: getVeto(m),
     igl, mvpId, mjId,
+    // MVP indéterminé : trop peu de Ratings saisis ({ rated, players }), sinon null
+    mvpUndetermined: mvpResult.status === "undetermined" ? { rated: mvpResult.rated, players: mvpResult.players } : null,
     rowsA: sideRows("A"), rowsB: sideRows("B"),
     unknownPlayers: unknownSidePlayers(m, teamA, teamB),
   };
