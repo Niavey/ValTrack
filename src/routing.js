@@ -2,7 +2,7 @@
 //   #/accueil (page d'ouverture) · #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
 //   #/match/<id> · #/donnees[/<tournoi>] (qualité des données) · #/classement-historique
-//   #/comparer/<joueur>[/<joueur>] (comparateur de joueurs)
+//   #/comparer/<joueur>[/<joueur>] (comparateur de joueurs) · #/igl · #/igl/<joueur>
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
 // mettre une page en favori.
 //
@@ -14,10 +14,12 @@
 const LISTS = {
   home: "accueil", leaderboard: "classement", tournaments: "tournois", records: "records",
   teams: "equipes", agents: "agents", maps: "maps", quality: "donnees", eloHistory: "classement-historique",
+  igl: "igl",
 };
 const DETAILS = {
   player: ["joueur", "id"], tournament: ["tournoi", "id"], team: ["equipe", "key"],
   agent: ["agent", "agent"], map: ["map", "map"], match: ["match", "id"],
+  iglPlayer: ["igl", "id"],
 };
 
 // Onglets de chaque page : [id interne, segment d'adresse, libellé] — le premier est l'onglet par défaut
@@ -29,7 +31,7 @@ export const PAGE_TABS = {
 // anciennes adresses d'onglets encore acceptées
 const TAB_ALIASES = { "phase-finale": "phases" };
 // Pages qui ont une période d'analyse
-export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team", "compare"]);
+export const PERIOD_PAGES = new Set(["agents", "maps", "player", "team", "compare", "igl", "iglPlayer"]);
 
 export const defaultTab = (name) => PAGE_TABS[name]?.[0][0] || null;
 export const tabLabel = (name, tab) => PAGE_TABS[name]?.find(([id]) => id === tab)?.[2] || "";
