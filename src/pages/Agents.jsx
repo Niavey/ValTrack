@@ -1,12 +1,12 @@
 // Pages Agents et détail d'un agent.
 import { useMemo } from "react";
-import { X } from "lucide-react";
+import { X, ChevronDown, ChevronUp } from "lucide-react";
 import { getAgents, ROLES } from "../domain/valorant.js";
 import { computeAgentOverview, computeAgentDetail, AGENT_STATS_CONFIG } from "../domain/agents.js";
 import { useConfirm } from "../components/uiHelpers.js";
 import { getLogo } from "../domain/stats.js";
-import { useCanEdit, usePeriod } from "../components/context.jsx";
-import { InfoTip, AgentIcon, AgentTable, AddGameItemForm, BackButton, StatCard, RoleBadge } from "../components/common.jsx";
+import { useCanEdit, usePeriod, usePageState } from "../components/context.jsx";
+import { InfoTip, AgentIcon, AgentTable, AddGameItemForm, BackButton, RoleBadge } from "../components/common.jsx";
 import { pct, fixed } from "../components/format.js";
 
 export function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenAgent, gameDataVersion, settingsEnabled, onAddAgent, onRemoveAgent }) {
@@ -26,8 +26,10 @@ export function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenA
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
   return (
     <div>
-      {canEdit && <AddGameItemForm kind="agent" enabled={settingsEnabled} onAdd={onAddAgent} />}
-      {bar()}
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 auto" }}>{bar()}</div>
+        {canEdit && <AddGameItemForm kind="agent" enabled={settingsEnabled} onAdd={onAddAgent} compact />}
+      </div>
       <InfoTip label="Comment sont calculées ces stats ?" style={{ marginBottom: 16 }}>
         Basé sur les {overview.totalMaps} map{overview.totalMaps > 1 ? "s" : ""} où les agents ont été saisis. Pick rate = part des
         maps où au moins une des deux équipes a pris l'agent. Rating = Rating du match, attribué aux maps jouées
@@ -50,82 +52,117 @@ export function AgentsView({ tournaments, players, teamLogos, onSetLogo, onOpenA
     </div>
   );
 }
+// nombre de meilleurs joueurs affichés avant « Voir tout »
+const TOP_PLAYERS = 10;
+
 export function AgentDetail({ agent, tournaments, players, teamLogos, onSetLogo, onBack, onOpenPlayer, onOpenTeam, gameDataVersion }) {
   const data = useMemo(() => computeAgentDetail(agent, tournaments), [agent, tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [showAll, setShowAll] = usePageState(`agent-all:${agent}`, false);
   const playerName = (id) => players.find((p) => p.id === id)?.name || "?";
   const ranked = data.players.filter((p) => p.ranked);
   const others = data.players.filter((p) => !p.ranked);
-  const playerRow = (p, dim) => (
-    <tr key={p.playerId} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer", opacity: dim ? 0.55 : 1 }} onClick={() => onOpenPlayer(p.playerId)}>
-      <td style={{ padding: "9px 14px" }}><span className="vt-display" style={{ fontWeight: 600 }}>{playerName(p.playerId)}</span>
-        {p.teams.length > 0 && <span style={{ fontSize: 12, color: "var(--text-dim)", marginLeft: 8 }}>{p.teams.join(", ")}</span>}</td>
-      <td className="vt-mono" style={{ padding: "9px 14px", textAlign: "right", fontWeight: 700 }}>{fixed(p.rating)}</td>
-      <td className="vt-mono" style={{ padding: "9px 14px", textAlign: "right" }}>{p.acs === null ? "—" : Math.round(p.acs)}</td>
-      <td className="vt-mono" style={{ padding: "9px 14px", textAlign: "right" }}>{p.maps}</td>
-      <td className="vt-mono" style={{ padding: "9px 14px", textAlign: "right" }}>{pct(p.winRate)}</td>
+  // replié : les 10 premiers classés ; déplié : tous, puis ceux qui ont trop peu de maps (grisés)
+  const folded = (ranked.length ? ranked : others).slice(0, TOP_PLAYERS);
+  const shown = showAll ? [...ranked, ...others] : folded;
+  const canExpand = data.players.length > folded.length;
+  const roleColor = ROLES[data.role]?.color || "var(--red)";
+  const playerRow = (p, i) => (
+    <tr key={p.playerId} className="vt-row" style={{ borderBottom: "1px solid var(--line)", cursor: "pointer", opacity: p.ranked ? 1 : 0.55 }} onClick={() => onOpenPlayer(p.playerId)}>
+      <td className="vt-mono" style={{ padding: "8px 0 8px 14px", color: "var(--text-dim)", fontSize: 12, width: 28 }}>{p.ranked ? i + 1 : ""}</td>
+      <td style={{ padding: "8px 10px" }}>
+        <div className="vt-display" style={{ fontWeight: 600 }}>{playerName(p.playerId)}</div>
+        {p.teams.length > 0 && <div style={{ fontSize: 11, color: "var(--text-dim)" }}>{p.teams.join(", ")}</div>}
+      </td>
+      <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700 }}>{fixed(p.rating)}</td>
+      <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{p.acs === null ? "—" : Math.round(p.acs)}</td>
+      <td className="vt-mono" style={{ padding: "8px 10px", textAlign: "right" }}>{p.maps}</td>
+      <td className="vt-mono" style={{ padding: "8px 14px 8px 10px", textAlign: "right" }}>{pct(p.winRate)}</td>
     </tr>
+  );
+  const stat = (label, value, color) => (
+    <div style={{ minWidth: 90 }}>
+      <div className="vt-label" style={{ fontSize: 10 }}>{label}</div>
+      <div className="vt-mono vt-display" style={{ fontSize: 26, fontWeight: 600, color: color || "var(--text)", lineHeight: 1.1 }}>{value}</div>
+    </div>
   );
   return (
     <div>
       <BackButton fallbackLabel="Agents" onFallback={onBack} style={{ marginBottom: 16 }} />
-      <div className="vt-panel vt-cut" style={{ padding: "20px 22px", marginBottom: 20, display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-        <AgentIcon agent={data.agent} teamLogos={teamLogos} onSetLogo={onSetLogo} size={64} />
+      {/* en-tête : agent, rôle et chiffres clés dans un seul bandeau, à la couleur du rôle */}
+      <div className="vt-panel vt-cut" style={{ padding: "18px 22px", marginBottom: 20, borderLeft: `3px solid ${roleColor}`,
+        background: `linear-gradient(90deg, color-mix(in srgb, ${roleColor} 10%, transparent), transparent 60%), var(--panel)`,
+        display: "flex", alignItems: "center", gap: "16px 28px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16, flex: "1 1 220px" }}>
+          <AgentIcon agent={data.agent} teamLogos={teamLogos} onSetLogo={onSetLogo} size={64} />
+          <div>
+            <h1 className="vt-display" style={{ fontSize: 30, fontWeight: 700, textTransform: "uppercase", lineHeight: 1.1 }}>{data.agent}</h1>
+            <RoleBadge role={data.role} />
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: "12px 28px", flexWrap: "wrap" }}>
+          {stat("Pick rate", pct(data.pickRate), roleColor)}
+          {stat("Maps jouées", data.maps)}
+          {stat("Victoires", data.maps ? pct(data.winRate) : "—", "var(--green)")}
+          {stat("Rating moyen", fixed(data.rating))}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: "0 20px", alignItems: "start" }}>
         <div>
-          <h1 className="vt-display" style={{ fontSize: 30, fontWeight: 700, textTransform: "uppercase" }}>{data.agent}</h1>
-          <RoleBadge role={data.role} />
-        </div>
-      </div>
-
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 22 }}>
-        <StatCard label="Pick rate" value={pct(data.pickRate)} accent="var(--red)" />
-        <StatCard label="Maps jouées" value={data.maps} />
-        <StatCard label="Victoires" value={data.maps ? pct(data.winRate) : "—"} accent="var(--green)" />
-        <StatCard label="Rating moyen" value={fixed(data.rating)} />
-      </div>
-
-      <div className="vt-label" style={{ marginBottom: 8 }}>Pick rate par map</div>
-      {data.byMap.length === 0 ? (
-        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucune map avec agents saisis.</div>
-      ) : (
-        <div className="vt-panel vt-cut" style={{ padding: 4, marginBottom: 22 }}>
-          {data.byMap.map((r, i) => (
-            <div key={r.mapName} style={{ display: "grid", gridTemplateColumns: "140px 1fr 70px 110px", alignItems: "center", gap: 12, padding: "9px 16px", borderBottom: i < data.byMap.length - 1 ? "1px solid var(--line)" : "none" }}>
-              <span className="vt-display" style={{ fontWeight: 600 }}>{r.mapName}</span>
-              <div style={{ height: 6, background: "var(--panel-raised)" }}><div style={{ height: "100%", width: `${Math.round(r.pickRate * 100)}%`, background: ROLES[data.role]?.color || "var(--red)" }} /></div>
-              <span className="vt-mono" style={{ textAlign: "right", fontWeight: 700 }}>{pct(r.pickRate)}</span>
-              <span style={{ fontSize: 12, color: "var(--text-dim)", textAlign: "right" }}>{r.picked} / {r.played} map{r.played > 1 ? "s" : ""}</span>
+          <div className="vt-label" style={{ marginBottom: 8 }}>Pick rate par map</div>
+          {data.byMap.length === 0 ? (
+            <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucune map avec agents saisis.</div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 8, marginBottom: 22 }}>
+              {data.byMap.map((r) => (
+                <div key={r.mapName} className="vt-panel vt-cut-sm" style={{ padding: "10px 12px" }} title={`${r.picked} / ${r.played} map${r.played > 1 ? "s" : ""}`}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 6 }}>
+                    <span className="vt-display" style={{ fontWeight: 600, fontSize: 14 }}>{r.mapName}</span>
+                    <span className="vt-mono" style={{ fontWeight: 700 }}>{pct(r.pickRate)}</span>
+                  </div>
+                  <div style={{ height: 4, background: "var(--panel-raised)", margin: "6px 0 4px" }}><div style={{ height: "100%", width: `${Math.round(r.pickRate * 100)}%`, background: roleColor }} /></div>
+                  <div style={{ fontSize: 11, color: "var(--text-dim)" }}>{r.picked} / {r.played} map{r.played > 1 ? "s" : ""}</div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+          )}
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Meilleurs joueurs</div>
-      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
-        Classés par Rating, à partir de {AGENT_STATS_CONFIG.minMapsForBestPlayers} maps sur l'agent ; les autres sont en grisé.
-      </div>
-      {data.players.length === 0 ? (
-        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Personne n'a encore joué cet agent.</div>
-      ) : (
-        <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 560 }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid var(--line)" }}>
-                {["Joueur", "Rating", "ACS", "Maps", "Victoires"].map((h, i) => <th key={h} className="vt-th" style={{ padding: "9px 14px", textAlign: i ? "right" : "left", cursor: "default" }}>{h}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {ranked.map((p) => playerRow(p, false))}
-              {others.map((p) => playerRow(p, true))}
-            </tbody>
-          </table>
         </div>
-      )}
+
+        <div>
+          <div className="vt-label" style={{ marginBottom: 4 }}>Meilleurs joueurs</div>
+          <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+            Classés par Rating, à partir de {AGENT_STATS_CONFIG.minMapsForBestPlayers} maps sur l'agent{showAll && others.length ? " ; les autres sont en grisé" : ""}.
+          </div>
+          {data.players.length === 0 ? (
+            <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Personne n'a encore joué cet agent.</div>
+          ) : (
+            <div className="vt-panel vt-cut vt-scroll" style={{ overflowX: "auto", marginBottom: 22 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 420 }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid var(--line)" }}>
+                    <th className="vt-th" style={{ padding: "9px 0 9px 14px", cursor: "default" }} />
+                    {["Joueur", "Rating", "ACS", "Maps", "Victoires"].map((h, i) => <th key={h} className="vt-th" style={{ padding: i === 4 ? "9px 14px 9px 10px" : "9px 10px", textAlign: i ? "right" : "left", cursor: "default" }}>{h}</th>)}
+                  </tr>
+                </thead>
+                <tbody>{shown.map(playerRow)}</tbody>
+              </table>
+              {canExpand && (
+                <button className="vt-btn" onClick={() => setShowAll(!showAll)}
+                  style={{ width: "100%", border: "none", borderTop: "1px solid var(--line)", display: "flex", justifyContent: "center", alignItems: "center", gap: 6, padding: "9px 0" }}>
+                  {showAll ? <><ChevronUp size={14} /> Réduire</> : <><ChevronDown size={14} /> Voir tout ({data.players.length})</>}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
       <div className="vt-label" style={{ marginBottom: 8 }}>Équipes qui le jouent le plus</div>
       {data.teams.length === 0 ? (
-        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>—</div>
+        <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>—</div>
       ) : (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 22 }}>
           {data.teams.slice(0, 12).map((t) => (
             <button key={t.key} className="vt-btn vt-cut-sm" onClick={() => onOpenTeam(t.key)} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               {getLogo(teamLogos, t.name) && <img src={getLogo(teamLogos, t.name)} className="vt-logo" alt="" />}

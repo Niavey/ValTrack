@@ -25,6 +25,34 @@ export const COMPARE_ROWS = [
   { key: "clutchPct", label: "Clutch %", decimals: 0, suffix: " %", better: "high" },
 ];
 
+// blocs du face-à-face (lignes de COMPARE_ROWS, dans l'ordre)
+export const COMPARE_GROUPS = [
+  { key: "general", title: "Général", rows: ["elo", "match", "winRate"] },
+  { key: "perf", title: "Performance", rows: ["rating", "acs", "kd", "kda", "kast"] },
+  { key: "duels", title: "Par match", rows: ["killsPerMatch", "fkPerMatch", "fkDiffPerMatch", "clutchPct"] },
+];
+
+// nombre de stats où chacun est devant (lignes comparables seulement : les deux valeurs connues)
+export function compareScore(valuesA, valuesB, rows = COMPARE_ROWS) {
+  const score = { A: 0, B: 0, total: 0 };
+  rows.forEach((row) => {
+    const a = valuesA[row.key] ?? null, b = valuesB[row.key] ?? null;
+    if (!row.better || a === null || b === null) return;
+    score.total += 1;
+    const w = rowWinner(row, a, b);
+    if (w) score[w] += 1;
+  });
+  return score;
+}
+
+// écart affiché à côté de la meilleure valeur (« +0.18 », « +12 % »), null si égalité ou inconnu
+export function rowGap(row, a, b) {
+  const w = rowWinner(row, a, b);
+  if (!w) return null;
+  const d = Math.abs(a - b);
+  return { side: w, text: `+${d.toFixed(row.decimals)}${row.suffix ? row.suffix.replace(" %", " pts") : ""}` };
+}
+
 // KAST saisi en 0–1 ou en 0–100
 const pct = (v) => { const n = num(v); return n !== 0 && Math.abs(n) <= 1 ? n * 100 : n; };
 
