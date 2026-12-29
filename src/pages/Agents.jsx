@@ -109,7 +109,7 @@ export function AgentDetail({ agent, tournaments, players, teamLogos, onSetLogo,
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: "0 20px", alignItems: "start" }}>
         <div>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Pick rate par map</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Pick rate par map</div>
           {data.byMap.length === 0 ? (
             <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucune map avec agents saisis.</div>
           ) : (
@@ -130,7 +130,7 @@ export function AgentDetail({ agent, tournaments, players, teamLogos, onSetLogo,
         </div>
 
         <div>
-          <div className="vt-label" style={{ marginBottom: 4 }}>Meilleurs joueurs</div>
+          <div className="vt-section" style={{ marginBottom: 4 }}>Meilleurs joueurs</div>
           <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
             Classés par Rating, à partir de {AGENT_STATS_CONFIG.minMapsForBestPlayers} maps sur l'agent{showAll && others.length ? " ; les autres sont en grisé" : ""}.
           </div>
@@ -158,7 +158,7 @@ export function AgentDetail({ agent, tournaments, players, teamLogos, onSetLogo,
         </div>
       </div>
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Équipes qui le jouent le plus</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Équipes qui le jouent le plus</div>
       {data.teams.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>—</div>
       ) : (

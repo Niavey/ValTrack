@@ -17,6 +17,9 @@ describe("adresses des pages", () => {
     expect(viewToHash({ name: "agent", agent: "KAY/O" })).toBe("#/agent/KAY%2FO");
     expect(viewToHash({ name: "quality", id: "t-1" })).toBe("#/donnees/t-1");
     expect(viewToHash({ name: "compare", a: "p1", b: "p2", period: "year:2026" })).toBe("#/comparer/p1/p2?periode=year:2026");
+    // depuis le menu : sans joueur
+    expect(viewToHash({ name: "compare" })).toBe("#/comparer");
+    expect(hashToView("#/comparer")).toEqual({ name: "compare" });
   });
   it("adresse vide ou inconnue → rien (page par défaut)", () => {
     expect(hashToView("")).toBe(null);

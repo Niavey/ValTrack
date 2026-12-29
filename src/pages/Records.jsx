@@ -8,7 +8,7 @@ import { MatchLink, InfoTip, DataFiltersPanel, RecordsSection } from "../compone
 function MatchDurationCard({ title, entries }) {
   return (
     <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
-      <div className="vt-label" style={{ marginBottom: 10 }}>{title}</div>
+      <div className="vt-section" style={{ marginBottom: 10 }}>{title}</div>
       {entries.length === 0 ? (
         <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucun match {title} enregistré.</div>
       ) : (() => {
@@ -46,7 +46,7 @@ function MatchDurationCard({ title, entries }) {
 function RankedCountList({ title, rows, countKey, unit }) {
   return (
     <div className="vt-panel vt-cut-sm" style={{ padding: 14 }}>
-      <div className="vt-label" style={{ marginBottom: 10 }}>{title}</div>
+      <div className="vt-section" style={{ marginBottom: 10 }}>{title}</div>
       {rows.length === 0 ? (
         <div style={{ color: "var(--text-dim)", fontSize: 13 }}>Aucune donnée pour l'instant.</div>
       ) : rows.map((p, i) => (
@@ -83,13 +83,13 @@ export function RecordsView({ tournaments, players, organizations = [], filters,
       <RecordsSection title="BO3" entries={BO3} />
       <RecordsSection title="BO5" entries={BO5} />
 
-      <div className="vt-label" style={{ marginBottom: 10 }}>Durée des matchs</div>
+      <div className="vt-section" style={{ marginBottom: 10 }}>Durée des matchs</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10, marginBottom: 28 }}>
         <MatchDurationCard title="BO3" entries={durations.BO3} />
         <MatchDurationCard title="BO5" entries={durations.BO5} />
       </div>
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>MVP & MJ</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>MVP & MJ</div>
       <InfoTip label="Qui est MVP / MJ ?" style={{ marginBottom: 10 }}>
         Sur chaque match, le meilleur rating toutes équipes confondues est le MVP ; le meilleur
         rating de l'équipe adverse au MVP est nommé MJ. Égalité de rating : KDA, puis ACS, puis

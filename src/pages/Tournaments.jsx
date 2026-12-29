@@ -490,7 +490,7 @@ function TournamentAwards({ tournament, players, agentPlays, teamLogos, onOpenPl
           )}
         </div>
         <div style={{ flex: "999 1 320px" }}>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Équipe-type du tournoi</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Équipe-type du tournoi</div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
             {allStar.slots.map(({ slot, member }) => {
               const info = ROLES[slot];
@@ -767,7 +767,7 @@ function TournamentRecordsTab({ tournament, players }) {
   if (!sections.length) return <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>Aucune stat saisie dans ce tournoi.</div>;
   return sections.map(([label, entries]) => (
     <div key={label} style={{ marginBottom: 20 }}>
-      <div className="vt-label" style={{ marginBottom: 8 }}>Records sur un match · {label}</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Records sur un match · {label}</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10 }}>
         {RECORD_FIELDS.map((f) => <RecordCard key={f.key} field={f} entries={entries} />)}
       </div>

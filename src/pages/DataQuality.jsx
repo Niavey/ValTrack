@@ -73,7 +73,7 @@ export function DataQualityView({ tournaments, tournamentId = "", onSelectTourna
         ))}
       </div>
       {!selected && perTournament.length > 1 && (<>
-        <div className="vt-label" style={{ marginBottom: 8 }}>Par tournoi</div>
+        <div className="vt-section" style={{ marginBottom: 8 }}>Par tournoi</div>
         <div className="vt-panel vt-cut-sm" style={{ marginBottom: 24 }}>
           {perTournament.map((t, i) => (
             <button key={t.id} type="button" className="vt-row" onClick={() => onSelectTournament(t.id)}
@@ -87,7 +87,7 @@ export function DataQualityView({ tournaments, tournamentId = "", onSelectTourna
         </div>
       </>)}
       {selected && (<>
-        <div className="vt-label" style={{ marginBottom: 8 }}>Matchs à reprendre ({toFix.length})</div>
+        <div className="vt-section" style={{ marginBottom: 8 }}>Matchs à reprendre ({toFix.length})</div>
         {toFix.length === 0 ? (
           <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14, marginBottom: 20 }}>Tous les matchs de ce tournoi sont complets et cohérents.</div>
         ) : (
@@ -108,11 +108,11 @@ export function DataQualityView({ tournaments, tournamentId = "", onSelectTourna
           </div>
         )}
       </>)}
-      <div className="vt-label" style={{ marginBottom: 8 }}>Incohérences</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Incohérences</div>
       {coherence.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14, marginBottom: 20 }}>Aucune incohérence détectée.</div>
       ) : <div style={{ marginBottom: 20 }}>{coherence.map((g) => issueGroup(g, "var(--red)"))}</div>}
-      <div className="vt-label" style={{ marginBottom: 8 }}>À compléter</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>À compléter</div>
       {groups.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--green)", fontSize: 14 }}>Rien à compléter : toutes les données sont renseignées.</div>
       ) : groups.map((g) => issueGroup(g, "var(--gold)"))}

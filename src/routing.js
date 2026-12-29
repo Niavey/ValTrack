@@ -38,7 +38,7 @@ export const tabLabel = (name, tab) => PAGE_TABS[name]?.find(([id]) => id === ta
 export function viewToHash(view) {
   let hash = "#/accueil";
   if (view?.name === "quality" && view.id) hash = `#/${LISTS.quality}/${encodeURIComponent(view.id)}`;
-  else if (view?.name === "compare" && view.a) hash = `#/comparer/${encodeURIComponent(view.a)}${view.b ? `/${encodeURIComponent(view.b)}` : ""}`;
+  else if (view?.name === "compare") hash = view.a ? `#/comparer/${encodeURIComponent(view.a)}${view.b ? `/${encodeURIComponent(view.b)}` : ""}` : "#/comparer";
   else if (LISTS[view?.name]) hash = `#/${LISTS[view.name]}`;
   else if (DETAILS[view?.name]) {
     const detail = DETAILS[view.name];
@@ -84,7 +84,8 @@ function pathToView(path) {
     try { id = decodeURIComponent(rawValue); } catch { /* prise telle quelle */ }
     return { name: "quality", id };
   }
-  // #/comparer/<a>[/<b>] : comparateur de joueurs
+  // #/comparer[/<a>[/<b>]] : comparateur de joueurs (sans joueur : choix des deux)
+  if (segment === "comparer" && !rawValue) return { name: "compare" };
   if (segment === "comparer" && rawValue) return { name: "compare", a: decode(rawValue), ...(rawTab ? { b: decode(rawTab) } : {}) };
   const detail = Object.entries(DETAILS).find(([, [s]]) => s === segment);
   if (detail && rawValue) {

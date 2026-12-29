@@ -31,7 +31,7 @@ function TrophySection({ player, onUpdate }) {
 
   return (
     <div style={{ marginBottom: 22 }}>
-      <div className="vt-label" style={{ marginBottom: 8 }}>Trophées</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Trophées</div>
       {trophies.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 10 }}>Aucun trophée pour le moment.</div>
       ) : (
@@ -261,7 +261,7 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
 
           <EloHistory history={eloHistory} />
 
-          <div className="vt-label" style={{ marginBottom: 8 }}>Autres stats</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Autres stats</div>
           <div className="vt-panel vt-cut" style={{ padding: 4, marginBottom: 22 }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>
               {STAT_FIELDS.filter((f) => !HEADLINE_KEYS.includes(f.key)).map((f) => (
@@ -304,7 +304,7 @@ export function PlayerDetail({ player, players, tournaments, teamLogos, onSetLog
             </div>
           </div>
 
-          <div className="vt-label" style={{ marginBottom: 8 }}>Historique d'équipes</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Historique d'équipes</div>
           {history.length === 0 ? (
             <div className="vt-panel vt-cut-sm" style={{ padding: 20, color: "var(--text-dim)", fontSize: 14 }}>Aucune équipe enregistrée.</div>
           ) : (
@@ -440,28 +440,28 @@ function PlayerPerformance({ player, tournaments, eloHistory, matchIds = null, o
   const form = useMemo(() => recentForm(history, 10), [history]);
   return (
     <div>
-      <div className="vt-label" style={{ marginBottom: 8 }}>Forme récente</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Forme récente</div>
       <div style={{ marginBottom: 22 }}><FormStrip form={form} /></div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14, marginBottom: 22 }}>
         <div>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Évolution de l'Elo</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Évolution de l'Elo</div>
           <LineChart points={eloSeries} format={(v) => String(Math.round(v))} color="var(--red)" reference={ELO_START} referenceLabel={`départ ${ELO_START}`} />
         </div>
         <div>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Rating match par match</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Rating match par match</div>
           <LineChart points={ratingSeries} format={(v) => v.toFixed(2)} color="var(--steel)" reference={1} referenceLabel="1,00" emptyText="Pas encore assez de matchs avec un Rating saisi." />
         </div>
       </div>
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Par équipe</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>Par équipe</div>
       <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
         Calculés sur les matchs des tournois (tous les matchs enregistrés, appliqués au classement ou non).
         Les stats ajoutées à la main sur le profil n'y figurent pas. La colonne Elo additionne les gains et pertes de ces matchs.
       </InfoTip>
       <SplitsTable rows={splits.byTeam} firstLabel="Équipe" showPeriod onOpen={onOpenTeam} />
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Par type de tournoi</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Par type de tournoi</div>
       <SplitsTable rows={splits.byType} firstLabel="Type" />
     </div>
   );

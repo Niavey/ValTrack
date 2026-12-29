@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
-import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download } from "lucide-react";
+import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, GitCompare, ClipboardCheck } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
@@ -25,6 +25,7 @@ import { hasScopedDataFilter, DEFAULT_DATA_FILTERS, normalizedTeamName, buildFil
 import { uid, normalizeHeader, COUNTRIES, STAT_FIELDS, computeDerived, emptyStats, currentTeam, transferPlayer, migratePlayer, migrateTournament, applyMatchToStats, removeMatchFromStats, resetAverageCounts } from "./domain/stats.js";
 import { CanEditContext, NavigateContext, ViewContext, BackContext } from "./components/context.jsx";
 import { DataFiltersPanel } from "./components/common.jsx";
+import { Sidebar, TopNav } from "./components/MainNav.jsx";
 import { Styles } from "./components/Styles.jsx";
 import { SaveStatus } from "./components/SaveStatus.jsx";
 import { GlobalSearch } from "./components/GlobalSearch.jsx";
@@ -919,6 +920,34 @@ export default function App() {
   const historyPending = !historyLoaded && !loadError;
   // modifier n'est possible qu'avec toutes les données chargées sans erreur
   const canEdit = (!supabase || Boolean(session)) && historyLoaded && !loadError;
+
+  // densité des tableaux, retenue sur l'appareil
+  const [compactTables, setCompactTablesState] = useState(() => { try { return localStorage.getItem("valtrack:density") === "compact"; } catch { return false; } });
+  const setCompactTables = (value) => { setCompactTablesState(value); try { localStorage.setItem("valtrack:density", value ? "compact" : "comfortable"); } catch { /* stockage indisponible */ } };
+  // entrées du menu (barre latérale et menu horizontal)
+  const navItems = [
+    { id: "home", group: "Compétition", views: ["home"], icon: <House size={15} />, label: "Accueil", onClick: () => setView({ name: "home" }) },
+    { id: "tournaments", group: "Compétition", views: ["tournaments", "tournament", "match"], icon: <Trophy size={15} />, label: "Tournois", onClick: backToTournaments },
+    { id: "leaderboard", group: "Analyses", views: ["leaderboard", "player"], icon: <Award size={15} />, label: "Classement", onClick: backToLeaderboard },
+    { id: "eloHistory", group: "Analyses", views: ["eloHistory"], icon: <Activity size={15} />, label: "Classement historique", onClick: () => setView({ name: "eloHistory" }) },
+    { id: "teams", group: "Analyses", views: ["teams", "team"], icon: <Shield size={15} />, label: "Équipes", onClick: () => setView({ name: "teams" }) },
+    { id: "agents", group: "Analyses", views: ["agents", "agent"], icon: <Crosshair size={15} />, label: "Agents", onClick: () => setView({ name: "agents" }) },
+    { id: "maps", group: "Analyses", views: ["maps", "map"], icon: <MapIcon size={15} />, label: "Maps", onClick: () => setView({ name: "maps" }) },
+    { id: "records", group: "Analyses", views: ["records"], icon: <Flame size={15} />, label: "Records", onClick: () => setView({ name: "records" }) },
+    { id: "compare", group: "Analyses", views: ["compare"], icon: <GitCompare size={15} />, label: "Comparateur", onClick: () => setView({ name: "compare" }) },
+    { id: "quality", group: "Gestion", views: ["quality"], icon: <ClipboardCheck size={15} />, label: "Qualité des données", onClick: () => setView({ name: "quality" }) },
+  ];
+  const brand = (
+    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      <div className="vt-cut-sm" style={{ background: "var(--red)", width: 34, height: 34, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <Swords size={18} color="#180508" />
+      </div>
+      <div>
+        <div className="vt-display" style={{ fontSize: 24, fontWeight: 700, letterSpacing: "0.04em", lineHeight: 1 }}>VALTRACK</div>
+        <div className="vt-label" style={{ color: "var(--text-dim)" }}>Registre de performances</div>
+      </div>
+    </div>
+  );
   // une ligne par joueur et par map où son agent est connu (profils, rôles, agent habituel)
   const agentPlays = useMemo(() => collectAgentPlays(tournaments), [tournaments, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const iglStats = useMemo(() => collectIglStats(tournaments), [tournaments]);
@@ -986,20 +1015,14 @@ export default function App() {
     <NavigateContext.Provider value={navigateTo}>
     <ViewContext.Provider value={{ view, patchView }}>
     <BackContext.Provider value={{ label: previousView ? viewTitle(previousView) : "", goBack: previousView ? () => window.history.back() : null }}>
-    <div className="vt-root" style={{ paddingBottom: 60 }}>
+    <div className={"vt-root" + (compactTables ? " vt-compact" : "")} style={{ paddingBottom: 60 }}>
       <Styles />
       <ConfirmHost>
+      <Sidebar items={navItems} view={view} brand={brand} compact={compactTables} onToggleCompact={setCompactTables} />
+      <div className="vt-shell">
       <div style={{ maxWidth: 1450, margin: "0 auto", padding: "28px 20px" }}>
         <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 14, marginBottom: 20 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <div className="vt-cut-sm" style={{ background: "var(--red)", width: 34, height: 34, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Swords size={18} color="#180508" />
-            </div>
-            <div>
-              <div className="vt-display" style={{ fontSize: 24, fontWeight: 700, letterSpacing: "0.04em", lineHeight: 1 }}>VALTRACK</div>
-              <div className="vt-label" style={{ color: "var(--text-dim)" }}>Registre de performances</div>
-            </div>
-          </div>
+          <div className="vt-brand-top">{brand}</div>
           <GlobalSearch players={players} tournaments={tournaments} organizations={organizations} onNavigate={(next) => setView(next)} gameDataVersion={gameDataVersion} />
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {!loaded && <Loader2 className="vt-mono" size={18} style={{ animation: "spin 1s linear infinite", color: "var(--text-dim)" }} />}
@@ -1068,26 +1091,8 @@ export default function App() {
           );
         })()}
 
-        {/* menu principal : défile horizontalement sur petit écran au lieu de déborder */}
-        <nav className="vt-nav vt-scroll" style={{ display: "flex", gap: 8, marginBottom: 22, overflowX: "auto", paddingBottom: 2 }}>
-          {[
-            ["home", ["home"], <House key="i" size={14} />, "Accueil", () => setView({ name: "home" })],
-            ["leaderboard", ["leaderboard", "player", "eloHistory", "compare"], <Award key="i" size={14} />, "Classement", backToLeaderboard],
-            ["tournaments", ["tournaments", "tournament", "match", "quality"], <Trophy key="i" size={14} />, "Tournois", backToTournaments],
-            ["records", ["records"], <Flame key="i" size={14} />, "Records", () => setView({ name: "records" })],
-            ["teams", ["teams", "team"], <Shield key="i" size={14} />, "Équipes", () => setView({ name: "teams" })],
-            ["agents", ["agents", "agent"], <Crosshair key="i" size={14} />, "Agents", () => setView({ name: "agents" })],
-            ["maps", ["maps", "map"], <MapIcon key="i" size={14} />, "Maps", () => setView({ name: "maps" })],
-          ].map(([id, views, icon, label, onClick]) => {
-            const active = views.includes(view.name);
-            return (
-              <button key={id} className="vt-btn vt-cut-sm" onClick={onClick} aria-current={active ? "page" : undefined}
-                style={{ flexShrink: 0, background: active ? "var(--panel-raised)" : "var(--panel)", borderColor: active ? "var(--steel)" : "var(--line)" }}>
-                {icon} {label}
-              </button>
-            );
-          })}
-        </nav>
+        {/* menu principal : barre latérale sur ordinateur, menu horizontal qui défile sur petit écran */}
+        <TopNav items={navItems} view={view} />
 
         {/* le classement s'affiche dès l'arrivée des joueurs ; les autres pages ont besoin de l'historique */}
         {historyPending && (
@@ -1251,6 +1256,7 @@ export default function App() {
         )}
         </>)}
         </Suspense>
+      </div>
       </div>
 
       {/* fenêtres d'édition : téléchargées à leur ouverture, sans encart de chargement */}
