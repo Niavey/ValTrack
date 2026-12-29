@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
-import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, GitCompare, ClipboardCheck, Megaphone, Binoculars } from "lucide-react";
+import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, GitCompare, ClipboardCheck, Megaphone, Binoculars, Users } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
@@ -51,6 +51,7 @@ const LOADERS = {
   maps: () => import("./pages/Maps.jsx"),
   igl: () => import("./pages/IglPage.jsx"),
   scouting: () => import("./pages/Scouting.jsx"),
+  rosters: () => import("./pages/Rosters.jsx"),
   modals: () => import("./components/modals.jsx"),
   editor: () => import("./components/MatchEditor.jsx"),
 };
@@ -75,6 +76,7 @@ const MapsView = page("maps", "MapsView");
 const IglView = page("igl", "IglView");
 const IglDetail = page("igl", "IglDetail");
 const ScoutingView = page("scouting", "ScoutingView");
+const RostersView = page("rosters", "RostersView");
 const MapDetail = page("maps", "MapDetail");
 const PlayerFormModal = page("modals", "PlayerFormModal");
 const ProfileEditModal = page("modals", "ProfileEditModal");
@@ -936,6 +938,7 @@ export default function App() {
     { id: "leaderboard", group: "Analyses", views: ["leaderboard", "player"], icon: <Award size={15} />, label: "Classement", onClick: backToLeaderboard },
     { id: "eloHistory", group: "Analyses", views: ["eloHistory"], icon: <Activity size={15} />, label: "Classement historique", onClick: () => setView({ name: "eloHistory" }) },
     { id: "teams", group: "Analyses", views: ["teams", "team"], icon: <Shield size={15} />, label: "Équipes", onClick: () => setView({ name: "teams" }) },
+    { id: "rosters", group: "Analyses", views: ["rosters"], icon: <Users size={15} />, label: "Rosters", onClick: () => setView({ name: "rosters" }) },
     { id: "agents", group: "Analyses", views: ["agents", "agent"], icon: <Crosshair size={15} />, label: "Agents", onClick: () => setView({ name: "agents" }) },
     { id: "maps", group: "Analyses", views: ["maps", "map"], icon: <MapIcon size={15} />, label: "Maps", onClick: () => setView({ name: "maps" }) },
     { id: "igl", group: "Analyses", views: ["igl", "iglPlayer"], icon: <Megaphone size={15} />, label: "IGL", onClick: () => setView({ name: "igl" }) },
@@ -988,7 +991,7 @@ export default function App() {
   const closeMatchEditor = () => { setModal(null); setEditingMatch(null); setFixSession(null); };
   // Nom d'une page pour le bouton retour : « Nova Esports · Matchs », « Masters 2024 »…
   const viewTitle = (v) => {
-    const lists = { home: "Accueil", leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique", igl: "IGL", scouting: "Scouting" };
+    const lists = { home: "Accueil", leaderboard: "Classement", tournaments: "Tournois", records: "Records", teams: "Équipes", agents: "Agents", maps: "Maps", quality: "Qualité des données", eloHistory: "Classement historique", igl: "IGL", scouting: "Scouting", rosters: "Rosters" };
     let title = lists[v.name] || "";
     if (v.name === "quality" && v.id) title = `Qualité · ${dataIndex(tournaments).tournament(v.id)?.name || "tournoi"}`;
     if (v.name === "player") title = byId(players).get(v.id)?.name || "Joueur";
@@ -1138,6 +1141,7 @@ export default function App() {
             onOpenTeam={(team) => openTeam(orgKeyOf(team))}
           />
         )}
+        {view.name === "rosters" && <RostersView tournaments={tournaments} players={displayPlayers} />}
         {view.name === "scouting" && <ScoutingView tournaments={tournaments} players={displayPlayers} agentPlays={agentPlays} />}
         {view.name === "igl" && <IglView tournaments={tournaments} players={displayPlayers} />}
         {view.name === "iglPlayer" && <IglDetail view={view} tournaments={tournaments} players={displayPlayers} onBack={() => setView({ name: "igl" })} />}

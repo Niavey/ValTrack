@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rosterEras } from "./rosterEras.js";
+import { rosterEras, allRosterEras } from "./rosterEras.js";
 
 // une équipe "A" (organisation name:alpha) contre une équipe "B", un match par tournoi ou plus
 const map = (win, lineupA, igl) => ({ a: win ? 13 : 7, b: win ? 7 : 13, map: "Bind", lineupA, lineupB: ["b1", "b2", "b3", "b4", "b5"], ...(igl ? { igl: { A: igl } } : {}) });
@@ -103,5 +103,25 @@ describe("rosters et IGL : époques", () => {
     n = 0;
     expect(rosterEras("name:zzz", [tour("2025-01-01", R1, [])])).toEqual([]);
     expect(rosterEras(KEY, [tour("2025-01-01", R1, [])])).toEqual([]);
+  });
+});
+
+describe("rosters : détails d'une époque et classement", () => {
+  it("Rating des joueurs, map pool, Elo max ; toutes les organisations", () => {
+    n = 0;
+    const ts = [
+      tour("2025-01-01", R1, [match("m1", { lineup: R1, igl: "p1", rating: 1.2 }), match("m2", { lineup: R1, igl: "p1", win: false, rating: 0.8 })]),
+      tour("2025-03-01", R2, [match("m3", { lineup: R2, igl: "p1", maps: 2 })]),
+    ];
+    const [first, second] = rosterEras(KEY, ts);
+    expect(first.players.find((p) => p.id === "p1")).toEqual({ id: "p1", matches: 2, rating: 1.0 });
+    expect(first.maps).toEqual([{ map: "Bind", played: 2, won: 1, winRate: 0.5 }]);
+    expect(second.maps[0]).toMatchObject({ map: "Bind", played: 2, won: 2 });
+    expect(Number.isFinite(first.eloPeak)).toBe(true);
+    const all = allRosterEras(ts);
+    expect(all.filter((e) => e.org === KEY).map((e) => e.index)).toEqual([0, 1]);
+    expect(all.find((e) => e.org === KEY).teamName).toBe("Alpha");
+    expect(all.some((e) => e.teamName === "Beta")).toBe(true);
+    expect(allRosterEras(ts)).toBe(all); // mis en cache
   });
 });

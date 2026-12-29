@@ -6,13 +6,10 @@ import { playerIglPeriods } from "../domain/playerCareer.js";
 import { usePeriod, usePageState, useNavigate } from "../components/context.jsx";
 import { BackButton, InfoTip, CountryFlag } from "../components/common.jsx";
 import DataTable from "../components/DataTable.jsx";
-import { pct, signed, winColor, formatPeriod } from "../components/format.js";
+import { pct, signed, winColor, formatPeriod, daysBetween, durationText } from "../components/format.js";
 import { currentTeam } from "../domain/stats.js";
 
 const record = (r) => `${r.wins}-${r.draws ? `${r.draws}-` : ""}${r.losses}`;
-// durée en jours entre deux dates AAAA-MM-JJ
-const days = (a, b) => (a && b ? Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 86400000)) : null);
-const durationText = (d) => (d === null ? "—" : d >= 365 ? `${(d / 365).toFixed(1).replace(".", ",")} an${d >= 730 ? "s" : ""}` : d >= 31 ? `${Math.round(d / 30.4)} mois` : `${d} j`);
 
 const HOW = (
   <InfoTip label="Comment c'est calculé ?" style={{ marginBottom: 10 }}>
@@ -31,7 +28,7 @@ export function IglView({ tournaments, players }) {
   const leaders = useMemo(() => collectIglLeaders(tournaments, { matchIds: period.ids }), [tournaments, period.ids]);
   const rows = leaders.filter((l) => l.matches >= Math.max(0, Number(minMatches) || 0)).map((l) => {
     const p = byId.get(l.id);
-    return { ...l, name: p?.name || "Joueur supprimé", nationality: p?.nationality, titleCount: l.titles.length, teamCount: l.teams.length, duration: days(l.first, l.last) };
+    return { ...l, name: p?.name || "Joueur supprimé", nationality: p?.nationality, titleCount: l.titles.length, teamCount: l.teams.length, duration: daysBetween(l.first, l.last) };
   });
   return (
     <div>
@@ -100,7 +97,7 @@ export function IglDetail({ view, tournaments, players, onBack }) {
             {stat("Victoires", pct(leader.winRate), winColor(leader.winRate))}
             {stat("Elo équipe", signed(leader.eloDelta), leader.eloDelta >= 0 ? "var(--green)" : "var(--red)")}
             {stat("Périodes", leader.periods)}
-            {stat("Durée", durationText(days(leader.first, leader.last)))}
+            {stat("Durée", durationText(daysBetween(leader.first, leader.last)))}
             {stat("Titres", leader.titles.length, leader.titles.length ? "var(--gold)" : undefined)}
           </div>
         )}
@@ -127,7 +124,7 @@ export function IglDetail({ view, tournaments, players, onBack }) {
             columns={[
               { key: "teamName", label: "Équipe", sortable: false, render: (r) => <span className="vt-display" style={{ fontWeight: 700, fontSize: 15 }}>{r.teamName}</span> },
               { key: "first", label: "Période", align: "left", sortable: false, render: (r) => <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{formatPeriod(r.first, r.last, false)}</span> },
-              { key: "duration", label: "Durée", sortable: false, value: (r) => days(r.first, r.last), format: durationText },
+              { key: "duration", label: "Durée", sortable: false, value: (r) => daysBetween(r.first, r.last), format: durationText },
               { key: "matches", label: "Matchs", sortable: false },
               { key: "record", label: "Bilan", sortable: false, render: (r) => <span style={{ color: winColor(r.wins + r.losses ? r.wins / (r.wins + r.losses) : null) }}>{record(r)}</span> },
               { key: "rating", label: "Rating", sortable: false, format: (v) => v.toFixed(2) },

@@ -30,3 +30,7 @@ export function formatPeriod(since, until, active) {
   if (since && until && since !== until) return `${since} → ${until}`;
   return since || until || "—";
 }
+
+// durée entre deux dates AAAA-MM-JJ, en jours, et texte court (« 8 mois », « 1,5 an »)
+export const daysBetween = (a, b) => (a && b ? Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 86400000)) : null);
+export const durationText = (d) => (d === null || d === undefined ? "—" : d >= 365 ? `${(d / 365).toFixed(1).replace(".", ",")} an${d >= 730 ? "s" : ""}` : d >= 31 ? `${Math.round(d / 30.4)} mois` : `${d} j`);

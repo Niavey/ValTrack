@@ -2,7 +2,7 @@
 //   #/accueil (page d'ouverture) · #/classement · #/joueur/<id> · #/tournois · #/tournoi/<id> · #/records
 //   #/equipes · #/equipe/<clé> · #/agents · #/agent/<nom> · #/maps · #/map/<nom>
 //   #/match/<id> · #/donnees[/<tournoi>] (qualité des données) · #/classement-historique
-//   #/comparer/<joueur>[/<joueur>] (comparateur de joueurs) · #/igl · #/igl/<joueur> · #/scouting
+//   #/comparer/<joueur>[/<joueur>] (comparateur de joueurs) · #/igl · #/igl/<joueur> · #/scouting · #/rosters
 // Actualiser garde la page, le bouton « précédent » du navigateur fonctionne, et on peut
 // mettre une page en favori.
 //
@@ -14,7 +14,7 @@
 const LISTS = {
   home: "accueil", leaderboard: "classement", tournaments: "tournois", records: "records",
   teams: "equipes", agents: "agents", maps: "maps", quality: "donnees", eloHistory: "classement-historique",
-  igl: "igl", scouting: "scouting",
+  igl: "igl", scouting: "scouting", rosters: "rosters",
 };
 const DETAILS = {
   player: ["joueur", "id"], tournament: ["tournoi", "id"], team: ["equipe", "key"],

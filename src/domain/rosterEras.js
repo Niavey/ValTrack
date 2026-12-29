@@ -27,6 +27,8 @@ function tournamentEntry(t, team, eloHistory, config) {
   const iglMaps = new Map(); // playerId → maps menées
   let teamMaps = 0;
   const record = emptyRecord();
+  const playerStats = new Map(); // playerId → { matches, ratingSum, rated }
+  const mapPool = new Map(); // nom de map → { played, won }
   (t.matches || []).forEach((m) => {
     if (m.teamAId !== team.id && m.teamBId !== team.id) return;
     const side = m.teamAId === team.id ? "A" : "B";
@@ -40,6 +42,11 @@ function tournamentEntry(t, team, eloHistory, config) {
     played.forEach((map) => {
       const own = num(side === "A" ? map.a : map.b), opp = num(side === "A" ? map.b : map.a);
       if (own > opp) record.mapsWon += 1; else record.mapsLost += 1;
+      if (map.map) {
+        const e = mapPool.get(map.map) || { played: 0, won: 0 };
+        e.played += 1; if (own > opp) e.won += 1;
+        mapPool.set(map.map, e);
+      }
     });
     const teamA = t.teams.find((x) => x.id === m.teamAId);
     const teamB = t.teams.find((x) => x.id === m.teamBId);
@@ -51,13 +58,23 @@ function tournamentEntry(t, team, eloHistory, config) {
     }
     own.forEach(([id]) => {
       const rating = m.stats?.[id]?.rating;
-      if (rating !== "" && rating !== undefined && rating !== null && Number.isFinite(Number(rating))) { record.ratingSum += Number(rating); record.ratingCount += 1; }
+      const ps = playerStats.get(id) || { matches: 0, ratingSum: 0, rated: 0 };
+      ps.matches += 1;
+      if (rating !== "" && rating !== undefined && rating !== null && Number.isFinite(Number(rating))) {
+        record.ratingSum += Number(rating); record.ratingCount += 1;
+        ps.ratingSum += Number(rating); ps.rated += 1;
+      }
+      playerStats.set(id, ps);
     });
     const leader = effectiveMatchIgl(m, teamA, teamB)[side];
     if (leader) iglMaps.set(leader, (iglMaps.get(leader) || 0) + Math.max(1, played.length));
   });
   if (!record.matches) return null;
-  record.eloChange = eloHistory.filter((h) => h.tournamentId === t.id && h.type === "match").reduce((s, h) => s + num(h.delta), 0);
+  const tournamentElo = eloHistory.filter((h) => h.tournamentId === t.id && h.type === "match");
+  record.eloChange = tournamentElo.reduce((s, h) => s + num(h.delta), 0);
+  // Elo le plus haut atteint par l'équipe pendant le tournoi (après un match)
+  const peaks = tournamentElo.filter((h) => Number.isFinite(h.strengthBefore)).map((h) => h.strengthBefore + num(h.delta));
+  const eloPeak = peaks.length ? Math.max(...peaks) : null;
   const lineupsKnown = teamMaps > 0;
   const core = lineupsKnown
     ? [...maps].filter(([, n]) => n >= teamMaps * config.coreShare).sort((a, b) => b[1] - a[1]).map(([id]) => id)
@@ -66,7 +83,7 @@ function tournamentEntry(t, team, eloHistory, config) {
   return {
     tournamentId: t.id, tournamentName: t.name, type: t.type, date: t.date || "",
     title: Boolean(t.finished && isTournamentWinner(t, team.id)),
-    core, registered: [...team.playerIds], lineupsKnown, igl, record,
+    core, registered: [...team.playerIds], lineupsKnown, igl, record, playerStats, mapPool, eloPeak,
   };
 }
 
@@ -86,6 +103,30 @@ const rates = (r) => ({
   mapRate: r.mapsWon + r.mapsLost ? r.mapsWon / (r.mapsWon + r.mapsLost) : null,
   rating: r.ratingCount ? r.ratingSum / r.ratingCount : null,
 });
+
+// détails d'une époque à partir de ses tournois : Elo max, joueurs (Rating), map pool
+function eraDetails(entries) {
+  const players = new Map(), maps = new Map();
+  let eloPeak = null;
+  entries.forEach((e) => {
+    if (e.eloPeak !== null && (eloPeak === null || e.eloPeak > eloPeak)) eloPeak = e.eloPeak;
+    e.playerStats.forEach((ps, id) => {
+      const x = players.get(id) || { matches: 0, ratingSum: 0, rated: 0 };
+      x.matches += ps.matches; x.ratingSum += ps.ratingSum; x.rated += ps.rated;
+      players.set(id, x);
+    });
+    e.mapPool.forEach((mp, name) => {
+      const x = maps.get(name) || { played: 0, won: 0 };
+      x.played += mp.played; x.won += mp.won;
+      maps.set(name, x);
+    });
+  });
+  return {
+    eloPeak,
+    players: [...players].map(([id, x]) => ({ id, matches: x.matches, rating: x.rated ? x.ratingSum / x.rated : null })).sort((a, b) => b.matches - a.matches),
+    maps: [...maps].map(([map, x]) => ({ map, played: x.played, won: x.won, winRate: x.played ? x.won / x.played : null })).sort((a, b) => b.played - a.played || a.map.localeCompare(b.map)),
+  };
+}
 
 // époques dans l'ordre chronologique :
 // [{ index, from, to, tournaments[], core[], lineupsKnown, igl, record, titles[], ...rates,
@@ -117,7 +158,7 @@ export function rosterEras(key, tournaments, config = ERAS_CONFIG) {
     eras.push({ index: eras.length, from: e.date, to: e.date, tournaments: [e], core: e.core, registered: e.registered, lineupsKnown: e.lineupsKnown, igl: e.igl, record });
   });
   return eras.map((era, i) => {
-    const out = { ...era, titles: era.tournaments.filter((e) => e.title), ...rates(era.record), change: null };
+    const out = { ...era, titles: era.tournaments.filter((e) => e.title), ...rates(era.record), ...eraDetails(era.tournaments), change: null };
     delete out.registered;
     const prev = eras[i - 1];
     if (prev) {
@@ -133,4 +174,20 @@ export function rosterEras(key, tournaments, config = ERAS_CONFIG) {
     }
     return out;
   });
+}
+
+// Toutes les époques de toutes les organisations (classement des rosters).
+// names : orgKey → nom affiché (sinon le dernier nom d'équipe utilisé)
+const allCache = new WeakMap();
+export function allRosterEras(tournaments) {
+  const key = tournaments || [];
+  if (allCache.has(key)) return allCache.get(key);
+  const orgs = new Map();
+  chronologicalTournaments(tournaments).forEach((t) => (t.teams || []).forEach((team) => orgs.set(orgKeyOf(team), team.name)));
+  const out = [];
+  orgs.forEach((name, org) => {
+    rosterEras(org, tournaments).forEach((era) => out.push({ ...era, org, teamName: name }));
+  });
+  allCache.set(key, out);
+  return out;
 }

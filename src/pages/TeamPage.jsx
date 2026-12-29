@@ -19,7 +19,7 @@ import { historyInPeriod, rosterSinceDate } from "../domain/period.js";
 import { teamMatchHistory } from "../domain/matchHistory.js";
 import { computeTeamMapPool, computeTeamAgents, recentForm, teamEloSeries, teamRecordByType } from "../domain/insights.js";
 import { getLogo, TROPHY_COLOR, hasStatValue, num, fmtStat, currentTeam, isFreeAgent, TROPHY_RANK, emptyStats } from "../domain/stats.js";
-import { useNavigate, useCanEdit, usePageTab, usePeriod } from "../components/context.jsx";
+import { useNavigate, useCanEdit, usePageTab, usePeriod, usePageState } from "../components/context.jsx";
 import { MatchHistoryTab, ResultMark, MapNameLink, InfoTip, IglBadge, BackButton, MatchLink, StatCard, FormStrip } from "../components/common.jsx";
 import { winColor, signed, thStyle, tdStyle, formatPeriod, eloBarPercent } from "../components/format.js";
 import { LineChart } from "../components/charts.jsx";
@@ -116,7 +116,108 @@ function RosterErasSection({ teamKey, tournaments, playerName, onOpenPlayer }) {
         );
       })}
     </div>
+    {eras.length >= 2 && <EraComparison eras={eras} playerName={playerName} onOpenPlayer={onOpenPlayer} />}
   </>);
+}
+
+// comparaison libre de deux époques de l'équipe (par défaut : les deux dernières)
+function EraComparison({ eras, playerName, onOpenPlayer }) {
+  const [picked, setPicked] = usePageState("era-compare", null);
+  const a = eras[picked?.[0]] ? picked[0] : eras.length - 2;
+  const b = eras[picked?.[1]] ? picked[1] : eras.length - 1;
+  const E = [eras[a], eras[b]];
+  const label = (e) => `Époque ${e.index + 1} · ${e.from === e.to ? e.from || "—" : `${e.from || "?"} → ${e.to || "?"}`}`;
+  const select = (i) => (
+    <select className="vt-select" style={{ width: "100%" }} value={i === 0 ? a : b} onChange={(ev) => setPicked(i === 0 ? [Number(ev.target.value), b] : [a, Number(ev.target.value)])}>
+      {eras.map((e) => <option key={e.index} value={e.index}>{label(e)}</option>)}
+    </select>
+  );
+  const better = (x, y) => (x === null || y === null || x === undefined || y === undefined || Math.abs(x - y) < 1e-9 ? null : x > y ? 0 : 1);
+  const line = (name, values, format) => {
+    const w = better(values[0], values[1]);
+    return (
+      <tr key={name} style={{ borderBottom: "1px solid var(--line)" }}>
+        <td style={{ padding: "7px 10px", fontSize: 12, color: "var(--text-dim)" }}>{name}</td>
+        {values.map((v, i) => <td key={i} className="vt-mono" style={{ padding: "7px 10px", textAlign: "right", fontWeight: w === i ? 700 : 400, color: w === i ? "var(--green)" : undefined }}>{v === null || v === undefined ? "—" : format(v)}</td>)}
+      </tr>
+    );
+  };
+  const mapNames = [...new Set(E.flatMap((e) => e.maps.map((m) => m.map)))];
+  const mapOf = (e, name) => e.maps.find((m) => m.map === name) || null;
+  const players = [...new Set(E.flatMap((e) => e.core))];
+  const playerOf = (e, id) => e.players.find((p) => p.id === id) || null;
+  const head = (
+    <thead><tr style={{ borderBottom: "1px solid var(--line)" }}>
+      <th style={{ width: "34%" }} />
+      {E.map((e) => <th key={e.index} className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }}>Époque {e.index + 1}</th>)}
+    </tr></thead>
+  );
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Comparer deux époques</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10, marginBottom: 10 }}>{select(0)}{select(1)}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))", gap: 14, alignItems: "start" }}>
+        <div className="vt-panel vt-cut-sm vt-scroll" style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            {head}
+            <tbody>
+              {line("Matchs", E.map((e) => e.record.matches), String)}
+              {line("Victoires", E.map((e) => e.winRate), pctText)}
+              {line("Maps gagnées", E.map((e) => e.mapRate), pctText)}
+              {line("Rating moyen", E.map((e) => e.rating), ratingText)}
+              {line("Elo gagné", E.map((e) => e.record.eloChange), (v) => signed(Math.round(v)))}
+              {line("Elo max", E.map((e) => e.eloPeak), (v) => String(Math.round(v)))}
+              {line("Titres", E.map((e) => e.titles.length), String)}
+              <tr><td style={{ padding: "7px 10px", fontSize: 12, color: "var(--text-dim)" }}>IGL</td>{E.map((e) => <td key={e.index} style={{ padding: "7px 10px", textAlign: "right", fontSize: 13 }}>{e.igl ? playerName(e.igl) : "—"}</td>)}</tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="vt-panel vt-cut-sm vt-scroll" style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead><tr style={{ borderBottom: "1px solid var(--line)" }}>
+              <th className="vt-th" style={{ padding: "8px 10px", textAlign: "left" }}>Titulaires · Rating</th>
+              {E.map((e) => <th key={e.index} className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }}>Époque {e.index + 1}</th>)}
+            </tr></thead>
+            <tbody>
+              {players.map((id) => {
+                const v = E.map((e) => (e.core.includes(id) ? playerOf(e, id) : null));
+                const w = better(v[0]?.rating ?? null, v[1]?.rating ?? null);
+                return (
+                  <tr key={id} style={{ borderBottom: "1px solid var(--line)" }}>
+                    <td style={{ padding: "7px 10px" }}><button type="button" className="vt-link" onClick={() => onOpenPlayer?.(id)}>{playerName(id)}</button></td>
+                    {v.map((x, i) => <td key={i} className="vt-mono" style={{ padding: "7px 10px", textAlign: "right", fontWeight: w === i ? 700 : 400, color: w === i ? "var(--green)" : x ? undefined : "var(--text-dim)" }}>
+                      {x ? <>{ratingText(x.rating)} <span style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 400 }}>({x.matches})</span></> : "—"}</td>)}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="vt-panel vt-cut-sm vt-scroll" style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead><tr style={{ borderBottom: "1px solid var(--line)" }}>
+              <th className="vt-th" style={{ padding: "8px 10px", textAlign: "left" }}>Map pool · victoires</th>
+              {E.map((e) => <th key={e.index} className="vt-th" style={{ padding: "8px 10px", textAlign: "right" }}>Époque {e.index + 1}</th>)}
+            </tr></thead>
+            <tbody>
+              {mapNames.length === 0 && <tr><td colSpan={3} style={{ padding: 10, color: "var(--text-dim)" }}>Maps non saisies.</td></tr>}
+              {mapNames.map((name) => {
+                const v = E.map((e) => mapOf(e, name));
+                const w = better(v[0]?.winRate ?? null, v[1]?.winRate ?? null);
+                return (
+                  <tr key={name} style={{ borderBottom: "1px solid var(--line)" }}>
+                    <td style={{ padding: "7px 10px" }}>{name}</td>
+                    {v.map((x, i) => <td key={i} className="vt-mono" style={{ padding: "7px 10px", textAlign: "right", fontWeight: w === i ? 700 : 400, color: w === i ? "var(--green)" : x ? undefined : "var(--text-dim)" }}>
+                      {x ? <>{pctText(x.winRate)} <span style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 400 }}>({x.won}/{x.played})</span></> : "—"}</td>)}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ---------- face-à-face entre deux équipes ----------
