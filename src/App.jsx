@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
-import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, GitCompare, ClipboardCheck, Megaphone, Binoculars } from "lucide-react";
+import { Search, Plus, Upload, X, House, Crosshair, Swords, Loader2, ListPlus, Trophy, Award, Flame, Shield, Map as MapIcon, Activity, Download, ClipboardCheck, Megaphone, Binoculars } from "lucide-react";
 import "flag-icons/css/flag-icons.min.css";
 import { isSupabaseConfigured, supabase } from "./supabaseClient";
 import { loadValtrackData, upsertPlayerDb, upsertPlayersDb, deletePlayerDb, upsertTournamentDb, upsertTeamDb, setTeamLogoDb, setHiddenTeamDb, saveGameSettingDb, migrateLegacySnapshotDb, readLegacyWindowStorage, loadTeamLogosDb, saveBatchDb } from "./valtrackDb";
@@ -933,15 +933,13 @@ export default function App() {
   const navItems = [
     { id: "home", group: "Compétition", views: ["home"], icon: <House size={15} />, label: "Accueil", onClick: () => setView({ name: "home" }) },
     { id: "tournaments", group: "Compétition", views: ["tournaments", "tournament", "match"], icon: <Trophy size={15} />, label: "Tournois", onClick: backToTournaments },
-    { id: "leaderboard", group: "Analyses", views: ["leaderboard", "player"], icon: <Award size={15} />, label: "Classement", onClick: backToLeaderboard },
-    { id: "eloHistory", group: "Analyses", views: ["eloHistory"], icon: <Activity size={15} />, label: "Classement historique", onClick: () => setView({ name: "eloHistory" }) },
+    { id: "leaderboard", group: "Analyses", views: ["leaderboard", "player", "eloHistory", "compare"], icon: <Award size={15} />, label: "Classement", onClick: backToLeaderboard },
     { id: "teams", group: "Analyses", views: ["teams", "team"], icon: <Shield size={15} />, label: "Équipes", onClick: () => setView({ name: "teams" }) },
     { id: "agents", group: "Analyses", views: ["agents", "agent"], icon: <Crosshair size={15} />, label: "Agents", onClick: () => setView({ name: "agents" }) },
     { id: "maps", group: "Analyses", views: ["maps", "map"], icon: <MapIcon size={15} />, label: "Maps", onClick: () => setView({ name: "maps" }) },
     { id: "igl", group: "Analyses", views: ["igl", "iglPlayer"], icon: <Megaphone size={15} />, label: "IGL", onClick: () => setView({ name: "igl" }) },
     { id: "scouting", group: "Analyses", views: ["scouting"], icon: <Binoculars size={15} />, label: "Scouting", onClick: () => setView({ name: "scouting" }) },
     { id: "records", group: "Analyses", views: ["records"], icon: <Flame size={15} />, label: "Records", onClick: () => setView({ name: "records" }) },
-    { id: "compare", group: "Analyses", views: ["compare"], icon: <GitCompare size={15} />, label: "Comparateur", onClick: () => setView({ name: "compare" }) },
     { id: "quality", group: "Gestion", views: ["quality"], icon: <ClipboardCheck size={15} />, label: "Qualité des données", onClick: () => setView({ name: "quality" }) },
   ];
   const brand = (
