@@ -4,9 +4,10 @@ import { Search } from "lucide-react";
 import { computeTeamElo } from "../domain/elo.js";
 import { ROLES, getAgents, getMaps } from "../domain/valorant.js";
 import { currentTeam, isFreeAgent } from "../domain/stats.js";
+import { searchKey, searchItems } from "../domain/search.js";
 
 // ---------- recherche globale (Ctrl+K / ⌘K) ----------
-const searchKey = (v) => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const GROUP_LABELS = { Joueur: "Joueurs", "Équipe": "Équipes", Tournoi: "Tournois", Agent: "Agents", Map: "Maps" };
 export function GlobalSearch({ players, tournaments, organizations, onNavigate, gameDataVersion }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -31,17 +32,18 @@ export function GlobalSearch({ players, tournaments, organizations, onNavigate, 
     ...tournaments.map((t) => ({ type: "Tournoi", label: t.name, hint: [t.type, t.date].filter(Boolean).join(" · "), view: { name: "tournament", id: t.id } })),
     ...getAgents().map((a) => ({ type: "Agent", label: a.name, hint: ROLES[a.role]?.label || "", view: { name: "agent", agent: a.name } })),
     ...getMaps().map((m) => ({ type: "Map", label: m, hint: "", view: { name: "map", map: m } })),
-  ], [players, tournaments, organizations, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  // noms normalisés une seule fois (pas à chaque touche tapée)
+  ].map((e) => ({ ...e, __searchKey: searchKey(e.label) })), [players, tournaments, organizations, gameDataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const q = searchKey(query.trim());
-  const results = q
-    ? entries
-      .map((e) => ({ e, k: searchKey(e.label) }))
-      .filter(({ k }) => k.includes(q))
-      .sort((x, y) => Number(y.k.startsWith(q)) - Number(x.k.startsWith(q)) || x.k.length - y.k.length)
-      .slice(0, 8)
-      .map(({ e }) => e)
-    : [];
+  const q = searchKey(query);
+  // résultats regroupés par type (Joueurs, Équipes…), le groupe du meilleur résultat en premier ;
+  // tolère une faute de frappe à partir de 4 lettres
+  const results = useMemo(() => {
+    if (!q) return [];
+    const found = searchItems(entries, q, (e) => e.label, 10);
+    const order = [...new Set(found.map((e) => e.type))];
+    return order.flatMap((type) => found.filter((e) => e.type === type));
+  }, [entries, q]);
 
   const go = (entry) => {
     if (!entry) return;
@@ -76,17 +78,19 @@ export function GlobalSearch({ players, tournaments, organizations, onNavigate, 
         <div className="vt-panel vt-cut-sm" role="listbox" style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 40, padding: 4, boxShadow: "0 10px 30px rgba(0,0,0,0.45)" }}>
           {results.length === 0 ? (
             <div style={{ padding: "10px 12px", fontSize: 13, color: "var(--text-dim)" }}>Aucun résultat.</div>
-          ) : results.map((r, i) => (
-            <div key={r.type + r.label + i} role="option" aria-selected={i === active}
+          ) : results.map((r, i) => (<div key={r.type + r.label + i}>
+            {(i === 0 || results[i - 1].type !== r.type) && (
+              <div className="vt-label" style={{ fontSize: 10, padding: i ? "8px 12px 2px" : "4px 12px 2px" }}>{GROUP_LABELS[r.type] || r.type}</div>
+            )}
+            <div role="option" aria-selected={i === active}
               onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); go(r); }}
               style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 12px", cursor: "pointer", background: i === active ? "var(--panel-raised)" : "transparent" }}>
               <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 <span className="vt-display" style={{ fontWeight: 600 }}>{r.label}</span>
                 {r.hint && <span style={{ fontSize: 12, color: "var(--text-dim)", marginLeft: 8 }}>{r.hint}</span>}
               </span>
-              <span className="vt-label" style={{ flexShrink: 0 }}>{r.type}</span>
             </div>
-          ))}
+          </div>))}
         </div>
       )}
     </div>
