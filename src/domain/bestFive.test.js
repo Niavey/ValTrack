@@ -14,7 +14,7 @@ describe("Meilleurs 5", () => {
   const all = [
     ...plays("smk", "Omen", 10), ...plays("due1", "Jett", 10), ...plays("due2", "Raze", 10),
     ...plays("ini", "Sova", 10), ...plays("sen", "Killjoy", 10), ...plays("rookie", "Jett", 10),
-    ...["Jett", "Sova", "Omen", "Killjoy", "Raze", "Fade", "Viper", "Cypher"].flatMap((a) => plays("flex", a, 1)),
+    ...["Jett", "Sova", "Omen", "Killjoy", "Raze", "Fade", "Astra", "Cypher"].flatMap((a) => plays("flex", a, 1)),
   ];
 
   it("un joueur par poste, Flex en priorité à un vrai Flex", () => {

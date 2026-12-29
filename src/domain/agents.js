@@ -9,6 +9,8 @@ export const ROLE_CONFIG = {
   majority: 0.6,     // ≥ 60 % d'un rôle (pondéré) → ce rôle
   flexShare: 0.25,   // sinon Flex si au moins 2 rôles à ≥ 25 %
   minMaps: 5,        // en dessous, pas assez de données pour décider
+  hybridExclusive: 0.7, // joue presque que l'agent hybride (≥ 70 % des maps, pondéré) : rôle officiel
+  secondaryShare: 0.2,  // rôle officiel joué à ≥ 20 % sans être le principal : « situationnel »
 };
 
 // Une ligne par joueur et par map où son agent est connu, dans l'ordre chronologique.
@@ -64,27 +66,59 @@ export function collectAgentPlays(tournaments) {
   return plays;
 }
 
-// Rôle à partir d'une liste de maps jouées (ordre chronologique) : majorité pondérée, les maps
-// récentes comptant plus. Renvoie { role, shares, maps } ; role = null si pas assez de maps.
-export function computeRole(plays, config = ROLE_CONFIG) {
-  const withRole = plays.filter((p) => p.role);
-  if (withRole.length < config.minMaps) return { role: null, shares: {}, maps: withRole.length };
+// Agents hybrides : leur rôle officiel ne dit pas forcément le rôle du joueur. Pour le calcul du
+// rôle d'un JOUEUR, leurs maps sont rangées dans le rôle (parmi ces candidats) qui domine ses
+// autres agents ; à égalité, ou si ses autres agents ne sont d'aucun de ces rôles, ou s'il ne
+// joue presque que cet agent (part ≥ hybridExclusive), elles gardent le rôle officiel.
+// Le rôle officiel de l'agent (pick rates, fiches agents…) ne change pas.
+export const HYBRID_AGENTS = {
+  Viper: ["sentinel", "controller"],
+};
+
+// poids des maps : les plus récentes comptent plus (demi-vie halfLifeMaps)
+const recencyWeights = (list, config) => list.map((_, i) => Math.pow(0.5, (list.length - 1 - i) / config.halfLifeMaps));
+
+// part de chaque rôle (pondérée), avec un rôle par map donné par roleOf(play)
+function weightedShares(list, weights, roleOf) {
   const totals = {};
   let sum = 0;
-  withRole.forEach((p, i) => {
-    const age = withRole.length - 1 - i;
-    const w = Math.pow(0.5, age / config.halfLifeMaps);
-    totals[p.role] = (totals[p.role] || 0) + w;
-    sum += w;
+  list.forEach((p, i) => { const r = roleOf(p); if (!r) return; totals[r] = (totals[r] || 0) + weights[i]; sum += weights[i]; });
+  return Object.fromEntries(Object.entries(totals).map(([r, w]) => [r, sum ? w / sum : 0]));
+}
+
+// Rôle à partir d'une liste de maps jouées (ordre chronologique) : majorité pondérée, les maps
+// récentes comptant plus, agents hybrides interprétés selon le profil (voir HYBRID_AGENTS).
+// Renvoie { role, shares, officialShares, secondary, maps } ; role = null si pas assez de maps.
+//   shares : parts après interprétation des agents hybrides (base du rôle)
+//   officialShares : parts selon le rôle officiel de chaque agent
+//   secondary : autres rôles officiels joués à ≥ secondaryShare (« situationnel »), hors Flex
+export function computeRole(plays, config = ROLE_CONFIG) {
+  const withRole = plays.filter((p) => p.role);
+  if (withRole.length < config.minMaps) return { role: null, shares: {}, officialShares: {}, secondary: [], maps: withRole.length };
+  const weights = recencyWeights(withRole, config);
+  const officialShares = weightedShares(withRole, weights, (p) => p.role);
+  // rôle retenu pour chaque agent hybride joué
+  const hybridRole = {};
+  Object.entries(HYBRID_AGENTS).forEach(([agent, candidates]) => {
+    const isHybrid = (p) => p.agent === agent;
+    const own = weightedShares(withRole, weights, (p) => (isHybrid(p) ? "h" : "o")).h || 0;
+    if (!own) return;
+    const others = weightedShares(withRole, weights, (p) => (isHybrid(p) || HYBRID_AGENTS[p.agent] ? null : p.role));
+    const official = withRole.find(isHybrid).role;
+    const ranked = candidates.map((r) => [r, others[r] || 0]).sort((x, y) => y[1] - x[1]);
+    const clear = ranked[0][1] > 0 && ranked[0][1] > (ranked[1]?.[1] ?? 0);
+    hybridRole[agent] = own >= config.hybridExclusive || !clear ? official : ranked[0][0];
   });
-  const shares = Object.fromEntries(Object.entries(totals).map(([r, w]) => [r, w / sum]));
+  const shares = weightedShares(withRole, weights, (p) => hybridRole[p.agent] || p.role);
   const ranked = Object.entries(shares).sort((a, b) => b[1] - a[1]);
   let role = ranked[0][0];
   if (ranked[0][1] < config.majority) {
     const significant = ranked.filter(([, s]) => s >= config.flexShare).length;
     if (significant >= 2) role = "flex";
   }
-  return { role, shares, maps: withRole.length };
+  const secondary = role === "flex" ? [] : Object.entries(officialShares)
+    .filter(([r, sh]) => r !== role && sh >= config.secondaryShare).sort((a, b) => b[1] - a[1]).map(([r]) => r);
+  return { role, shares, officialShares, secondary, maps: withRole.length };
 }
 
 // Agents les plus joués d'un joueur : maps, part de ses maps, victoires
