@@ -95,9 +95,21 @@ function PlayerAgents({ profile, teamLogos, onSetLogo }) {
         </div>
       )}
       {role.role && (
-        <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}>
-          Rôle déduit de ses agents, les maps récentes comptant davantage :{" "}
-          {Object.entries(role.shares).sort((x, y) => y[1] - x[1]).map(([r, share]) => `${roleLabel(r)} ${Math.round(share * 100)} %`).join(" · ")}
+        <div style={{ display: "flex", gap: "6px 22px", flexWrap: "wrap", fontSize: 12, marginTop: 10 }}>
+          <span><span style={{ color: "var(--text-dim)" }}>Rôle principal </span><RoleBadge role={role.role} /></span>
+          <span title="Selon le rôle officiel de chaque agent (Viper = Smoker), les maps récentes comptant davantage">
+            <span style={{ color: "var(--text-dim)" }}>Rôles officiels des agents : </span>
+            {Object.entries(role.officialShares || role.shares).sort((x, y) => y[1] - x[1]).map(([r, share]) => `${roleLabel(r)} ${Math.round(share * 100)} %`).join(" · ")}
+          </span>
+          {role.secondary?.length > 0 && (
+            <span><span style={{ color: "var(--text-dim)" }}>Polyvalence : </span>{role.secondary.map((r) => `${roleLabel(r)} situationnel${r === "sentinel" ? "le" : ""}`).join(", ")}</span>
+          )}
+        </div>
+      )}
+      {role.role && (
+        <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>
+          Rôle déduit de ses agents, les maps récentes comptant davantage. Viper compte comme Sentinelle ou Smoker selon ses autres agents
+          (Smoker s'il ne joue presque qu'elle).
         </div>
       )}
     </div>

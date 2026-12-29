@@ -20,12 +20,43 @@ describe("computeRole", () => {
   });
 
   it("beaucoup de rôles différents → Flex", () => {
-    expect(computeRole(plays("Jett", "Sova", "Omen", "Killjoy", "Raze", "Fade", "Viper", "Cypher")).role).toBe("flex");
+    expect(computeRole(plays("Jett", "Sova", "Omen", "Killjoy", "Raze", "Fade", "Astra", "Cypher")).role).toBe("flex");
   });
 
   it("ex-duelliste qui ne joue plus que smoker depuis un moment → Smoker", () => {
     const history = plays(...repeat("Jett", 60), ...repeat("Omen", 40));
     expect(computeRole(history).role).toBe("controller");
+  });
+
+  // Viper : agent hybride, interprétée selon les autres agents du joueur
+  // mélange régulier (les maps récentes comptent plus : on alterne pour ne pas biaiser)
+  const mix = (counts) => {
+    const queues = Object.entries(counts).map(([a, n]) => repeat(a, n));
+    const out = [];
+    while (queues.some((q) => q.length)) queues.forEach((q) => { if (q.length) out.push(q.pop()); });
+    return plays(...out);
+  };
+  it.each([
+    ["Killjoy, Cypher, Viper", { Killjoy: 4, Cypher: 2, Viper: 4 }, "sentinel"],
+    ["Deadlock, Vyse, Viper", { Deadlock: 3, Vyse: 3, Viper: 4 }, "sentinel"],
+    ["Omen, Astra, Viper", { Omen: 3, Astra: 3, Viper: 4 }, "controller"],
+    ["Brimstone, Harbor, Viper", { Brimstone: 3, Harbor: 3, Viper: 4 }, "controller"],
+    ["Killjoy, Omen, Viper, Sova", { Killjoy: 3, Omen: 3, Viper: 3, Sova: 3 }, "flex"],
+    ["Viper presque exclusivement", { Viper: 9, Killjoy: 1 }, "controller"],
+  ])("Viper : %s", (_, counts, expected) => {
+    expect(computeRole(mix(counts)).role).toBe(expected);
+  });
+  it("Viper à 50 % avec des sentinelles : Sentinelle (avant : Flex), répartition officielle conservée", () => {
+    const r = computeRole(mix({ Killjoy: 5, Viper: 5 }));
+    expect(r.role).toBe("sentinel");
+    expect(r.shares.sentinel).toBeCloseTo(1);
+    expect(r.officialShares.sentinel).toBeCloseTo(0.5, 1);
+    expect(r.officialShares.controller).toBeCloseTo(0.5, 1);
+    expect(r.secondary).toEqual(["controller"]); // Smoker situationnel
+  });
+  it("Viper avec des duellistes seulement : elle reste Smoker", () => {
+    const r = computeRole(mix({ Jett: 5, Viper: 5 }));
+    expect(r.shares.controller).toBeCloseTo(0.5, 1);
   });
 
   it("pas assez de maps → pas de rôle", () => {
