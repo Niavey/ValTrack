@@ -141,7 +141,7 @@ export function MatchPage({ matchId, tournaments, players, teamLogos, onBack, on
         </div>
       )}
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Maps</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Maps</div>
       {maps.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun score de map saisi.</div>
       ) : (
@@ -176,7 +176,7 @@ export function MatchPage({ matchId, tournaments, players, teamLogos, onBack, on
         </div>
       )}
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Statistiques</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Statistiques</div>
       {rowsA.length + rowsB.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>Aucune stat de joueur saisie.</div>
       ) : (

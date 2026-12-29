@@ -53,7 +53,7 @@ function RosterErasSection({ teamKey, tournaments, playerName, onOpenPlayer }) {
   );
   const list = (ids) => ids.map((id) => playerName(id)).join(", ");
   return (<>
-    <div className="vt-label" style={{ marginBottom: 4 }}>Rosters et IGL</div>
+    <div className="vt-section" style={{ marginBottom: 4 }}>Rosters et IGL</div>
     <InfoTip label="Comment sont faites les époques ?" style={{ marginBottom: 8 }}>
       Le roster d'un tournoi réunit les joueurs qui ont joué au moins la moitié des maps de l'équipe
       (un remplaçant ponctuel n'en fait pas partie) ; l'IGL est celui qui a mené le plus de maps.
@@ -236,13 +236,13 @@ function HeadToHeadModal({ teamKey, tournaments, players, organizations, teamLog
             </div>
           )}
 
-          <div className="vt-label" style={{ marginBottom: 8 }}>Meilleurs joueurs sur ces matchs</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Meilleurs joueurs sur ces matchs</div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginBottom: 14 }}>
             {topPlayers(h2h.players.A, base.name)}
             {topPlayers(h2h.players.B, opponent.name)}
           </div>
 
-          <div className="vt-label" style={{ marginBottom: 8 }}>Matchs</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Matchs</div>
           <div className="vt-panel vt-cut-sm" style={{ padding: "0 12px" }}>
             <MatchList games={h2h.matches.map((m) => m.card)} teamLogos={teamLogos}
               detail={(g) => {
@@ -330,7 +330,7 @@ function TeamAgentsSection({ data, teamLogos }) {
       </div>
       {data.comps.length > 0 && (
         <>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Compo la plus jouée par map</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Compo la plus jouée par map</div>
           <div className="vt-panel vt-cut" style={{ padding: 4, marginBottom: 22 }}>
             {data.comps.map((c, i) => (
               <div key={c.mapName + i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "9px 14px", borderBottom: i < data.comps.length - 1 ? "1px solid var(--line)" : "none" }}>
@@ -691,10 +691,10 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
         <StatCard label="Trophées" value={palmares.length} accent="var(--gold)" />
       </div>
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Forme récente</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Forme récente</div>
       <div style={{ marginBottom: 22 }}><FormStrip form={form} /></div>
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Évolution de l'Elo</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>Évolution de l'Elo</div>
       <InfoTip label="Comment est tracée la courbe ?" style={{ marginBottom: 8 }}>
         Un point par match : l'Elo moyen des joueurs alignés avant le match, plus le gain ou la perte du match.
         Survole un point pour voir le match, clique pour l'ouvrir.
@@ -763,7 +763,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun joueur.</div>
       ) : <MemberTable rows={active} active onOpenPlayer={onOpenPlayer} exportName={`${entry.name} roster`} />}
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>Anciens joueurs ({former.length})</div>
       <InfoTip label="D'où viennent ces stats ?" style={{ marginBottom: 8 }}>
         Stats calculées uniquement sur leurs matchs avec {entry.name} ({ids ? "matchs de la période choisie" : "tous les matchs enregistrés"}).
       </InfoTip>
@@ -774,7 +774,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
       </>)}
 
       {tab === "performance" && (<>
-      <div className="vt-label" style={{ marginBottom: 4 }}>Map pool</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>Map pool</div>
       <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
         Toutes les maps nommées des matchs de l'équipe. Pick / Ban : choix de l'équipe au veto ;
         Pick adv. / Ban adv. : choix de ses adversaires. Les vetos ne comptent que pour les matchs où ils ont été saisis
@@ -782,18 +782,18 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
       </InfoTip>
       <TeamMapPool pool={periodInsights.mapPool} />
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Agents</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>Agents</div>
       <InfoTip label="D'où viennent ces chiffres ?" style={{ marginBottom: 8 }}>
         Part des maps où l'équipe a joué chaque agent et taux de victoire sur ces maps. Seules les {periodInsights.teamAgents.maps} map{periodInsights.teamAgents.maps > 1 ? "s" : ""} où les agents ont été saisis comptent.
       </InfoTip>
       <TeamAgentsSection data={periodInsights.teamAgents} teamLogos={teamLogos} />
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Bilan par type de tournoi</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Bilan par type de tournoi</div>
       <RecordByTypeTable rows={periodInsights.byType} />
       </>)}
 
       {tab === "history" && (<>
-      <div className="vt-label" style={{ marginBottom: 8 }}>Palmarès</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Palmarès</div>
       {palmares.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14, marginBottom: 22 }}>Aucun tournoi remporté pour l'instant.</div>
       ) : (
@@ -813,7 +813,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
         </div>
       )}
 
-      <div className="vt-label" style={{ marginBottom: 4 }}>Légendes du club</div>
+      <div className="vt-section" style={{ marginBottom: 4 }}>Légendes du club</div>
       <InfoTip label="Qui devient Légende ?" style={{ marginBottom: 8 }}>
         Trois chemins mènent au statut de Légende : une longévité exceptionnelle à elle seule, un gros
         palmarès avec une vraie durée dans l'équipe, ou un ensemble solide longévité + palmarès +
@@ -847,7 +847,7 @@ export function TeamProfile({ teamKey, tournaments, players, organizations, orga
 
       <RosterErasSection teamKey={teamKey} tournaments={tournaments} playerName={playerName} onOpenPlayer={onOpenPlayer} />
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Historique récent</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Historique récent</div>
       {recent.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 16, color: "var(--text-dim)", fontSize: 14 }}>Aucun événement enregistré.</div>
       ) : (

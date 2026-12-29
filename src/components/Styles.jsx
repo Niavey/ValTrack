@@ -24,9 +24,9 @@ export const Styles = () => (
       color: var(--text);
       min-height: 100vh;
       background-image:
-        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
-      background-size: 32px 32px;
+        linear-gradient(rgba(255,255,255,0.012) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.012) 1px, transparent 1px);
+      background-size: 40px 40px;
     }
     .vt-display { font-family: 'Rajdhani', sans-serif; letter-spacing: 0.01em; }
     .vt-mono { font-family: 'JetBrains Mono', monospace; }
@@ -34,9 +34,8 @@ export const Styles = () => (
     .vt-cut {
       clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
     }
-    .vt-cut-sm {
-      clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
-    }
+    /* angles coupés réservés aux grands panneaux (.vt-cut) : petits cadres et boutons droits */
+    .vt-cut-sm { border-radius: 2px; }
     .vt-panel {
       background: var(--panel);
       border: 1px solid var(--line);
@@ -79,6 +78,14 @@ export const Styles = () => (
       font-size: 11px;
       color: var(--text-dim);
     }
+    /* titre de section d'une page : plus grand, sans majuscules forcées */
+    .vt-section {
+      font-family: 'Rajdhani', sans-serif;
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: 0.01em;
+      color: var(--text);
+    }
     .vt-th {
       font-family: 'Rajdhani', sans-serif;
       text-transform: uppercase;
@@ -108,6 +115,42 @@ export const Styles = () => (
     .vt-dt .vt-dt-first { position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: 1px 0 0 var(--line); }
     .vt-dt thead .vt-dt-first { z-index: 3; }
     .vt-dt .vt-row:hover td.vt-dt-first { background: #141b24; }
+    /* lignes légèrement alternées */
+    .vt-dt tbody tr:nth-child(even) td, .vt-board tbody tr:nth-child(even) td { background-color: rgba(255,255,255,0.018); }
+    .vt-dt tbody tr:nth-child(even) td.vt-dt-first, .vt-board tbody tr:nth-child(even) td.vt-stick { background-color: #131a23; }
+    /* densité compacte (réglage de l'appareil) */
+    .vt-compact .vt-dt tbody td { padding-top: 4px !important; padding-bottom: 4px !important; }
+    .vt-compact .vt-board tbody td { padding-top: 6px !important; padding-bottom: 6px !important; }
+    .vt-compact .vt-dt thead th, .vt-compact .vt-board thead th { padding-top: 7px !important; padding-bottom: 7px !important; }
+    /* barre latérale (ordinateur) ; menu horizontal sur petit écran */
+    .vt-sidebar { display: none; }
+    @media (min-width: 1100px) {
+      .vt-shell { padding-left: 224px; }
+      .vt-sidebar {
+        display: flex; flex-direction: column; gap: 2px;
+        position: fixed; left: 0; top: 0; bottom: 0; width: 224px; z-index: 30;
+        background: rgba(10,14,19,0.96); border-right: 1px solid var(--line);
+        padding: 22px 12px 16px; overflow-y: auto;
+      }
+      .vt-nav, .vt-brand-top { display: none !important; }
+    }
+    .vt-side-group { font-family: 'Rajdhani', sans-serif; text-transform: uppercase; letter-spacing: 0.1em; font-size: 10px; color: var(--text-dim); padding: 14px 10px 4px; }
+    .vt-side-link {
+      display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+      background: none; border: none; border-left: 2px solid transparent; color: var(--text-dim);
+      font-family: 'Rajdhani', sans-serif; font-weight: 600; font-size: 15px; letter-spacing: 0.02em;
+      padding: 7px 10px; cursor: pointer;
+    }
+    .vt-side-link:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+    .vt-side-link[aria-current="page"] { color: var(--text); border-left-color: var(--red); background: var(--panel-raised); }
+    /* barre de filtres qui reste visible en haut pendant le défilement */
+    .vt-sticky-filters { position: sticky; top: 0; z-index: 20; background: rgba(10,14,19,0.94); backdrop-filter: blur(4px); padding: 8px 0; }
+    .vt-chip {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 4px 3px 9px;
+      background: var(--panel-raised); border: 1px solid var(--line); border-radius: 999px; color: var(--text);
+    }
+    .vt-chip button { background: none; border: none; color: var(--text-dim); cursor: pointer; padding: 0 2px; display: inline-flex; }
+    .vt-chip button:hover { color: var(--text); }
     .vt-ping {
       width: 7px; height: 7px; border-radius: 50%;
       background: var(--red);

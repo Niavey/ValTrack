@@ -110,7 +110,7 @@ export function TeamsLeaderboard({ tournaments, players = [], organizations = []
 
       {hidden.length > 0 && (
         <>
-          <div className="vt-label" style={{ marginBottom: 8 }}>Équipes retirées ({hidden.length})</div>
+          <div className="vt-section" style={{ marginBottom: 8 }}>Équipes retirées ({hidden.length})</div>
           <div className="vt-panel vt-cut" style={{ padding: 4 }}>
             {hidden.map((team, i) => (
               <div key={team.key} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", opacity: 0.6, borderBottom: i < hidden.length - 1 ? "1px solid var(--line)" : "none" }}>

@@ -1,6 +1,6 @@
 // Petits composants réutilisés par plusieurs pages (liens, badges, cartes, tableaux d'historique…).
 import { useContext, useState, useEffect, useRef, useMemo } from "react";
-import { ChevronLeft, Award, UserX, Image as ImageIcon, Flame, Plus, X } from "lucide-react";
+import { ChevronLeft, Award, UserX, Image as ImageIcon, Flame, Plus, X, SlidersHorizontal } from "lucide-react";
 import { validRecordEntries, pickBest, pickWorst } from "../domain/records.js";
 import { RESULT_LETTER, RESULT_WORD, winRateOf } from "../domain/elo.js";
 import { agentLogoKey, ROLES } from "../domain/valorant.js";
@@ -9,7 +9,7 @@ import DataTable from "./DataTable.jsx";
 import { signColor } from "../domain/tableSort.js";
 import { filterMatchHistory, matchHistoryOptions } from "../domain/matchHistory.js";
 import { filterOptions, FILTER_TYPES, DEFAULT_DATA_FILTERS } from "../domain/filters.js";
-import { flagClass, getLogo, round, RECORD_FIELDS } from "../domain/stats.js";
+import { flagClass, getLogo, round, num, RECORD_FIELDS } from "../domain/stats.js";
 import { BackContext, useNavigate, usePageState } from "./context.jsx";
 import { ratingFmt, pct, fixed, RESULT_COLOR, recordText, resultSortValue, signed } from "./format.js";
 
@@ -132,17 +132,38 @@ export function DataFiltersPanel({ filters, onChange, tournaments, organizations
 
   const update = (patch) => onChange({ ...filters, ...patch });
   const toggleType = (type) => update({ types: { ...filters.types, [type]: !filters.types?.[type] } });
+  const [open, setOpen] = useState(false);
+
+  // critères actifs, chacun retirable d'un clic
+  const chips = [
+    num(filters.minRounds) > 0 && { key: "rounds", label: `≥ ${num(filters.minRounds)} rounds`, clear: () => update({ minRounds: "" }) },
+    ...FILTER_TYPES.filter((type) => filters.types?.[type] === false).map((type) => ({ key: `type-${type}`, label: `Sans ${type}`, clear: () => toggleType(type) })),
+    filters.year !== "all" && { key: "year", label: filters.year, clear: () => update({ year: "all" }) },
+    filters.tournamentId !== "all" && { key: "tournament", label: (tournaments || []).find((t) => t.id === filters.tournamentId)?.name || "Tournoi", clear: () => update({ tournamentId: "all" }) },
+    filters.team !== "all" && { key: "team", label: teams.find((t) => t.key === filters.team)?.name || "Équipe", clear: () => update({ team: "all" }) },
+  ].filter(Boolean);
 
   return (
-    <div className="vt-panel vt-cut" style={{ padding: 14, marginBottom: 16 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
-        <div className="vt-label">Filtres</div>
-        <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onChange({ ...DEFAULT_DATA_FILTERS, types: { ...DEFAULT_DATA_FILTERS.types } })}>
-          Réinitialiser
-        </button>
+    <div className="vt-sticky-filters" style={{ marginBottom: 16 }}>
+    <div className="vt-panel vt-cut" style={{ padding: open ? 14 : "8px 14px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: open ? 12 : 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="vt-btn vt-cut-sm" style={{ padding: "5px 10px", fontSize: 11 }} aria-expanded={open} onClick={() => setOpen(!open)}>
+            <SlidersHorizontal size={13} /> Filtres {open ? "▴" : "▾"}
+          </button>
+          {chips.length === 0 && <span style={{ fontSize: 12, color: "var(--text-dim)" }}>Aucun filtre : toutes les données</span>}
+          {chips.map((c) => (
+            <span key={c.key} className="vt-chip">{c.label}<button type="button" title="Retirer ce filtre" onClick={c.clear}><X size={12} /></button></span>
+          ))}
+        </div>
+        {chips.length > 0 && (
+          <button className="vt-btn vt-cut-sm" style={{ padding: "5px 9px", fontSize: 11 }} onClick={() => onChange({ ...DEFAULT_DATA_FILTERS, types: { ...DEFAULT_DATA_FILTERS.types } })}>
+            Réinitialiser
+          </button>
+        )}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, alignItems: "end" }}>
+      {open && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, alignItems: "end" }}>
         <Field label="Rounds minimum">
           <input
             type="number"
@@ -189,7 +210,8 @@ export function DataFiltersPanel({ filters, onChange, tournaments, organizations
             {filters.team !== "all" && !teams.some((t) => t.key === filters.team) && <option value={filters.team}>Équipe hors filtres</option>}
           </select>
         </Field>
-      </div>
+      </div>}
+    </div>
     </div>
   );
 }
@@ -377,7 +399,7 @@ export function RecordCard({ field, entries }) {
 export function RecordsSection({ title, entries, Card = RecordCard, emptyText = "Aucun match de ce format enregistré pour l'instant." }) {
   return (
     <div style={{ marginBottom: 28 }}>
-      <div className="vt-label" style={{ marginBottom: 10 }}>{title}</div>
+      <div className="vt-section" style={{ marginBottom: 10 }}>{title}</div>
       {entries.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 18, color: "var(--text-dim)", fontSize: 14 }}>
           {emptyText}

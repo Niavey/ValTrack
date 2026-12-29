@@ -90,7 +90,7 @@ export function MapDetail({ mapName, tournaments, teamLogos, onBack, onOpenTeam,
         <div><div className="vt-label" style={{ marginBottom: 8 }}>Équipes qui la bannissent le plus</div>{teamList(d.mostBanned, "bans", "ban", "var(--red)")}</div>
       </div>
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Bilan des équipes sur {mapName}</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Bilan des équipes sur {mapName}</div>
       {d.teamRecords.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 14, color: "var(--text-dim)", fontSize: 13, marginBottom: 22 }}>Aucune map jouée.</div>
       ) : (
@@ -105,7 +105,7 @@ export function MapDetail({ mapName, tournaments, teamLogos, onBack, onOpenTeam,
         </div>
       )}
 
-      <div className="vt-label" style={{ marginBottom: 8 }}>Agents les plus joués sur {mapName}</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>Agents les plus joués sur {mapName}</div>
       {d.agents.length === 0 ? (
         <div className="vt-panel vt-cut-sm" style={{ padding: 14, color: "var(--text-dim)", fontSize: 13 }}>Aucun agent saisi sur cette map.</div>
       ) : (

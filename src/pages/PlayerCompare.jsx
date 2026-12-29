@@ -105,7 +105,7 @@ function StatRow({ row, a, b, last }) {
 function Panel({ title, children, style }) {
   return (
     <div style={{ marginBottom: 22, ...style }}>
-      <div className="vt-label" style={{ marginBottom: 8 }}>{title}</div>
+      <div className="vt-section" style={{ marginBottom: 8 }}>{title}</div>
       {children}
     </div>
   );
@@ -140,6 +140,18 @@ export function PlayerCompare({ view, players, tournaments, agentPlays = [], pla
     };
   }, [playerA, playerB, tournaments, ids, agentPlays, playerElo]);
 
+  // ouvert depuis le menu : choix du premier joueur
+  if (!view.a) {
+    return (
+      <div style={{ maxWidth: 1180, margin: "0 auto" }}>
+        <div className="vt-panel vt-cut" style={{ padding: "18px 22px", marginBottom: 16 }}>
+          <div className="vt-label" style={{ marginBottom: 10 }}>Comparateur de joueurs</div>
+          <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 6 }}>Choisis le premier joueur…</div>
+          <PlayerPicker players={players} exclude={null} onPick={(id) => go(id)} onCancel={null} />
+        </div>
+      </div>
+    );
+  }
   if (!playerA) {
     return (
       <div>
